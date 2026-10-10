@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import { HARNESS_ROLES } from "../harness/ports.ts";
 import { IssueExecutionOutcomeKind } from "../issues/app/execution-model.ts";
-import { DEFAULT_MAX_DECOMPOSITION_DEPTH } from "../issues/domain/decomposition-markdown.ts";
 import {
     HandOffReason,
     nonBlankStringSchema,
@@ -84,10 +83,6 @@ const currentOutcomeSchema = z.union([
         resolutionSummary: z.string().min(1),
         evidence: z.array(z.string().min(1)).min(1),
     }),
-    z.object({
-        kind: z.literal(IssueExecutionOutcomeKind.Decomposed),
-        childIssueNumbers: z.array(z.number().int().positive()),
-    }),
     handOffOutcomeSchema,
     z
         .object({
@@ -112,6 +107,25 @@ const outcomeSchema = z.preprocess((value) => {
         typeof value === "object" &&
         value !== null &&
         "kind" in value &&
+        value.kind === "decomposed"
+    ) {
+        return {
+            kind: "skipped",
+            reason: "Previously decomposed by an earlier Ralphie run.",
+        };
+    }
+    if (
+        typeof value === "object" &&
+        value !== null &&
+        "reason" in value &&
+        value.reason === "decomposition_limit_reached"
+    ) {
+        return { ...value, reason: "implementation_exhausted" };
+    }
+    if (
+        typeof value === "object" &&
+        value !== null &&
+        "kind" in value &&
         value.kind === IssueExecutionOutcomeKind.Completed &&
         !("completion" in value) &&
         "commitSha" in value
@@ -125,14 +139,15 @@ const outcomeSchema = z.preprocess((value) => {
 }, currentOutcomeSchema);
 
 const migrateSavedRoles = (value: unknown): unknown => {
-    if (
-        typeof value !== "object" ||
-        value === null ||
-        !("preflight" in value)
-    ) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
         return value;
     }
-    const { preflight, ...roles } = value;
+    const {
+        preflight,
+        decomposer: _decomposer,
+        ...roles
+    } = value as Record<string, unknown>;
+    if (preflight === undefined) return roles;
     return {
         ...roles,
         "hand-off-verifier":
@@ -160,11 +175,6 @@ const runStateFields = {
             }),
         ),
     ),
-    maxDecompositionDepth: z
-        .number()
-        .int()
-        .positive()
-        .default(DEFAULT_MAX_DECOMPOSITION_DEPTH),
     queue: z.object({
         pending: z.array(issueSchema),
         completedIssueNumbers: z.array(z.number().int().positive()),

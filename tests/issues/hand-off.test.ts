@@ -26,9 +26,6 @@ import {
     type GitRepositoryInvariant,
     type GitRepositoryInvariantService,
 } from "../../src/git/ports.ts";
-import { type GitHubIssueRelationshipService } from "../../src/github/ports.ts";
-import { type GitHubIssueMutationService } from "../../src/github/ports.ts";
-import { type GitHubIssuesService } from "../../src/github/ports.ts";
 import { requestStructuredOutput } from "../../src/agent/structured-output.ts";
 import { type HandOffRequest } from "../../src/agent/task-session.ts";
 import {
@@ -39,10 +36,6 @@ import {
     type IssueArtifactStoreService,
     type IssueFreshnessFingerprint,
 } from "../../src/issues/app/artifacts.ts";
-import {
-    makeDecompositionExecutorService,
-    type DecompositionExecutorService,
-} from "../../src/issues/app/decomposition-executor.ts";
 import {
     HandOffDisposition,
     IssueResolutionStatus,
@@ -395,10 +388,6 @@ const makeTrackedStore = async (
             throwIfFailing("appendReview");
             await store.appendReview(review, signal);
         },
-        recordCreatedIssue: async (key, createdIssueNumber, signal) => {
-            throwIfFailing("recordCreatedIssue");
-            await store.recordCreatedIssue(key, createdIssueNumber, signal);
-        },
         resetImplementationAttempt: async (signal) => {
             throwIfFailing("resetImplementationAttempt");
             await store.resetImplementationAttempt(signal);
@@ -429,7 +418,6 @@ const makeTrackedStore = async (
 type ExecutorHarnessOptions = {
     readonly trace?: string[];
     readonly implementation?: ImplementationExecutorService;
-    readonly decomposition?: DecompositionExecutorService;
     readonly withRouter?: boolean;
     readonly failPersist?: (method: string) => boolean;
 };
@@ -469,16 +457,6 @@ const makeExecutorHarness = async (options: ExecutorHarnessOptions = {}) => {
                 };
             },
         } satisfies ImplementationExecutorService);
-    const decomposition: DecompositionExecutorService =
-        options.decomposition ?? {
-            execute: async (input) => {
-                trace.push(`decomposition:${input.context.issue.number}`);
-                return {
-                    kind: IssueExecutionOutcomeKind.Decomposed,
-                    childIssueNumbers: [51],
-                };
-            },
-        };
     const verifyCalls: Array<{ branch: string; head: string }> = [];
     const context = makeContext({
         agent: client,
@@ -487,7 +465,6 @@ const makeExecutorHarness = async (options: ExecutorHarnessOptions = {}) => {
     const executor = makeIssueExecutorService(
         artifactStores,
         implementation,
-        decomposition,
         progress,
         router,
     );
@@ -666,97 +643,6 @@ const makeImplementationHarness = async (
         pushedShas,
         fullPrompts,
         requests,
-    };
-};
-
-type DecompositionHarnessOptions = {
-    readonly scripts?: ReadonlyArray<FakeScript>;
-    readonly withRouter?: boolean;
-};
-
-const makeDecompositionHarness = async (
-    options: DecompositionHarnessOptions = {},
-) => {
-    const events: ProgressUpdate[] = [];
-    const progress = makeTestProgressRecorder(events);
-    const { client, creates, prompts } = fakePi(options.scripts ?? []);
-    const store = await makeTrackedStore();
-    const { service: recovery, recoveryInputs } = makeFakeRecovery();
-    const router =
-        options.withRouter === false
-            ? undefined
-            : makeHandOffRouterService(recovery);
-    const verifyCalls: Array<{ branch: string; head: string }> = [];
-    const context = makeContext({
-        agent: client,
-        invariant: makeInvariant(verifyCalls),
-    });
-    const githubCalls: string[] = [];
-    const mutations: GitHubIssueMutationService = {
-        create: async () => {
-            githubCalls.push("create");
-            return { ...issue, number: 51 };
-        },
-        update: async () => {
-            githubCalls.push("update");
-            return issue;
-        },
-        close: async () => {
-            githubCalls.push("close");
-            return issue;
-        },
-        comment: async () => {
-            githubCalls.push("comment");
-        },
-    };
-    const issues: GitHubIssuesService = {
-        listOpen: async () => {
-            githubCalls.push("listOpen");
-            return [];
-        },
-        refresh: async () => {
-            githubCalls.push("refresh");
-            return issue;
-        },
-        listDecompositionChildren: async () => {
-            githubCalls.push("listChildren");
-            return [];
-        },
-    };
-    const relationships: GitHubIssueRelationshipService = {
-        listSubIssues: async () => {
-            githubCalls.push("listSubIssues");
-            return [];
-        },
-        parentOf: async () => undefined,
-        attachSubIssue: async () => {
-            githubCalls.push("attachSubIssue");
-        },
-        listBlockedBy: async () => {
-            githubCalls.push("listBlockedBy");
-            return [];
-        },
-        addBlockedBy: async () => {
-            githubCalls.push("addBlockedBy");
-        },
-    };
-    const executor = makeDecompositionExecutorService(
-        mutations,
-        issues,
-        relationships,
-        progress,
-        router,
-    );
-    return {
-        executor,
-        store,
-        context,
-        creates,
-        prompts,
-        githubCalls,
-        verifyCalls,
-        recoveryInputs,
-        events,
     };
 };
 
@@ -1187,11 +1073,6 @@ describe("issue executor hand-off routing", () => {
                         message: "Request rejected",
                     },
             },
-            {
-                execute: async () => {
-                    throw new Error("decomposition must not run");
-                },
-            },
             progress,
             router,
         );
@@ -1247,11 +1128,6 @@ describe("issue executor hand-off routing", () => {
                         message: "Request rejected",
                     },
             },
-            {
-                execute: async () => {
-                    throw new Error("decomposition must not run");
-                },
-            },
             progress,
             router,
         );
@@ -1306,11 +1182,6 @@ describe("issue executor hand-off routing", () => {
                         kind: IssueExecutionOutcomeKind.Failed,
                         message: "Request rejected",
                     },
-            },
-            {
-                execute: async () => {
-                    throw new Error("decomposition must not run");
-                },
             },
             progress,
             router,
@@ -1897,96 +1768,6 @@ describe("implementation executor hand-off routing", () => {
             reason: HandOffReason.ImplementationExhausted,
             diagnosticsPath: "/diag/hand-off",
         });
-    });
-});
-
-describe("decomposition executor hand-off routing", () => {
-    test("routes a decomposition signal before any GitHub mutation", async () => {
-        const harness = await makeDecompositionHarness({
-            scripts: [
-                {
-                    titlePrefix: "Decompose issue #42",
-                    result: {
-                        structured: {
-                            rationale: "Split the work.",
-                            issues: [
-                                {
-                                    key: "a",
-                                    title: "Child A",
-                                    whatToBuild: "Work for A.",
-                                    acceptanceCriteria: ["A works."],
-                                    dependsOn: [],
-                                },
-                                {
-                                    key: "b",
-                                    title: "Child B",
-                                    whatToBuild: "Work for B.",
-                                    acceptanceCriteria: ["B works."],
-                                    dependsOn: ["a"],
-                                },
-                            ],
-                        },
-                        handOff: attentionRequest,
-                    },
-                },
-                {
-                    titlePrefix: VERIFIER_TITLE,
-                    result: { structured: confirmedVerifierOutput },
-                },
-            ],
-        });
-        const outcome = await harness.executor.execute({
-            context: harness.context,
-            artifacts: harness.store,
-        });
-        expect(outcome).toMatchObject({
-            kind: IssueExecutionOutcomeKind.HandOff,
-            diagnosticsPath: "/diag/hand-off",
-        });
-        expect(harness.githubCalls).toEqual([]);
-        expect(verifierPromptsOf(harness.prompts)).toHaveLength(1);
-        expect(harness.recoveryInputs).toHaveLength(1);
-        expect(harness.recoveryInputs[0]?.checkpoint).toEqual(CHECKPOINT);
-    });
-
-    test("fails closed when a decomposition signal arrives without a router", async () => {
-        const harness = await makeDecompositionHarness({
-            withRouter: false,
-            scripts: [
-                {
-                    titlePrefix: "Decompose issue #42",
-                    result: {
-                        structured: {
-                            rationale: "Split the work.",
-                            issues: [
-                                {
-                                    key: "a",
-                                    title: "Child A",
-                                    whatToBuild: "Work for A.",
-                                    acceptanceCriteria: ["A works."],
-                                    dependsOn: [],
-                                },
-                                {
-                                    key: "b",
-                                    title: "Child B",
-                                    whatToBuild: "Work for B.",
-                                    acceptanceCriteria: ["B works."],
-                                    dependsOn: ["a"],
-                                },
-                            ],
-                        },
-                        handOff: attentionRequest,
-                    },
-                },
-            ],
-        });
-        await expect(
-            harness.executor.execute({
-                context: harness.context,
-                artifacts: harness.store,
-            }),
-        ).rejects.toThrow("verifier/router service");
-        expect(harness.githubCalls).toEqual([]);
     });
 });
 
@@ -2817,11 +2598,6 @@ describe("no-change implementation attempts", () => {
             ? makeIssueExecutorService(
                   { forIssue: async () => harness.store },
                   harness.executor,
-                  {
-                      execute: async () => {
-                          throw new Error("No decomposition expected");
-                      },
-                  },
               ).execute(harness.context)
             : harness.executor.execute({
                   context: harness.context,

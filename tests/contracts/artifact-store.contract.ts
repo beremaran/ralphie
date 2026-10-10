@@ -43,7 +43,7 @@ export const issueArtifactStoreContract = (
     describe(`${harness.name} artifact store contract`, () => {
         if (harness.loadSaved !== undefined) {
             const loadSaved = harness.loadSaved;
-            test("drops a retired preflight-decision while retaining other saved artifacts", async () => {
+            test("drops retired decisions and decomposition artifacts while retaining other saved artifacts", async () => {
                 const { store, readSaved, cleanup } = await loadSaved({
                     version: ISSUE_ARTIFACT_VERSION,
                     issueNumber: 42,
@@ -53,17 +53,28 @@ export const issueArtifactStoreContract = (
                             decision: { fitsOneSession: true },
                         },
                         "created-issue-numbers": { alpha: 51 },
+                        "issue-breakdown-decision": { obsolete: true },
+                        "created-issue-dependencies": { alpha: [52] },
+                        "commit-message-decision": {
+                            subject: "Keep implementation",
+                        },
                     },
                 });
                 try {
                     expect(
-                        await store.read(IssueArtifactKind.CreatedIssueNumbers),
-                    ).toEqual({ alpha: 51 });
+                        await store.read(
+                            IssueArtifactKind.CommitMessageDecision,
+                        ),
+                    ).toEqual({ subject: "Keep implementation" });
                     expect(await readSaved()).toEqual({
                         version: ISSUE_ARTIFACT_VERSION,
                         issueNumber: 42,
                         repository: "owner/repo",
-                        artifacts: { "created-issue-numbers": { alpha: 51 } },
+                        artifacts: {
+                            "commit-message-decision": {
+                                subject: "Keep implementation",
+                            },
+                        },
                     });
                 } finally {
                     await cleanup();
@@ -74,18 +85,18 @@ export const issueArtifactStoreContract = (
         test("round-trips a written artifact", async () => {
             const { store, cleanup } = await harness.make();
             try {
-                expect(store.has(IssueArtifactKind.CreatedIssueNumbers)).toBe(
+                expect(store.has(IssueArtifactKind.CommitMessageDecision)).toBe(
                     false,
                 );
-                await store.write(IssueArtifactKind.CreatedIssueNumbers, {
-                    alpha: 1,
+                await store.write(IssueArtifactKind.CommitMessageDecision, {
+                    subject: "Implement alpha",
                 });
-                expect(store.has(IssueArtifactKind.CreatedIssueNumbers)).toBe(
+                expect(store.has(IssueArtifactKind.CommitMessageDecision)).toBe(
                     true,
                 );
                 expect(
-                    await store.read(IssueArtifactKind.CreatedIssueNumbers),
-                ).toEqual({ alpha: 1 });
+                    await store.read(IssueArtifactKind.CommitMessageDecision),
+                ).toEqual({ subject: "Implement alpha" });
             } finally {
                 await cleanup();
             }
@@ -94,17 +105,17 @@ export const issueArtifactStoreContract = (
         test("refuses to overwrite a produced artifact", async () => {
             const { store, cleanup } = await harness.make();
             try {
-                await store.write(IssueArtifactKind.CreatedIssueNumbers, {
-                    alpha: 1,
+                await store.write(IssueArtifactKind.CommitMessageDecision, {
+                    subject: "Implement alpha",
                 });
                 await expect(
-                    store.write(IssueArtifactKind.CreatedIssueNumbers, {
-                        beta: 2,
+                    store.write(IssueArtifactKind.CommitMessageDecision, {
+                        subject: "Implement beta",
                     }),
                 ).rejects.toThrow();
                 expect(
-                    await store.read(IssueArtifactKind.CreatedIssueNumbers),
-                ).toEqual({ alpha: 1 });
+                    await store.read(IssueArtifactKind.CommitMessageDecision),
+                ).toEqual({ subject: "Implement alpha" });
             } finally {
                 await cleanup();
             }

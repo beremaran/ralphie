@@ -6,7 +6,6 @@ import {
     TRIAGE_ROLES,
     type TriageLabels,
 } from "../issues/domain/triage-roles.ts";
-import { DEFAULT_MAX_DECOMPOSITION_DEPTH } from "../issues/domain/decomposition-markdown.ts";
 import {
     DEFAULT_IMPLEMENTATION_ATTEMPTS,
     MAX_REVIEW_ROUNDS,
@@ -89,9 +88,6 @@ const limitsSchema = z.strictObject({
         .max(MAX_REVIEW_ROUNDS)
         .default(REVIEW_ITERATION_LIMIT),
     verificationFixes: positiveInteger.default(REVIEW_ITERATION_LIMIT),
-    maxDecompositionDepth: positiveInteger.default(
-        DEFAULT_MAX_DECOMPOSITION_DEPTH,
-    ),
 });
 
 const harnessNameSchema = z.enum(HARNESS_NAMES);
@@ -132,7 +128,6 @@ const rolesSchema = z.strictObject({
     "standards-reviewer": roleAssignmentSchema.optional(),
     "spec-reviewer": roleAssignmentSchema.optional(),
     "resolution-verifier": roleAssignmentSchema.optional(),
-    decomposer: roleAssignmentSchema.optional(),
 });
 
 /**

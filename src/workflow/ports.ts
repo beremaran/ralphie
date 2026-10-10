@@ -78,7 +78,6 @@ export type WorkflowTriageOptions = {
 export type WorkflowOptions = {
     readonly repo: string;
     readonly branch?: string;
-    readonly maxDecompositionDepth?: number;
     readonly issueFilters: IssueFilters;
     /** The harness, model and effort every role runs with. */
     readonly roles: RoleAssignments;
@@ -86,7 +85,7 @@ export type WorkflowOptions = {
     readonly sessionLimits?: SessionLimits;
     readonly verificationCommands?: ReadonlyArray<string>;
     readonly implementationAttempts?: number;
-    /** Review rounds allowed before escalating to decomposition. */
+    /** Review rounds allowed before handing off to a human. */
     readonly reviewRounds?: number;
     /** Verification repair attempts allowed after a failing verify command. */
     readonly verificationFixes?: number;

@@ -33,10 +33,6 @@ import {
 } from "./issues/app/artifacts.ts";
 import { nodeIssueArtifactFileSystem } from "./issues/adapters/artifact-file-system.ts";
 import {
-    makeDecompositionExecutorService,
-    type DecompositionExecutorService,
-} from "./issues/app/decomposition-executor.ts";
-import {
     makeImplementationExecutorService,
     type ImplementationExecutorService,
 } from "./issues/app/implementation-executor.ts";
@@ -115,7 +111,6 @@ export type RalphieRuntime = {
     readonly issueArtifactStore: IssueArtifactStoreService;
     /** Shared fresh, read-only resolution verifier for issue routes. */
     readonly resolutionVerification: ResolutionVerificationService;
-    readonly decompositionExecutor: DecompositionExecutorService;
     readonly implementationExecutor: ImplementationExecutorService;
     readonly issueExecutor: IssueExecutorService;
     readonly issueRecovery: IssueRecoveryService;
@@ -239,14 +234,6 @@ export const makeLiveRuntime = ({
     const handOffRouter = makeHandOffRouterService(issueRecovery);
     const issueVerification = makeIssueVerificationService(commandRunner);
     const resolutionVerification = makeResolutionVerificationService(progress);
-    const decompositionExecutor = makeDecompositionExecutorService(
-        githubIssueMutations,
-        githubIssues,
-        githubIssueRelationships,
-        progress,
-        handOffRouter,
-        skills?.labels["ready-for-agent"],
-    );
     const implementationExecutor = makeImplementationExecutorService(
         actualGitIssuePreparation,
         gitIssueOperations,
@@ -262,7 +249,6 @@ export const makeLiveRuntime = ({
     const issueExecutor = makeIssueExecutorService(
         issueArtifactStore,
         implementationExecutor,
-        decompositionExecutor,
         progress,
         handOffRouter,
     );
@@ -283,7 +269,6 @@ export const makeLiveRuntime = ({
         gitRemoteSafety,
         issueArtifactStore,
         resolutionVerification,
-        decompositionExecutor,
         implementationExecutor,
         issueExecutor,
         issueRecovery,
