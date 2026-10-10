@@ -160,6 +160,12 @@ configuration is not stored in this tree):
             └── metadata.json
 ```
 
+When review rounds run out, `review-exhaustion/` preserves the patch and ordered
+review decisions before checkpoint restoration. Ralphie verifies the restored
+branch and HEAD before returning an `implementation_exhausted` hand-off with the
+diagnostic directory. Failed preservation, restoration or verification leaves
+the issue failed; it never starts decomposition or publishes a successful hand-off.
+
 `state.json` is versioned, schema-validated, and atomically replaced. It
 contains the repository/branch, the role assignments
 (harness, model, effort),

@@ -173,7 +173,8 @@ predecessor timed out and may have left edits, while
 `ready-for-human`. A fixer timeout hands off directly without a retry. A run
 interrupted by a stop request is not a failure and hands nothing off. If the review budget is
 exhausted, Ralphie preserves the patch and review diagnostics, restores the
-clean checkpoint, and sends the issue through decomposition.
+clean checkpoint, verifies its branch and HEAD, and returns a `ready-for-human`
+`implementation_exhausted` hand-off identifying the preserved diagnostics.
 
 Agent session failures (a harness error, timeout, or result that never
 validates) in the resolution verifier, hand-off verification or
@@ -369,10 +370,11 @@ blockers and leaves it pending instead of handing it to an agent, then drains
 later work and completes the run. Blocked issues remain open and keep their
 labels.
 
-Review exhaustion returns an
-`escalated` outcome containing the recovery diagnostic path and, after
-successful decomposition, the created child numbers. This transition refreshes
-the queue.
+Review exhaustion returns a `hand-off` outcome with reason
+`implementation_exhausted` and the recovery diagnostic path. It never starts
+decomposition or creates child issues or relationships. Diagnostic preservation
+or checkpoint restoration/verification failures fail the issue without publishing
+a successful hand-off.
 
 ### Platform support for native sub-issues and dependencies
 

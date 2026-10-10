@@ -1,3 +1,4 @@
+import { ReviewRecoveryError } from "./recovery.ts";
 import { haltingFailure } from "../../agent/sessions.ts";
 import type {
     GitIssueOperationError,
@@ -484,6 +485,7 @@ export const makeImplementationExecutorService = (
             );
         } catch (error) {
             if (
+                error instanceof ReviewRecoveryError ||
                 input.context.signal?.aborted === true ||
                 haltingFailure(error) !== undefined
             ) {

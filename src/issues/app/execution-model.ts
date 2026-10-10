@@ -19,7 +19,6 @@ export enum IssueExecutionOutcomeKind {
     Completed = "completed",
     Decomposed = "decomposed",
     HandOff = "hand-off",
-    Escalated = "escalated",
     Skipped = "skipped",
     /** The environment (limit, outage, expired login) stopped the issue. */
     Deferred = "deferred",
@@ -73,14 +72,6 @@ export type IssueExecutionOutcome =
             }
       ))
     | {
-          readonly kind: IssueExecutionOutcomeKind.Escalated;
-          /** Where recovery diagnostics for the escalation were written. */
-          readonly diagnosticsPath: string;
-          readonly reason: string;
-          /** Child issues created after the restored checkout entered decomposition. */
-          readonly childIssueNumbers?: ReadonlyArray<number>;
-      }
-    | {
           readonly kind: IssueExecutionOutcomeKind.Skipped;
           readonly reason: string;
       }
@@ -123,7 +114,7 @@ export type IssueExecutionContext = {
     /** The harness and the role assignments every agent session uses. */
     readonly agent: AgentSessions;
     readonly implementationAttempts?: number;
-    /** Review attempts allowed before escalating; defaults to the stage limit. */
+    /** Review attempts allowed before handing off; defaults to the stage limit. */
     readonly reviewRounds?: number;
     /** Verification repair attempts allowed; defaults to the stage limit. */
     readonly verificationFixes?: number;

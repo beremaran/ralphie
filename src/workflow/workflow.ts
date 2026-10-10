@@ -103,8 +103,6 @@ const outcomeMessage = (
             return `Issue #${issueNumber} decomposed into ${outcome.childIssueNumbers.length} child issues.`;
         case IssueExecutionOutcomeKind.HandOff:
             return `Issue #${issueNumber} handed off to ${handOffTarget(outcome.reason)}: ${outcome.summary}`;
-        case IssueExecutionOutcomeKind.Escalated:
-            return `Issue #${issueNumber} escalated: ${outcome.reason}`;
         case IssueExecutionOutcomeKind.Failed:
             return `Issue #${issueNumber} failed: ${outcome.message}`;
         case IssueExecutionOutcomeKind.Deferred:
@@ -180,15 +178,6 @@ const copyOutcome = (outcome: IssueExecutionOutcome): RunStateOutcome => {
             };
         case IssueExecutionOutcomeKind.HandOff:
             return copyHandOffOutcome(outcome);
-        case IssueExecutionOutcomeKind.Escalated:
-            return {
-                kind: outcome.kind,
-                diagnosticsPath: outcome.diagnosticsPath,
-                reason: outcome.reason,
-                ...(outcome.childIssueNumbers === undefined
-                    ? {}
-                    : { childIssueNumbers: [...outcome.childIssueNumbers] }),
-            };
         case IssueExecutionOutcomeKind.Skipped:
             return copySkippedOutcome(outcome);
         case IssueExecutionOutcomeKind.Deferred:
@@ -531,7 +520,6 @@ const summaryMessage = (
 ): string =>
     `${prefix}: ${counts.completed} completed, ` +
     `${counts.decomposed} decomposed, ` +
-    `${counts.escalated} escalated, ` +
     `${counts[IssueExecutionOutcomeKind.HandOff]} hand-off, ` +
     `${counts.skipped} skipped, ${counts.deferred} deferred, ${counts.failed} failed.`;
 
@@ -1084,8 +1072,7 @@ export const workflow = async (
         ): void => {
             if (
                 outcome.kind === IssueExecutionOutcomeKind.Completed ||
-                outcome.kind === IssueExecutionOutcomeKind.Decomposed ||
-                outcome.kind === IssueExecutionOutcomeKind.Escalated
+                outcome.kind === IssueExecutionOutcomeKind.Decomposed
             ) {
                 queue.complete(issueNumber);
             }
@@ -1216,10 +1203,7 @@ export const workflow = async (
         const refreshAfterDecomposition = async (
             outcome: IssueExecutionOutcome,
         ): Promise<void> => {
-            if (
-                outcome.kind === IssueExecutionOutcomeKind.Decomposed ||
-                outcome.kind === IssueExecutionOutcomeKind.Escalated
-            ) {
+            if (outcome.kind === IssueExecutionOutcomeKind.Decomposed) {
                 await refreshQueue();
             }
         };
