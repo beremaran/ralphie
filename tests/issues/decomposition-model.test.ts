@@ -6,7 +6,6 @@ import { mapGitHubIssue } from "../../src/github/adapters/issues.ts";
 import type { GitHubIssue } from "../../src/github/domain.ts";
 import {
     isDecomposedParent,
-    parseGeneratedIssueDependencies,
     renderChildIssueBody,
 } from "../../src/issues/domain/decomposition-markdown.ts";
 import { toQueuedIssues } from "../../src/issues/domain/queue.ts";
@@ -21,7 +20,7 @@ const issue = (number: number, body: string | null = null): GitHubIssue => ({
 });
 
 describe("decomposition issue model", () => {
-    test("renders and parses the Blocked by section", () => {
+    test("renders the Blocked by section", () => {
         const body = renderChildIssueBody({
             child: {
                 key: "b",
@@ -33,13 +32,7 @@ describe("decomposition issue model", () => {
             lineage: { rootIssueNumber: 7, parentIssueNumber: 7, depth: 1 },
             issueNumbers: { a: 11 },
         });
-        expect(parseGeneratedIssueDependencies(issue(12, body))).toEqual([11]);
-    });
-
-    test("still parses the legacy Dependencies section", () => {
-        const body =
-            '<!-- ralphie:decomposition root=7 parent=7 key="b" depth=1 -->\n\nWork.\n\n## Dependencies\n\n- #11 (a)';
-        expect(parseGeneratedIssueDependencies(issue(12, body))).toEqual([11]);
+        expect(body).toContain("## Blocked by\n\n- #11");
     });
 
     test("a parent is recognised by its native sub-issue count", () => {

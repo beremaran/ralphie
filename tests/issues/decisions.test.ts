@@ -53,16 +53,16 @@ describe("pre-flight decision schema", () => {
         ).toBe(true);
     });
 
-    test("accepts a blocked result naming open issues and rejects an empty list", () => {
+    test("rejects session-derived blocked results", () => {
         expect(
             preflightDecisionSchema.safeParse({
-                disposition: PreflightDisposition.Blocked,
+                disposition: "blocked",
                 blockedBy: [12],
             }).success,
-        ).toBe(true);
+        ).toBe(false);
         expect(
             preflightDecisionSchema.safeParse({
-                disposition: PreflightDisposition.Blocked,
+                disposition: "blocked",
                 blockedBy: [],
             }).success,
         ).toBe(false);

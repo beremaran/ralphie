@@ -408,7 +408,7 @@ type WorkflowIssueContext = {
  * session can report them. Record them as skipped outcomes naming each open
  * dependency instead of failing the run with a bare "blocked by open
  * dependencies" error. Blocked issues stay pending in the persisted queue and
- * become ready when their dependencies complete.
+ * become ready when live reads show their native blockers are closed.
  */
 type DependencyBlockedHandlers = {
     readonly queue: ReturnType<typeof createIssueQueue>;
@@ -426,68 +426,17 @@ type DependencyBlockedHandlers = {
     ) => Promise<void>;
 };
 
-const emitDependencyBlockedIssue = async (
-    handlers: Pick<
-        DependencyBlockedHandlers,
-        "recordIssueOutcome" | "emitBlockedSkip" | "persistState"
-    > & {
-        readonly issue: GitHubIssue;
-        readonly openDependencies: ReadonlyArray<number>;
-    },
-): Promise<void> => {
-    const {
-        recordIssueOutcome,
-        emitBlockedSkip,
-        persistState,
-        issue,
-        openDependencies,
-    } = handlers;
-    const dependencyList = openDependencies
-        .map((number) => `#${number}`)
-        .join(", ");
-    const reason = `Blocked by open ${openDependencies.length === 1 ? "issue" : "issues"} ${dependencyList}.`;
-    recordIssueOutcome(issue.number, {
-        kind: IssueExecutionOutcomeKind.Skipped,
-        reason,
-    });
-    await emitBlockedSkip(issue, reason);
-    await persistState(RunStateStatus.Active, {
-        issueNumber: issue.number,
-        stage: "preflight",
-    });
-};
-
-/**
- * A deterministic queue-order block changes nothing on GitHub: an issue
- * waiting on open queue items resolves by queue completion, not by a human.
- * The fail-closed error is thrown only when the blocked state is spurious (no
- * pending entry has an unmet dependency).
- */
 const handleDependencyBlockedQueue = async (
     handlers: DependencyBlockedHandlers,
 ): Promise<void> => {
-    const { queue } = handlers;
-    const { pending, completedIssueNumbers } = queue.snapshot();
-    const completedSet = new Set(completedIssueNumbers);
-    let recorded = 0;
-    for (const { issue, dependsOn = [] } of pending) {
-        const openDependencies = [
-            ...new Set(
-                dependsOn.filter((dependency) => !completedSet.has(dependency)),
-            ),
-        ];
-        if (openDependencies.length === 0) continue;
-        recorded += 1;
-        await emitDependencyBlockedIssue({
-            ...handlers,
-            issue,
-            openDependencies,
+    for (const { issue, blockedReason } of handlers.queue.snapshot().pending) {
+        if (blockedReason === undefined) continue;
+        handlers.recordIssueOutcome(issue.number, {
+            kind: IssueExecutionOutcomeKind.Skipped,
+            reason: blockedReason,
         });
-    }
-    if (recorded === 0) {
-        throw new RalphieError({
-            message: `${queue.pendingCount()} pending issues are blocked by open dependencies.`,
-        });
+        await handlers.emitBlockedSkip(issue, blockedReason);
+        await handlers.persistState(RunStateStatus.Active);
     }
 };
 
@@ -714,6 +663,7 @@ export const workflow = async (
         workspace: workspaceService,
         githubConnection,
         githubIssues,
+        githubIssueRelationships,
         githubIssueMutations: issueMutations,
         githubHandOff: handOffService,
         githubTriage,
@@ -1343,38 +1293,93 @@ export const workflow = async (
             if (promoted.length > 0) await refreshQueue();
         };
 
+        const blockerReason = async (
+            issue: GitHubIssue,
+        ): Promise<string | undefined> => {
+            try {
+                const blockers = await githubIssueRelationships.listBlockedBy(
+                    repo,
+                    issue.number,
+                );
+                checkCancellation(signal);
+                const unreadable = blockers.filter(
+                    (blocker) =>
+                        blocker.state !== "open" && blocker.state !== "closed",
+                );
+                if (unreadable.length > 0)
+                    return `Cannot determine native blocker states: ${unreadable.map((blocker) => blocker.url).join(", ")}.`;
+                const open = blockers.filter(
+                    (blocker) => blocker.state === "open",
+                );
+                if (open.length === 0) return undefined;
+                const names = open.map((blocker) =>
+                    blocker.url ===
+                    `https://github.com/${repo}/issues/${blocker.number}`
+                        ? `#${blocker.number}`
+                        : blocker.url,
+                );
+                return `Blocked by open ${open.length === 1 ? "issue" : "issues"} ${names.join(", ")}.`;
+            } catch (error) {
+                checkCancellation(signal);
+                return `Cannot read native blockers for #${issue.number}: ${errorMessage(error)}`;
+            }
+        };
+
+        const reconsiderBlockedIssues = async (): Promise<void> => {
+            for (const { issue, blockedReason } of queue.snapshot().pending) {
+                if (blockedReason === undefined) continue;
+                queue.updateBlock(issue.number, await blockerReason(issue));
+            }
+        };
+
+        const skipIneligibleIssue = async (
+            issue: GitHubIssue,
+        ): Promise<void> => {
+            const reason =
+                issue.state !== "open"
+                    ? "Live reconciliation found that the issue is no longer open."
+                    : "Live reconciliation found that the issue no longer has every required label.";
+            const outcome = {
+                kind: IssueExecutionOutcomeKind.Skipped,
+                reason,
+            } as const;
+            outcomes.push({ issueNumber: issue.number, outcome });
+            queue.skip(issue.number);
+            await progress.emit({
+                stage: "issue-queue",
+                status: "skipped",
+                message: reason,
+                issue: { number: issue.number, title: issue.title },
+            });
+            activeQueueIssues.delete(issue.number);
+            activeIssue = undefined;
+            restoreCancellationCheckout = undefined;
+            await reconsiderBlockedIssues();
+            await persistState(RunStateStatus.Active);
+        };
+
         const processNextIssue = async (): Promise<boolean> => {
             checkCancellation(signal);
             const queuedIssue = queue.next();
             if (queuedIssue === undefined) return false;
+            activeQueueIssues.set(queuedIssue.number, queuedIssue);
             const issue = await githubIssues.refresh(repo, queuedIssue.number);
+            activeQueueIssues.set(issue.number, issue);
             if (!isIssueEligible(issue, issueFilters)) {
-                const reason =
-                    issue.state !== "open"
-                        ? "Live reconciliation found that the issue is no longer open."
-                        : "Live reconciliation found that the issue no longer has every required label.";
-                const outcome = {
-                    kind: IssueExecutionOutcomeKind.Skipped,
-                    reason,
-                } as const;
-                outcomes.push({ issueNumber: issue.number, outcome });
-                queue.skip(issue.number);
-                await progress.emit({
-                    stage: "issue-queue",
-                    status: "skipped",
-                    message: reason,
-                    issue: { number: issue.number, title: issue.title },
-                });
+                await skipIneligibleIssue(issue);
+                return true;
+            }
+            const blockedReason = await blockerReason(issue);
+            if (blockedReason !== undefined) {
+                queue.defer(issue, blockedReason);
                 activeQueueIssues.delete(issue.number);
-                activeIssue = undefined;
-                restoreCancellationCheckout = undefined;
                 await persistState(RunStateStatus.Active);
                 return true;
             }
-            activeQueueIssues.set(issue.number, issue);
             const issueContext = await prepareIssue(issue);
             const outcome = await executeIssue(issueContext);
             await finalizeIssue(issueContext, outcome);
+            await reconsiderBlockedIssues();
             return true;
         };
 

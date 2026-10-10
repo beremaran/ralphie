@@ -103,6 +103,11 @@ type TestRuntimeOptions = {
     readonly eventLog?: RunEventLog;
     /** Native sub-issues reported for every parent during reconciliation. */
     readonly parentSubIssues?: ReadonlyArray<GitHubIssue>;
+    readonly blockers?: Readonly<Record<number, ReadonlyArray<GitHubIssue>>>;
+    readonly listBlockedBy?: (
+        repository: string,
+        issueNumber: number,
+    ) => Promise<ReadonlyArray<GitHubIssue>>;
 };
 
 const testRuntime = (
@@ -114,6 +119,7 @@ const testRuntime = (
     let listIndex = 0;
     let refreshIndex = 0;
     let outcomeIndex = 0;
+    const closedIssues = new Set<number>();
     let captureIndex = options.captureStart ?? 0;
     const outcomes = options.outcomes ?? [
         {
@@ -210,6 +216,7 @@ const testRuntime = (
         close: async (_repository, issueNumber) => {
             calls.push(`closeIssue:${issueNumber}`);
             if (options.closeFailure) throw options.closeFailure;
+            closedIssues.add(issueNumber);
             return (
                 issueLists
                     .flat()
@@ -280,12 +287,23 @@ const testRuntime = (
         listSubIssues: async () => options.parentSubIssues ?? [],
         parentOf: async () => undefined,
         attachSubIssue: async () => {},
-        listBlockedBy: async () => [],
+        listBlockedBy:
+            options.listBlockedBy ??
+            (async (_repository: string, issueNumber: number) =>
+                (options.blockers?.[issueNumber] ?? []).map((blocker) => ({
+                    ...blocker,
+                    state:
+                        closedIssues.has(blocker.number) &&
+                        blocker.url.startsWith("https://github.com/owner/repo/")
+                            ? ("closed" as const)
+                            : blocker.state,
+                }))),
         addBlockedBy: async () => {},
     };
     return {
         githubConnection,
         githubIssues,
+        githubIssueRelationships: relationships,
         githubIssueMutations: mutations,
         parentCompletion: makeParentCompletionService({
             issues: githubIssues,
@@ -752,6 +770,7 @@ describe("workflow", () => {
                 states,
                 {
                     issueLists: [[firstIssue, blockedIssue]],
+                    blockers: { 44: [firstIssue] },
                     outcomes: [
                         {
                             kind: IssueExecutionOutcomeKind.HandOff,
@@ -810,6 +829,7 @@ describe("workflow", () => {
             },
             testRuntime(calls, states, {
                 issueLists: [[firstIssue, blockedIssue]],
+                blockers: { 44: [firstIssue] },
                 outcomes: [
                     {
                         kind: IssueExecutionOutcomeKind.HandOff,
@@ -853,6 +873,7 @@ describe("workflow", () => {
             baseOptions,
             testRuntime(calls, states, {
                 issueLists: [[firstIssue, blockedIssue]],
+                blockers: { 44: [firstIssue] },
                 outcomes: [
                     {
                         kind: IssueExecutionOutcomeKind.HandOff,
@@ -1862,6 +1883,306 @@ describe("workflow", () => {
         expect(calls).not.toContain("closeIssue:43");
     });
 });
+describe("workflow native blockers", () => {
+    const executedNumbers = (calls: ReadonlyArray<string>) =>
+        calls
+            .filter((call) => call.startsWith("executeIssue:"))
+            .map((call) => Number(call.split(":")[1]));
+
+    test("honours a manually linked blocker outside the intake filters", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const events: ProgressUpdate[] = [];
+        const blocker = { ...secondIssue, labels: [] };
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(
+                calls,
+                states,
+                {
+                    blockers: { 42: [blocker] },
+                },
+                events,
+            ),
+        );
+        expect(executedNumbers(calls)).toEqual([]);
+        expect(summary.outcomes).toEqual([
+            {
+                issueNumber: 42,
+                outcome: {
+                    kind: IssueExecutionOutcomeKind.Skipped,
+                    reason: "Blocked by open issue #43.",
+                },
+            },
+        ]);
+        expect(calls).not.toContain("closeIssue:42");
+        expect(
+            states.at(-1)?.queue.pending.map(({ number }) => number),
+        ).toEqual([42]);
+        expect(states.at(-1)?.queue.processedCount).toBe(0);
+        expect(events).toContainEqual(
+            expect.objectContaining({
+                stage: "issue-queue",
+                status: "skipped",
+                message: "Blocked by open issue #43.",
+            }),
+        );
+    });
+
+    test("ignores a generated body dependency without a native link", async () => {
+        const calls: string[] = [];
+        await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                issueLists: [
+                    [
+                        {
+                            ...firstIssue,
+                            body: '<!-- ralphie:decomposition root=7 parent=7 key="a" depth=1 -->\n\n## Blocked by\n\n- #43',
+                        },
+                        secondIssue,
+                    ],
+                ],
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([42, 43]);
+    });
+
+    test("only closed blockers release dependents, including closed tracking issues", async () => {
+        const calls: string[] = [];
+        await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                blockers: {
+                    42: [{ ...secondIssue, state: "closed", subIssueCount: 3 }],
+                },
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([42]);
+    });
+
+    test("an open tracking issue still blocks after all of its children close", async () => {
+        const calls: string[] = [];
+        const tracking = { ...secondIssue, subIssueCount: 1 };
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                issueLists: [[firstIssue, tracking]],
+                blockers: { 42: [tracking] },
+                parentSubIssues: [
+                    { ...firstIssue, number: 99, state: "closed" },
+                ],
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([]);
+        expect(summary.counts.skipped).toBe(1);
+        expect(calls).not.toContain("closeIssue:43");
+    });
+
+    test("keeps cross-repository blockers distinct from completed local issues", async () => {
+        const calls: string[] = [];
+        const other = {
+            ...firstIssue,
+            url: "https://github.com/other/repo/issues/42",
+        };
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                issueLists: [[firstIssue, secondIssue]],
+                blockers: { 43: [other] },
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([42]);
+        expect(summary.outcomes[1]?.outcome).toEqual({
+            kind: IssueExecutionOutcomeKind.Skipped,
+            reason: "Blocked by open issue https://github.com/other/repo/issues/42.",
+        });
+    });
+
+    test("reconsiders a dependent after its native blocker completes", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        await workflow(
+            baseOptions,
+            testRuntime(calls, states, {
+                issueLists: [[secondIssue, firstIssue]],
+                blockers: { 43: [firstIssue] },
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([42, 43]);
+        expect(states.at(-1)?.queue.pending).toEqual([]);
+        expect(states.at(-1)?.queue.processedCount).toBe(2);
+    });
+
+    test("notices an external blocker closing during independent work and rechecks before execution", async () => {
+        const calls: string[] = [];
+        const reads: number[] = [];
+        let closed = false;
+        await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                issueLists: [[firstIssue, secondIssue]],
+                listBlockedBy: async (_repo, number) => {
+                    reads.push(number);
+                    return number === 42
+                        ? [
+                              {
+                                  ...secondIssue,
+                                  number: 99,
+                                  url: "https://github.com/other/repo/issues/99",
+                                  state: closed ? "closed" : "open",
+                              },
+                          ]
+                        : [];
+                },
+                executeGate: async () => {
+                    closed = true;
+                },
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([43, 42]);
+        expect(reads).toEqual([42, 43, 42, 42]);
+    });
+
+    test("honours a native blocker added during earlier work", async () => {
+        const calls: string[] = [];
+        let added = false;
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                issueLists: [[firstIssue, secondIssue]],
+                executeGate: async () => {
+                    added = true;
+                },
+                listBlockedBy: async (_repo, number) =>
+                    number === 43 && added
+                        ? [
+                              {
+                                  ...firstIssue,
+                                  number: 99,
+                                  url: "https://github.com/owner/repo/issues/99",
+                              },
+                          ]
+                        : [],
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([42]);
+        expect(summary.counts.skipped).toBe(1);
+    });
+
+    test("reports unreadable native links and continues independent work", async () => {
+        const calls: string[] = [];
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                issueLists: [[firstIssue, secondIssue]],
+                listBlockedBy: async (_repo, number) => {
+                    if (number === 42)
+                        throw new Error("403: missing permission");
+                    return [];
+                },
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([43]);
+        expect(summary.counts.failed).toBe(0);
+        expect(
+            summary.outcomes.find(({ issueNumber }) => issueNumber === 42)
+                ?.outcome,
+        ).toEqual({
+            kind: IssueExecutionOutcomeKind.Skipped,
+            reason: "Cannot read native blockers for #42: 403: missing permission",
+        });
+    });
+
+    test("does not assume an unknown blocker state is closed", async () => {
+        const calls: string[] = [];
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                blockers: { 42: [{ ...secondIssue, state: undefined }] },
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([]);
+        expect(summary.counts.skipped).toBe(1);
+        expect(summary.outcomes[0]?.outcome).toEqual({
+            kind: IssueExecutionOutcomeKind.Skipped,
+            reason: "Cannot determine native blocker states: https://github.com/owner/repo/issues/43.",
+        });
+    });
+
+    test("reports each member of a dependency cycle and finishes without polling", async () => {
+        const calls: string[] = [];
+        const reads: number[] = [];
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                issueLists: [[firstIssue, secondIssue]],
+                listBlockedBy: async (_repo, number) => {
+                    reads.push(number);
+                    return [number === 42 ? secondIssue : firstIssue];
+                },
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([]);
+        expect(reads).toEqual([42, 43]);
+        expect(summary.counts.skipped).toBe(2);
+        expect(summary.outcomes.map(({ outcome }) => outcome)).toEqual([
+            {
+                kind: IssueExecutionOutcomeKind.Skipped,
+                reason: "Blocked by open issue #43.",
+            },
+            {
+                kind: IssueExecutionOutcomeKind.Skipped,
+                reason: "Blocked by open issue #42.",
+            },
+        ]);
+    });
+
+    test("skipping an open issue that lost its label does not release its dependent", async () => {
+        const calls: string[] = [];
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                issueLists: [[secondIssue, firstIssue]],
+                refreshedIssues: { 42: { ...firstIssue, labels: [] } },
+                blockers: { 43: [firstIssue] },
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([]);
+        expect(summary.counts.skipped).toBe(2);
+        expect(
+            summary.outcomes.find(({ issueNumber }) => issueNumber === 43)
+                ?.outcome,
+        ).toEqual({
+            kind: IssueExecutionOutcomeKind.Skipped,
+            reason: "Blocked by open issue #42.",
+        });
+    });
+
+    test("cancels during a dependency read without turning cancellation into a skip", async () => {
+        const controller = new AbortController();
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        await expect(
+            workflow(
+                { ...baseOptions, signal: controller.signal },
+                testRuntime(calls, states, {
+                    listBlockedBy: async () => {
+                        controller.abort();
+                        throw new Error("Interrupted");
+                    },
+                }),
+            ),
+        ).rejects.toThrow("Run cancelled");
+        expect(executedNumbers(calls)).toEqual([]);
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Active);
+        expect(
+            states.at(-1)?.queue.pending.map(({ number }) => number),
+        ).toEqual([42]);
+        expect(states.at(-1)?.queue.processedCount).toBe(0);
+    });
+});
+
 describe("workflow AFK triage", () => {
     const stateLabels = {
         "needs-triage": "needs-triage",

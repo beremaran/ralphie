@@ -1,12 +1,12 @@
 import { type GitHubIssue } from "../../github/domain.ts";
 import {
     isDecomposedParent,
-    parseGeneratedIssueDependencies,
+    parseDecompositionMarker,
 } from "./decomposition-markdown.ts";
 
 export type QueuedIssue = {
     readonly issue: GitHubIssue;
-    readonly dependsOn?: ReadonlyArray<number>;
+    readonly blockedReason?: string;
 };
 
 export enum IssueQueueState {
@@ -20,6 +20,11 @@ export type IssueQueue = {
     readonly complete: (issueNumber: number) => void;
     readonly skip: (issueNumber: number) => void;
     readonly refresh: (issues: ReadonlyArray<QueuedIssue>) => number;
+    readonly defer: (issue: GitHubIssue, reason: string) => void;
+    readonly updateBlock: (
+        issueNumber: number,
+        reason: string | undefined,
+    ) => void;
     readonly pendingCount: () => number;
     readonly processedCount: () => number;
     readonly state: () => IssueQueueState;
@@ -41,6 +46,12 @@ export const createIssueQueue = (
     const refresh = (issues: ReadonlyArray<QueuedIssue>): number => {
         let added = 0;
         for (const issue of issues) {
+            const index = pending.findIndex(
+                (entry) => entry.issue.number === issue.issue.number,
+            );
+            if (index !== -1) {
+                pending[index] = { ...pending[index], issue: issue.issue };
+            }
             if (!known.has(issue.issue.number)) {
                 known.add(issue.issue.number);
                 pending.push(issue);
@@ -54,10 +65,8 @@ export const createIssueQueue = (
 
     return {
         next: () => {
-            const readyIndex = pending.findIndex((candidate) =>
-                (candidate.dependsOn ?? []).every((dependency) =>
-                    completed.has(dependency),
-                ),
+            const readyIndex = pending.findIndex(
+                (candidate) => candidate.blockedReason === undefined,
             );
             if (readyIndex === -1) return undefined;
 
@@ -76,14 +85,28 @@ export const createIssueQueue = (
             completed.add(issueNumber);
         },
         refresh,
+        defer: (issue, reason) => {
+            processed = Math.max(0, processed - 1);
+            pending.push({ issue, blockedReason: reason });
+        },
+        updateBlock: (issueNumber, reason) => {
+            const index = pending.findIndex(
+                (entry) => entry.issue.number === issueNumber,
+            );
+            const entry = pending[index];
+            if (entry !== undefined) {
+                pending[index] = {
+                    issue: entry.issue,
+                    ...(reason === undefined ? {} : { blockedReason: reason }),
+                };
+            }
+        },
         pendingCount: () => pending.length,
         processedCount: () => processed,
         state: () => {
             if (pending.length === 0) return IssueQueueState.Exhausted;
-            return pending.some((candidate) =>
-                (candidate.dependsOn ?? []).every((dependency) =>
-                    completed.has(dependency),
-                ),
+            return pending.some(
+                (candidate) => candidate.blockedReason === undefined,
             )
                 ? IssueQueueState.Ready
                 : IssueQueueState.DependencyBlocked;
@@ -101,7 +124,9 @@ export const createIssueQueue = (
                               })),
                           }),
                 },
-                dependsOn: [...(entry.dependsOn ?? [])],
+                ...(entry.blockedReason === undefined
+                    ? {}
+                    : { blockedReason: entry.blockedReason }),
             })),
             completedIssueNumbers: [...completed],
             processedCount: processed,
@@ -109,77 +134,18 @@ export const createIssueQueue = (
     };
 };
 
-/**
- * Preserve GitHub ordering while attaching dependencies that are still open.
- * Decomposed parents are tracking issues kept open for native sub-issue
- * progress and are never queued for execution; only their children are. An
- * open dependency on a decomposed parent resolves transitively to that
- * parent's open leaf descendants so a child can never deadlock on a tracking
- * issue that is never queued.
- */
+/** Preserve discovery ordering and exclude tracking issues from execution. */
 export const toQueuedIssues = (
     issues: ReadonlyArray<GitHubIssue>,
 ): ReadonlyArray<QueuedIssue> => {
-    const openIssueNumbers = new Set(issues.map(({ number }) => number));
-    const openDecomposedParents = new Set(
+    const trackingIssues = new Set(
         issues.filter(isDecomposedParent).map(({ number }) => number),
     );
-    const openDescendants = new Map<number, number[]>();
     for (const issue of issues) {
-        const lineage =
-            /<!--\s*ralphie:decomposition\b[^>]*\broot=(\d+)\b[^>]*\bparent=(\d+)\b/i.exec(
-                issue.body ?? "",
-            );
-        if (lineage?.[1] === undefined || lineage[2] === undefined) continue;
-        // A parent body is never rewritten, so an open child's marker also
-        // identifies its open parent as a tracking issue.
-        if (openIssueNumbers.has(Number(lineage[2]))) {
-            openDecomposedParents.add(Number(lineage[2]));
-        }
-        for (const ancestor of new Set([
-            Number(lineage[1]),
-            Number(lineage[2]),
-        ])) {
-            const descendants = openDescendants.get(ancestor) ?? [];
-            descendants.push(issue.number);
-            openDescendants.set(ancestor, descendants);
-        }
+        const marker = parseDecompositionMarker(issue.body);
+        if (marker !== undefined) trackingIssues.add(marker.parentIssueNumber);
     }
-
-    /**
-     * Resolve a generated dependency to the concrete open issues that must
-     * complete first:
-     * - An open decomposed parent is a tracking issue that is never queued,
-     *   so its open children block instead; recurse so a chain of containers
-     *   always resolves to the leaf issues that are actually queued.
-     * - Any other open issue blocks directly.
-     * - A closed or unknown dependency blocks on its open descendants when
-     *   the batch re-decomposed it, and is treated as satisfied when the
-     *   batch cannot see it (its closure predates this queue view).
-     */
-    const expandOpenDependency = (dependency: number): number[] => {
-        const expandDescendants = (): number[] => [
-            ...new Set(
-                (openDescendants.get(dependency) ?? []).flatMap(
-                    expandOpenDependency,
-                ),
-            ),
-        ];
-        if (openDecomposedParents.has(dependency)) return expandDescendants();
-        if (openIssueNumbers.has(dependency)) return [dependency];
-        return expandDescendants();
-    };
-
     return issues
-        .filter((issue) => !openDecomposedParents.has(issue.number))
-        .map((issue) => ({
-            issue,
-            dependsOn: [
-                ...new Set(
-                    parseGeneratedIssueDependencies(issue).flatMap(
-                        expandOpenDependency,
-                    ),
-                ),
-            ],
-        }));
+        .filter((issue) => !trackingIssues.has(issue.number))
+        .map((issue) => ({ issue }));
 };

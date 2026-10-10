@@ -46,13 +46,6 @@ const alreadyResolvedOutcome = (
     evidence: decision.evidence,
 });
 
-const blockedOutcome = (
-    blockedBy: ReadonlyArray<number>,
-): IssueExecutionOutcome => ({
-    kind: IssueExecutionOutcomeKind.Skipped,
-    reason: `Blocked by open ${blockedBy.length === 1 ? "issue" : "issues"} ${blockedBy.map((number) => `#${number}`).join(", ")}.`,
-});
-
 /** Assess one issue, retain the decision, then route it to its concrete workflow. */
 export const makeIssueExecutorService = (
     artifactStores: IssueArtifactStoreService,
@@ -216,9 +209,6 @@ export const makeIssueExecutorService = (
                 context.signal,
             );
             return undefined;
-        }
-        if (decision.disposition === PreflightDisposition.Blocked) {
-            return blockedOutcome(decision.blockedBy);
         }
         if (decision.disposition === PreflightDisposition.AlreadyResolved) {
             return await verifyAlreadyResolved(context, artifacts);
