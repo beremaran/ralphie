@@ -8,7 +8,6 @@ import {
     isDecomposedParent,
     renderChildIssueBody,
 } from "../../src/issues/domain/decomposition-markdown.ts";
-import { toQueuedIssues } from "../../src/issues/domain/queue.ts";
 
 const issue = (number: number, body: string | null = null): GitHubIssue => ({
     number,
@@ -43,17 +42,6 @@ describe("decomposition issue model", () => {
             false,
         );
         expect(isDecomposedParent(issue(7, "Untouched body."))).toBe(false);
-    });
-
-    test("the queue skips a parent named by an open child marker", () => {
-        const parent = issue(7, "Untouched body.");
-        const child = issue(
-            11,
-            '<!-- ralphie:decomposition root=7 parent=7 key="a" depth=1 -->',
-        );
-        expect(
-            toQueuedIssues([parent, child]).map(({ issue }) => issue.number),
-        ).toEqual([11]);
     });
 
     test("maps the native sub-issue count from GitHub", () => {

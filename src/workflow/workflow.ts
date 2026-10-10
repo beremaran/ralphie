@@ -11,7 +11,6 @@ import {
     type GitHubIssue,
     type IssueFilters,
 } from "../github/domain.ts";
-import { isDecomposedParent } from "../issues/domain/decomposition-markdown.ts";
 import {
     IssueExecutionOutcomeKind,
     type IssueExecutionContext,
@@ -659,7 +658,6 @@ export const workflow = async (
         gitRepository: repository,
         gitRepositoryInvariant: invariantService,
         gitIssueCheckpoint: checkpoints,
-        parentCompletion,
         issueExecutor: normalIssueExecutor,
         harness,
     } = runtime;
@@ -855,7 +853,6 @@ export const workflow = async (
             outcomes,
             persistState,
             issueExecutor,
-            discoveredIssues,
         } = await prepareWorkflow();
 
         const restoreIssueCheckout =
@@ -870,64 +867,6 @@ export const workflow = async (
                     ),
                 );
             };
-
-        /**
-         * Complete any decomposed tracking parent whose sub-issues are all
-         * closed. Runs against issues the run already discovered or
-         * refreshed, so a parent whose final child closed in a previous run
-         * is completed on the next run without extra discovery reads.
-         */
-        const reconcileDiscoveredParents = async (
-            issues: ReadonlyArray<GitHubIssue>,
-        ): Promise<void> => {
-            for (const parent of issues.filter(isDecomposedParent)) {
-                await track(
-                    progress,
-                    "issue-closure",
-                    `Checking whether parent issue #${parent.number} is complete...`,
-                    () => parentCompletion.reconcileParent(repo, parent.number),
-                    (completed) =>
-                        completed
-                            ? `Parent issue #${parent.number} completed; every sub-issue is closed.`
-                            : `Parent issue #${parent.number} stays open; some sub-issues are not closed yet.`,
-                    {
-                        issue: {
-                            number: parent.number,
-                            title: parent.title,
-                        },
-                    },
-                );
-            }
-        };
-
-        /** Reconcile the tracking parent of a just-completed child issue. */
-        const reconcileParentOfCompletedChild = async (
-            issueContext: WorkflowIssueContext,
-        ): Promise<void> => {
-            await track(
-                progress,
-                "issue-closure",
-                `Checking whether the parent of #${issueContext.issue.number} is complete...`,
-                () =>
-                    parentCompletion.reconcileAfterChildCompletion(
-                        repo,
-                        issueContext.issue.number,
-                        issueContext.issue.body,
-                    ),
-                (completed) =>
-                    completed
-                        ? `Parent of #${issueContext.issue.number} completed; every sub-issue is closed.`
-                        : `Parent of #${issueContext.issue.number} remains open.`,
-                {
-                    issue: {
-                        number: issueContext.issue.number,
-                        title: issueContext.issue.title,
-                    },
-                },
-            );
-        };
-
-        await reconcileDiscoveredParents(discoveredIssues);
 
         const captureHandOffCheckout = async (
             issueContext: WorkflowIssueContext,
@@ -1063,7 +1002,6 @@ export const workflow = async (
             };
             await persistState(RunStateStatus.Active, activeIssue);
             await closeCompletedIssue(issueContext, outcome);
-            await reconcileParentOfCompletedChild(issueContext);
         };
 
         const completeQueueItem = (
@@ -1196,7 +1134,6 @@ export const workflow = async (
                     issues: queueDisplayIssues(queue),
                 },
             });
-            await reconcileDiscoveredParents(refreshed);
             await persistState(RunStateStatus.Active);
         };
 
@@ -1277,6 +1214,54 @@ export const workflow = async (
             if (promoted.length > 0) await refreshQueue();
         };
 
+        const collectTrackingLeaves = async (
+            blocker: GitHubIssue,
+            open: GitHubIssue[],
+            visited: Set<string>,
+        ): Promise<void> => {
+            if (visited.has(blocker.url))
+                throw new Error(`Cyclic native sub-issues: ${blocker.url}`);
+            visited.add(blocker.url);
+            const repository = new URL(blocker.url).pathname
+                .split("/")
+                .slice(1, 3)
+                .join("/");
+            const children = await githubIssueRelationships.listSubIssues(
+                repository,
+                blocker.number,
+            );
+            checkCancellation(signal);
+            for (const child of children)
+                await collectBlockerLeaves(child, open, visited);
+            visited.delete(blocker.url);
+        };
+
+        const collectBlockerLeaves = async (
+            blocker: GitHubIssue,
+            open: GitHubIssue[],
+            visited: Set<string>,
+        ): Promise<void> => {
+            if (blocker.state === "closed") return;
+            if (blocker.state !== "open")
+                throw new Error(
+                    `Cannot determine native blocker state: ${blocker.url}`,
+                );
+            if ((blocker.subIssueCount ?? 0) === 0) {
+                open.push(blocker);
+                return;
+            }
+            await collectTrackingLeaves(blocker, open, visited);
+        };
+
+        const openBlockerLeaves = async (
+            blockers: ReadonlyArray<GitHubIssue>,
+        ): Promise<GitHubIssue[]> => {
+            const open: GitHubIssue[] = [];
+            for (const blocker of blockers)
+                await collectBlockerLeaves(blocker, open, new Set());
+            return open;
+        };
+
         const blockerReason = async (
             issue: GitHubIssue,
         ): Promise<string | undefined> => {
@@ -1292,9 +1277,7 @@ export const workflow = async (
                 );
                 if (unreadable.length > 0)
                     return `Cannot determine native blocker states: ${unreadable.map((blocker) => blocker.url).join(", ")}.`;
-                const open = blockers.filter(
-                    (blocker) => blocker.state === "open",
-                );
+                const open = await openBlockerLeaves(blockers);
                 if (open.length === 0) return undefined;
                 const names = open.map((blocker) =>
                     blocker.url ===
@@ -1320,9 +1303,11 @@ export const workflow = async (
             issue: GitHubIssue,
         ): Promise<void> => {
             const reason =
-                issue.state !== "open"
-                    ? "Live reconciliation found that the issue is no longer open."
-                    : "Live reconciliation found that the issue no longer has every required label.";
+                (issue.subIssueCount ?? 0) > 0
+                    ? "Live reconciliation found that the issue is a tracking issue."
+                    : issue.state !== "open"
+                      ? "Live reconciliation found that the issue is no longer open."
+                      : "Live reconciliation found that the issue no longer has every required label.";
             const outcome = {
                 kind: IssueExecutionOutcomeKind.Skipped,
                 reason,
@@ -1349,7 +1334,10 @@ export const workflow = async (
             activeQueueIssues.set(queuedIssue.number, queuedIssue);
             const issue = await githubIssues.refresh(repo, queuedIssue.number);
             activeQueueIssues.set(issue.number, issue);
-            if (!isIssueEligible(issue, issueFilters)) {
+            if (
+                !isIssueEligible(issue, issueFilters) ||
+                (issue.subIssueCount ?? 0) > 0
+            ) {
                 await skipIneligibleIssue(issue);
                 return true;
             }

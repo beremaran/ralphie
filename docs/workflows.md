@@ -27,11 +27,11 @@ an agent-ready issue can start. This applies to manually created links and
 Ralphie-created links; body text is not a scheduling dependency. Intake filters
 select work to execute, not which blockers count.
 
-- Every open native blocker prevents execution, regardless of its labels,
+- Every open native leaf blocker prevents execution, regardless of its labels,
   inclusion in the run, or repository. Reading a blocker does not schedule it.
-- A blocker releases its dependents only when it is closed, including closure
-  as `not planned`. An open tracking issue continues blocking even when all
-  its children are closed; child completion does not substitute for closure.
+- A leaf blocker releases its dependents when it is closed, including closure
+  as `not planned`. A tracking blocker resolves to its open leaf descendants;
+  closing its children releases dependents while the tracking issue stays open.
 - Fetch native blockers and their current states immediately before starting
   each issue. Reconsider blocked issues after each issue finishes. Changes
   during an active session take effect at the next scheduling decision.
@@ -355,16 +355,10 @@ attached to the wrong parent, or a native relationship that disagrees with a
 child's marker, halts with a recovery diagnostic instead of silently
 reparenting or duplicating issues.
 
-The decomposed parent remains open as the native tracking issue and exposes
-GitHub's completion progress for its sub-issues. Ralphie never edits its body;
-it recognises the parent by its native sub-issues (and by open children whose
-marker names it), so it is not queued again. It is closed as `completed`,
-with one explanatory comment, only when its child work is finished: completing the
-final child reconciles its parent immediately, and every run also
-reconciles decomposed parents it discovers or refreshes, so a parent whose
-final child closed in a previous run is completed on a later run. The open-issue
-queue is refreshed after decomposition; newly eligible children can run during
-the same invocation. If dependencies remain open after the queue is exhausted,
+An issue with native sub-issues is a tracking issue and is never queued,
+regardless of Ralphie markers in its body or its children's bodies. Ralphie
+never comments on or closes a parent when its children finish, including parents
+left open by previous runs. If dependencies remain open after the queue is exhausted,
 Ralphie records each blocked issue as a skipped outcome naming its open
 blockers and leaves it pending instead of handing it to an agent, then drains
 later work and completes the run. Blocked issues remain open and keep their

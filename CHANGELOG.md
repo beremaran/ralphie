@@ -12,11 +12,13 @@ All notable changes to Ralphie are documented here. The project follows
   with reason `implementation_exhausted` and the diagnostic location. It no
   longer starts decomposition. Removed the `escalated` outcome and the
   decomposition-specific review recovery result fields.
+- Tracking issues are identified by native sub-issues alone. Removed automatic
+  parent completion: parents stay open without completion comments.
 
 - Scheduling now uses live native GitHub `blocked by` links, including links
   created manually, blockers outside intake filters, and other repositories.
-  Only closure releases a blocker, including tracking issues; generated issue
-  body dependencies no longer control the queue.
+  Leaf blocker closure releases dependents; tracking blockers wait on open leaf
+  descendants. Generated issue body dependencies no longer control the queue.
 - Blockers are rechecked before starting an issue and waiting issues are
   reconsidered after each issue finishes. Unreadable blockers and dependency
   cycles are reported as skipped work without label changes or polling;
