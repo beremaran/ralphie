@@ -124,20 +124,41 @@ const outcomeSchema = z.preprocess((value) => {
     return value;
 }, currentOutcomeSchema);
 
+const migrateSavedRoles = (value: unknown): unknown => {
+    if (
+        typeof value !== "object" ||
+        value === null ||
+        !("preflight" in value)
+    ) {
+        return value;
+    }
+    const { preflight, ...roles } = value;
+    return {
+        ...roles,
+        "hand-off-verifier":
+            "hand-off-verifier" in roles
+                ? roles["hand-off-verifier"]
+                : preflight,
+    };
+};
+
 const runStateFields = {
     status: z.enum(RunStateStatus),
     runId: z.string().min(1),
     repository: z.string().min(1),
     branch: z.string().min(1),
     /** The harness assignment of every role for this run. */
-    roles: z.record(
-        z.enum(HARNESS_ROLES),
-        z.object({
-            harness: z.string().min(1),
-            approval: z.enum(["safe", "yolo"]).optional(),
-            model: z.string().min(1).optional(),
-            effort: z.string().min(1).optional(),
-        }),
+    roles: z.preprocess(
+        migrateSavedRoles,
+        z.record(
+            z.enum(HARNESS_ROLES),
+            z.object({
+                harness: z.string().min(1),
+                approval: z.enum(["safe", "yolo"]).optional(),
+                model: z.string().min(1).optional(),
+                effort: z.string().min(1).optional(),
+            }),
+        ),
     ),
     maxDecompositionDepth: z
         .number()
