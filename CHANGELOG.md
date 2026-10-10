@@ -20,7 +20,10 @@ All notable changes to Ralphie are documented here. The project follows
   no-change attempts still require resolution-verifier proof. Saved artifacts
   drop the retired entry while preserving other artifacts. New active issue
   state uses `issue-execution`; saved `preflight` stages remain resumable.
-  Hand-off verification retains the `preflight` role.
+- Renamed the read-only hand-off verification role from `preflight` to
+  `hand-off-verifier`, retaining its harness, model and effort defaults.
+  `roles.preflight` is a removed key; use `roles.hand-off-verifier` instead.
+  Saved runs migrate the old role assignment while retaining its settings.
 
 ## [0.2.3] - 2026-10-08
 

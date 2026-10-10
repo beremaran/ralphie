@@ -325,6 +325,34 @@ roles:
         }
     });
 
+    test("assigns the configured hand-off verifier harness, model and effort", async () => {
+        const config = await writeTemporaryFile(`
+roles:
+  hand-off-verifier:
+    harness: codex
+    model: gpt-5
+    effort: high
+`);
+        const options = await workflowOptionsFor([
+            "acme/api",
+            "--config",
+            config,
+        ]);
+        expect(options.roles["hand-off-verifier"]).toEqual({
+            harness: "codex",
+            approval: "safe",
+            model: "gpt-5",
+            effort: "high",
+        });
+    });
+
+    test("rejects the removed preflight role with its replacement", async () => {
+        const { message } = await failureFor("roles:\n  preflight: claude\n");
+        expect(message).toContain(
+            "roles.preflight: removed key; use roles.hand-off-verifier instead",
+        );
+    });
+
     test("layers roles and harnesses per repository and per run", async () => {
         const config = await writeTemporaryFile(`
 harnesses:

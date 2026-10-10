@@ -56,7 +56,7 @@ describe("agent sessions over the harness", () => {
     test("surface the hand-off side channel from the result", async () => {
         const fake = makeFakeHarness({
             roles: {
-                preflight: {
+                "hand-off-verifier": {
                     value: {
                         result: { ok: true },
                         handOff: { reason: "missing_information" },
@@ -67,7 +67,7 @@ describe("agent sessions over the harness", () => {
 
         const result = await requestStructuredOutput(
             { harness: fake.service, roles: defaultRoles() },
-            { ...base, role: "preflight", schema },
+            { ...base, role: "hand-off-verifier", schema },
         );
 
         expect(result.handOff).toEqual({

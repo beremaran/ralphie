@@ -76,7 +76,10 @@ const issueLines = (
     if (issue.code === "unrecognized_keys") {
         return issue.keys.map((key) => ({
             path: [...issue.path, key],
-            message: "unknown key",
+            message:
+                key === "preflight" && issue.path.at(-1) === "roles"
+                    ? "removed key; use roles.hand-off-verifier instead"
+                    : "unknown key",
         }));
     }
     const message =
