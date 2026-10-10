@@ -24,7 +24,7 @@ buried in a landing page.
    settings, invocation, output, and environment variables.
 3. [Operations and recovery](operations-and-recovery.md): interpret output,
    inspect artifacts, and understand what remains after interruption.
-4. [Workflows](workflows.md): understand implementation, decomposition, and
+4. [Workflows](workflows.md): understand implementation and
    direct-push delivery.
 
 ### Contributor
@@ -50,7 +50,7 @@ buried in a landing page.
 | Page | Purpose |
 | --- | --- |
 | [Getting started](getting-started.md) | Install Ralphie, configure credentials, verify it, and run the first run. |
-| [Workflows](workflows.md) | Explain issue routing, implementation, decomposition, and direct-push delivery. |
+| [Workflows](workflows.md) | Explain issue routing, implementation and direct-push delivery. |
 | [Safety](safety.md) | Define deterministic Git/GitHub safety checks and destructive workspace behavior. |
 | [Configuration](configuration.md) | Define the YAML config file, every key and default, repository overrides, and `--set`. |
 | [CLI reference](cli-reference.md) | Record the command syntax, remaining options, environment variables, and recipes. |
