@@ -1,9 +1,3 @@
-export type DecompositionChildrenQuery = {
-    readonly rootIssueNumber: number;
-    readonly parentIssueNumber: number;
-    readonly depth: number;
-};
-
 export enum IssueSort {
     Created = "created",
     Updated = "updated",
@@ -57,10 +51,6 @@ export type GitHubIssue = {
     readonly commentVersion?: string;
     /** Number of native sub-issues, when GitHub reports it. */
     readonly subIssueCount?: number;
-};
-
-export type GitHubDecompositionChild = GitHubIssue & {
-    readonly decompositionKey: string;
 };
 
 const normalizedLabel = (label: string): string => label.toLowerCase();

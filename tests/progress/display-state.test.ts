@@ -126,7 +126,7 @@ describe("display state", () => {
 
     test("provides a label for every progress stage", () => {
         const stages = Object.keys(PROGRESS_STAGE_LABELS) as ProgressStage[];
-        expect(stages).toHaveLength(29);
+        expect(stages).toHaveLength(27);
         expect(stages).not.toContain("preflight");
         expect(stages).not.toContain("decomposition");
         for (const stage of stages) {

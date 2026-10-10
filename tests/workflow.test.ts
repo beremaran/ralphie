@@ -173,7 +173,6 @@ const testRuntime = (
         },
     };
     const githubIssues: GitHubIssuesService = {
-        listDecompositionChildren: async () => [],
         refresh: async (_repo, issueNumber) => {
             calls.push(`refreshIssue:${issueNumber}`);
             if (options.refreshFailure) throw options.refreshFailure;
@@ -206,15 +205,6 @@ const testRuntime = (
         },
     };
     const mutations: GitHubIssueMutationService = {
-        create: async () => {
-            throw new RalphieError({ message: "unused" });
-        },
-        update: async () => {
-            throw new RalphieError({ message: "unused" });
-        },
-        comment: async (_repository, issueNumber) => {
-            calls.push(`commentIssue:${issueNumber}`);
-        },
         close: async (_repository, issueNumber) => {
             calls.push(`closeIssue:${issueNumber}`);
             if (options.closeFailure) throw options.closeFailure;
@@ -287,8 +277,6 @@ const testRuntime = (
     const progress: ProgressReporterService = progressRecorder;
     const relationships = {
         listSubIssues: async () => options.parentSubIssues ?? [],
-        parentOf: async () => undefined,
-        attachSubIssue: async () => {},
         listBlockedBy:
             options.listBlockedBy ??
             (async (_repository: string, issueNumber: number) =>
@@ -300,7 +288,6 @@ const testRuntime = (
                             ? ("closed" as const)
                             : blocker.state,
                 }))),
-        addBlockedBy: async () => {},
     };
     return {
         githubConnection,
