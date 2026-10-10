@@ -59,7 +59,7 @@ the GitHub capability adapters share one adapter-owned session, git adapters
 receive the command runner, and the run receives a composition-resolved
 `RunLayout` plus injected `Clock` and `IdGenerator`, so no application code
 reads the clock, generates ids, or composes workspace paths itself.
-Cross-cutting composed services such as parent completion and issue
+Cross-cutting composed services such as native dependency resolution and issue
 preparation live in `issues/app/`, and `workflow/ports.ts` exposes the
 driving `IssueWorkflow` port that the CLI invokes.
 

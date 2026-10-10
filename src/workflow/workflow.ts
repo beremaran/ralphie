@@ -1,3 +1,4 @@
+import { createNativeDependencyResolver } from "../issues/app/native-dependencies.ts";
 import type { SessionLimits } from "../agent/sessions.ts";
 import type { RoleAssignments } from "../harness/app/roles.ts";
 import {
@@ -1184,53 +1185,10 @@ export const workflow = async (
             if (promoted.length > 0) await refreshQueue();
         };
 
-        const collectTrackingLeaves = async (
-            blocker: GitHubIssue,
-            open: GitHubIssue[],
-            visited: Set<string>,
-        ): Promise<void> => {
-            if (visited.has(blocker.url))
-                throw new Error(`Cyclic native sub-issues: ${blocker.url}`);
-            visited.add(blocker.url);
-            const repository = new URL(blocker.url).pathname
-                .split("/")
-                .slice(1, 3)
-                .join("/");
-            const children = await githubIssueRelationships.listSubIssues(
-                repository,
-                blocker.number,
-            );
-            checkCancellation(signal);
-            for (const child of children)
-                await collectBlockerLeaves(child, open, visited);
-            visited.delete(blocker.url);
-        };
-
-        const collectBlockerLeaves = async (
-            blocker: GitHubIssue,
-            open: GitHubIssue[],
-            visited: Set<string>,
-        ): Promise<void> => {
-            if (blocker.state === "closed") return;
-            if (blocker.state !== "open")
-                throw new Error(
-                    `Cannot determine native blocker state: ${blocker.url}`,
-                );
-            if ((blocker.subIssueCount ?? 0) === 0) {
-                open.push(blocker);
-                return;
-            }
-            await collectTrackingLeaves(blocker, open, visited);
-        };
-
-        const openBlockerLeaves = async (
-            blockers: ReadonlyArray<GitHubIssue>,
-        ): Promise<GitHubIssue[]> => {
-            const open: GitHubIssue[] = [];
-            for (const blocker of blockers)
-                await collectBlockerLeaves(blocker, open, new Set());
-            return open;
-        };
+        const nativeDependencies = createNativeDependencyResolver(
+            githubIssueRelationships,
+            () => checkCancellation(signal),
+        );
 
         const blockerReason = async (
             issue: GitHubIssue,
@@ -1247,7 +1205,7 @@ export const workflow = async (
                 );
                 if (unreadable.length > 0)
                     return `Cannot determine native blocker states: ${unreadable.map((blocker) => blocker.url).join(", ")}.`;
-                const open = await openBlockerLeaves(blockers);
+                const open = await nativeDependencies.openLeaves(blockers);
                 if (open.length === 0) return undefined;
                 const names = open.map((blocker) =>
                     blocker.url ===
