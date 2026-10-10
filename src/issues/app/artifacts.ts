@@ -10,13 +10,11 @@ import { hasErrorCode, RalphieError } from "../../shared/error.ts";
 import type { IdGenerator, RunLayout } from "../../run/ports.ts";
 import {
     commitMessageDecisionSchema,
-    sessionFitDecisionSchema,
     issueBreakdownDecisionSchema,
     issueResolutionDecisionSchema,
     handOffDecisionSchema,
     reviewDecisionSchema,
     type CommitMessageDecision,
-    type SessionFitDecision,
     type IssueBreakdownDecision,
     type IssueResolutionDecision,
     IssueResolutionStatus,
@@ -27,7 +25,6 @@ import { MAX_REVIEW_ROUNDS } from "../domain/stage.ts";
 import { verificationEvidenceSchema } from "./verification.ts";
 
 export enum IssueArtifactKind {
-    PreflightDecision = "preflight-decision",
     IssueCheckpoint = "issue-checkpoint",
     ReviewAttempts = "review-attempts",
     CommitMessageDecision = "commit-message-decision",
@@ -68,11 +65,6 @@ export type HandOffDecisionArtifact = {
     readonly fingerprint: IssueFreshnessFingerprint;
 };
 
-export type PreflightDecisionArtifact = {
-    readonly decision: SessionFitDecision;
-    readonly fingerprint: IssueFreshnessFingerprint;
-};
-
 export type IssueResolutionDecisionArtifact = {
     readonly decision: IssueResolutionDecision;
     readonly fingerprint: IssueFreshnessFingerprint;
@@ -85,7 +77,6 @@ export type PendingHandOffArtifact = {
 };
 
 export type IssueArtifactValues = {
-    readonly [IssueArtifactKind.PreflightDecision]: PreflightDecisionArtifact;
     readonly [IssueArtifactKind.IssueCheckpoint]: IssueCheckpoint;
     readonly [IssueArtifactKind.ReviewAttempts]: ReadonlyArray<ReviewAttempt>;
     readonly [IssueArtifactKind.CommitMessageDecision]: CommitMessageDecision;
@@ -314,13 +305,6 @@ export const handOffDecisionArtifactSchema = z
     })
     .strict();
 
-export const preflightDecisionArtifactSchema = z
-    .object({
-        decision: sessionFitDecisionSchema,
-        fingerprint: issueFreshnessFingerprintSchema,
-    })
-    .strict();
-
 export const issueResolutionDecisionArtifactSchema = z
     .object({
         decision: issueResolutionDecisionSchema,
@@ -339,7 +323,6 @@ export const pendingHandOffArtifactSchema = z
 const validatedArtifactSchemas: Partial<Record<IssueArtifactKind, z.ZodType>> =
     {
         [IssueArtifactKind.HandOffDecision]: handOffDecisionArtifactSchema,
-        [IssueArtifactKind.PreflightDecision]: preflightDecisionArtifactSchema,
         [IssueArtifactKind.IssueResolutionDecision]:
             issueResolutionDecisionArtifactSchema,
         [IssueArtifactKind.PendingHandOff]: pendingHandOffArtifactSchema,
@@ -352,8 +335,6 @@ const createdCommitSchema = z.object({
 
 const persistedArtifactsV2BaseSchema = z
     .object({
-        [IssueArtifactKind.PreflightDecision]:
-            sessionFitDecisionSchema.optional(),
         [IssueArtifactKind.IssueCheckpoint]: issueCheckpointSchema.optional(),
         [IssueArtifactKind.ReviewAttempts]: z
             .array(reviewAttemptSchema)
@@ -375,16 +356,15 @@ const persistedArtifactsV2BaseSchema = z
     })
     .strict();
 
-const persistedArtifactsV2Schema = persistedArtifactsV2BaseSchema;
+const persistedArtifactsV2Schema = persistedArtifactsV2BaseSchema.extend({
+    "preflight-decision": z.unknown().optional(),
+});
 
 const persistedArtifactsSchema = persistedArtifactsV2BaseSchema
     .omit({
-        [IssueArtifactKind.PreflightDecision]: true,
         [IssueArtifactKind.IssueResolutionDecision]: true,
     })
     .extend({
-        [IssueArtifactKind.PreflightDecision]:
-            preflightDecisionArtifactSchema.optional(),
         [IssueArtifactKind.IssueResolutionDecision]:
             issueResolutionDecisionArtifactSchema.optional(),
         [IssueArtifactKind.HandOffDecision]:
@@ -400,11 +380,10 @@ const persistedArtifactsSchema = persistedArtifactsV2BaseSchema
 // never be produced by this store.
 const persistedArtifactsLoadSchema = persistedArtifactsV2BaseSchema
     .omit({
-        [IssueArtifactKind.PreflightDecision]: true,
         [IssueArtifactKind.IssueResolutionDecision]: true,
     })
     .extend({
-        [IssueArtifactKind.PreflightDecision]: z.unknown().optional(),
+        "preflight-decision": z.unknown().optional(),
         [IssueArtifactKind.IssueResolutionDecision]: z.unknown().optional(),
         [IssueArtifactKind.HandOffDecision]: z.unknown().optional(),
         [IssueArtifactKind.PendingHandOff]: z.unknown().optional(),
@@ -558,9 +537,10 @@ type LoadedArtifactState = {
 };
 
 const loadCurrentArtifactState = (value: unknown): LoadedArtifactState => {
-    const loaded = persistedArtifactStateLoadSchema.parse(value);
+    const parsed = persistedArtifactStateLoadSchema.parse(value);
+    const { "preflight-decision": removed, ...artifacts } = parsed.artifacts;
+    const loaded = { ...parsed, artifacts };
     const schemas = {
-        [IssueArtifactKind.PreflightDecision]: preflightDecisionArtifactSchema,
         [IssueArtifactKind.IssueResolutionDecision]:
             issueResolutionDecisionArtifactSchema,
         [IssueArtifactKind.HandOffDecision]: handOffDecisionArtifactSchema,
@@ -587,7 +567,7 @@ const loadCurrentArtifactState = (value: unknown): LoadedArtifactState => {
     return {
         state: persistedArtifactStateSchema.parse(loaded),
         migrated: false,
-        decisionsInvalidated: false,
+        decisionsInvalidated: removed !== undefined,
     };
 };
 
@@ -610,6 +590,7 @@ const migrateArtifactState = (
                     Object.entries(legacy.artifacts).filter(
                         ([kind]) =>
                             kind !== "complexity-decision" &&
+                            kind !== "preflight-decision" &&
                             kind !== IssueArtifactKind.IssueResolutionDecision,
                     ),
                 ),
@@ -845,7 +826,6 @@ const makeStore = (
         throwIfArtifactWriteAborted(signal, issueNumber);
         issueFreshnessFingerprintSchema.parse(fingerprint);
         const kinds = [
-            IssueArtifactKind.PreflightDecision,
             IssueArtifactKind.IssueResolutionDecision,
             IssueArtifactKind.HandOffDecision,
         ] as const;

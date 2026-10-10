@@ -971,7 +971,7 @@ export const workflow = async (
             activeQueueIssues.set(issue.number, issue);
             activeIssue = {
                 issueNumber: issue.number,
-                stage: "preflight",
+                stage: "issue-execution",
             };
             const issueBaseCheckout = { ...checkout };
             restoreCancellationCheckout =

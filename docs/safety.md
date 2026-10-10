@@ -80,8 +80,7 @@ Zod schema (natively where the harness supports it, otherwise from a final
 JSON block, with a bounded number of corrections), and the validated value is
 what the domain boundary accepts. A repository-backed blocker is the
 implementer's `needs_attention` status with a `needsAttention` object (`reason`
-and `questions`) in that result, or a pre-flight `hand_off` disposition; neither
-is a mutation-capable tool, and Ralphie verifies the request before handing
+and `questions`) in that result. It is not a mutation-capable tool, and Ralphie verifies the request before handing
 off. Ralphie
 stages, verifies, commits, pushes, and mutates
 GitHub through deterministic domain services. Invalid output or a harness failure

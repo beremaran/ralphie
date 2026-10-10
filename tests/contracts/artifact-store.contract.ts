@@ -3,12 +3,18 @@ import { describe, expect, test } from "bun:test";
 import {
     IssueArtifactKind,
     type IssueArtifactStore,
+    ISSUE_ARTIFACT_VERSION,
 } from "../../src/issues/app/artifacts.ts";
 import { ReviewVerdict } from "../../src/issues/domain/decisions.ts";
 import type { ReviewAttempt } from "../../src/issues/app/recovery.ts";
 
 export type ArtifactStoreHarness = {
     readonly name: string;
+    readonly loadSaved?: (state: unknown) => Promise<{
+        store: IssueArtifactStore;
+        readSaved: () => Promise<unknown>;
+        cleanup: () => Promise<void>;
+    }>;
     readonly make: () => Promise<{
         readonly store: IssueArtifactStore;
         readonly cleanup: () => Promise<void>;
@@ -35,6 +41,36 @@ export const issueArtifactStoreContract = (
     harness: ArtifactStoreHarness,
 ): void => {
     describe(`${harness.name} artifact store contract`, () => {
+        if (harness.loadSaved !== undefined) {
+            const loadSaved = harness.loadSaved;
+            test("drops a retired preflight-decision while retaining other saved artifacts", async () => {
+                const { store, readSaved, cleanup } = await loadSaved({
+                    version: ISSUE_ARTIFACT_VERSION,
+                    issueNumber: 42,
+                    repository: "owner/repo",
+                    artifacts: {
+                        "preflight-decision": {
+                            decision: { fitsOneSession: true },
+                        },
+                        "created-issue-numbers": { alpha: 51 },
+                    },
+                });
+                try {
+                    expect(
+                        await store.read(IssueArtifactKind.CreatedIssueNumbers),
+                    ).toEqual({ alpha: 51 });
+                    expect(await readSaved()).toEqual({
+                        version: ISSUE_ARTIFACT_VERSION,
+                        issueNumber: 42,
+                        repository: "owner/repo",
+                        artifacts: { "created-issue-numbers": { alpha: 51 } },
+                    });
+                } finally {
+                    await cleanup();
+                }
+            });
+        }
+
         test("round-trips a written artifact", async () => {
             const { store, cleanup } = await harness.make();
             try {

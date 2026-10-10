@@ -68,33 +68,20 @@ maintainer steps and grilling. It returns one outcome, and Ralphie applies it:
 Triage never rejects a request: it cannot apply `wontfix` and never writes
 `.out-of-scope/`. A triage session that fails marks only that issue failed.
 
-### Pre-flight
+### Issue execution
 
-Each issue gets exactly one read-only, schema-validated `preflight` session.
-It returns one disposition:
-
-- `actionable` with `fitsOneSession`: `true` routes to implementation, `false`
-  routes to decomposition.
-- `already_resolved`: tentative; see below.
-- `hand_off` with a reason, evidence and questions: the issue is handed
-  off (see [Hand-offs](#hand-offs)) while Ralphie continues with the next
-  queue item.
-
-Scheduling dependencies are checked deterministically before pre-flight; the
-session cannot return `blocked` or infer scheduling dependencies from issue prose.
-
-The prompt pins the exact checked-out commit so evidence is never mistaken for
-a newer revision. An actionable result is retained as an artifact, so a
-restart does not repeat the session.
+Every agent-ready issue starts with an implementer session. Pending hand-offs
+resume first, and a fresh recorded hand-off decision is reused without implementing.
+Scheduling dependencies are checked deterministically before issue execution.
+A no-change implementation requires fresh resolution-verifier proof; an unresolved
+verdict retries implementation while attempts remain.
 
 ```mermaid
 flowchart TD
     A[Open GitHub issue] --> Q{Native blockers closed and readable?}
-    Q -->|Yes| Z[Pre-flight session]
+    Q -->|Yes| C[Implementation session]
     Q -->|No| W[Keep pending, continue other work, report if still blocked]
-    Z -->|Hand-off| Y[Swap triage label, comment, continue queue]
-    Z -->|Actionable or apparently resolved| B{fitsOneSession}
-    B -->|true| C[Implementation session]
+    C -->|needs_attention| Y[Verify hand-off, swap triage label, continue queue]
     C --> D[Deterministically stage changes]
     D -->|Changes present| V[Configured verification]
     V -->|Passed| E[Candidate commit, standards and spec reviews]
@@ -102,13 +89,13 @@ flowchart TD
     R --> D
     D -->|No changes| N[Fresh structured resolution verification]
     N -->|Resolved with evidence| O[Close issue as completed]
-    N -->|Unresolved or uncertain| P[Fail and leave issue open]
+    N -->|Unresolved, attempts remain| C
+    N -->|Attempts exhausted| Y
     E -->|Approved| F[Squash candidates and reverify]
     E -->|Changes requested| G[Resume implementer with /implement]
     G --> D
     E -->|Review rounds exhausted| H[Preserve diagnostics and restore checkout]
-    B -->|false| I[Structured decomposition]
-    H --> I
+    H --> I[Structured decomposition]
     I --> J[Create and cross-link child issues]
     J --> K[Leave original issue untouched and open]
     K --> L[Refresh issue queue]
@@ -188,13 +175,8 @@ interrupted by a stop request is not a failure and hands nothing off. If the rev
 exhausted, Ralphie preserves the patch and review diagnostics, restores the
 clean checkpoint, and sends the issue through decomposition.
 
-Pre-flight's `already_resolved` disposition is tentative. A fresh verifier must
-confirm it before completion; an `unresolved` result corrects the route to
-actionable, proceeds to implementation, and supplies its summary
-and evidence to the first implementation session.
-
 Agent session failures (a harness error, timeout, or result that never
-validates) in pre-flight, the resolution verifier, hand-off verification or
+validates) in the resolution verifier, hand-off verification or
 decomposition are handled like implementation failures: the issue becomes a
 `ready-for-human` hand-off (reason `needs_human_judgment`) with preserved
 diagnostics, so it does not re-enter the queue unchanged. Checkout, repository
@@ -307,8 +289,8 @@ agent-ready label, the next run's intake skips it until a human relabels it.
 | `external_dependency` reported by a session | `ready-for-human` | Same write-up. |
 
 Exhausted attempts preserve a diagnostic patch and restore the clean checkout
-before the hand-off, like the other recovery paths. An open-blocker skip (from
-pre-flight or from queue order) is not a hand-off and changes nothing on
+before the hand-off, like the other recovery paths. An open-blocker skip from
+queue scheduling is not a hand-off and changes nothing on
 GitHub, and neither is a deferral caused by a limit, outage or expired login. The write-up deliberately avoids the `## Agent Brief` heading, which
 marks the contract an implementer works from. The recovery details are in
 [Operations and recovery](operations-and-recovery.md#hand-off-handling).
@@ -358,7 +340,7 @@ acyclic. The breakdown is persisted before the first GitHub mutation.
 
 Each child receives a stable marker containing root, parent, key, and depth.
 The positive `limits.maxDecompositionDepth` setting (default `3`) bounds recursive
-splitting and is persisted in run state. If direct pre-flight routing or review
+splitting and is persisted in run state. If review
 exhaustion would exceed it, Ralphie does not attempt another breakdown: it
 hands the issue off as `ready-for-human` with reason
 `decomposition_limit_reached` and continues independent queued work. The
@@ -387,9 +369,9 @@ blockers and leaves it pending instead of handing it to an agent, then drains
 later work and completes the run. Blocked issues remain open and keep their
 labels.
 
-A pre-flight `fitsOneSession: false` route returns `decomposed`. Review exhaustion returns an
+Review exhaustion returns an
 `escalated` outcome containing the recovery diagnostic path and, after
-successful decomposition, the created child numbers. Both transitions refresh
+successful decomposition, the created child numbers. This transition refreshes
 the queue.
 
 ### Platform support for native sub-issues and dependencies
