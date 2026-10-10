@@ -150,16 +150,19 @@ harness defaults for that role.
 | --- | --- | --- |
 | `roles.default` | `claude` | Harness for every role without its own assignment. |
 | `roles.reviewer` | `roles.default` | Assignment both `standards-reviewer` and `spec-reviewer` inherit. |
-| `roles.triager`, `preflight`, `implementer`, `resolution-verifier`, `decomposer` | `roles.default` | Per-role assignment. |
+| `roles.triager`, `hand-off-verifier`, `implementer`, `resolution-verifier`, `decomposer` | `roles.default` | Per-role assignment. |
 | `roles.standards-reviewer`, `roles.spec-reviewer` | `roles.reviewer`, else `roles.default` | Per-role assignment. |
 | `roles.fixer` | the resolved `implementer` | Per-role assignment. |
 
 The sessions map onto the roles as follows: AFK triage is the `triager`; the
-hand-off confirmation uses the `preflight` role;
+hand-off confirmation uses the read-only `hand-off-verifier` role;
 implementation is the `implementer` (it also writes the commit message);
 repair sessions are the `fixer`; the review gate runs the `standards-reviewer`
 and the `spec-reviewer`; issue-resolution checks are the `resolution-verifier`;
 and decomposition is the `decomposer`.
+
+`roles.preflight` is a removed key. Replace it with `roles.hand-off-verifier`;
+configuration loading rejects the old key with that replacement in the error.
 
 Startup checks each assigned harness (the `triager` only when
 `triage.enabled` is true) by running its `--version`. A harness older than the

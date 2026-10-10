@@ -482,6 +482,19 @@ describe("workflow", () => {
                 activeIssue: { issueNumber: 42, stage: "preflight" },
             }).activeIssue?.stage,
         ).toBe("preflight");
+        const { "hand-off-verifier": verifier, ...legacyRoles } =
+            started?.roles ?? baseOptions.roles;
+        expect(
+            runStateSchema.parse({
+                ...started,
+                roles: { ...legacyRoles, preflight: verifier },
+            }).roles["hand-off-verifier"],
+        ).toEqual({
+            harness: "codex",
+            approval: "safe",
+            model: "gpt-5",
+            effort: "high",
+        });
         expect(states.at(-1)?.queue.completedIssueNumbers).toEqual([42]);
         expect(calls).toEqual([
             "removeWorkspace:/tmp/ralphie",

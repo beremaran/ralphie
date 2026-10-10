@@ -18,8 +18,8 @@ describe("role assignments", () => {
         expect(Object.keys(roles).sort()).toEqual([
             "decomposer",
             "fixer",
+            "hand-off-verifier",
             "implementer",
-            "preflight",
             "resolution-verifier",
             "spec-reviewer",
             "standards-reviewer",

@@ -782,7 +782,7 @@ describe("structured-output hand-off side channel", () => {
         ]);
         await expect(
             requestStructuredOutput(client, {
-                role: "preflight",
+                role: "hand-off-verifier",
                 directory: "/work/repository",
                 title: "Check readiness of issue #42",
                 prompt: "ground the fixture issue",
@@ -800,7 +800,7 @@ describe("structured-output hand-off side channel", () => {
         ]);
         await expect(
             requestStructuredOutput(client, {
-                role: "preflight",
+                role: "hand-off-verifier",
                 directory: "/work/repository",
                 title: "Check readiness of issue #42",
                 prompt: "ground the fixture issue",
@@ -1591,6 +1591,15 @@ describe("implementation executor hand-off routing", () => {
             diagnosticsPath: "/diag/hand-off",
         });
         expect(harness.recoveryInputs).toHaveLength(1);
+        expect(
+            harness.requests.find(({ title }) =>
+                title?.startsWith(VERIFIER_TITLE),
+            ),
+        ).toMatchObject({
+            role: "hand-off-verifier",
+            access: "read-only",
+            harness: "claude",
+        });
         expect(harness.recoveryInputs[0]?.request?.reason).toBe(
             "outdated_premise",
         );

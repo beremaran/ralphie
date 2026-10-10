@@ -100,7 +100,7 @@ export type SessionEventListener = (
 /** The parts a session plays in the workflow. */
 export const HARNESS_ROLES = [
     "triager",
-    "preflight",
+    "hand-off-verifier",
     "implementer",
     "fixer",
     "standards-reviewer",
