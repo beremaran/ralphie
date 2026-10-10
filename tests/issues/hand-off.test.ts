@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -60,7 +60,6 @@ import {
     type IssueExecutionContext,
     IssueExecutionOutcomeKind,
 } from "../../src/issues/app/execution-model.ts";
-import { DecompositionDepthLimitError } from "../../src/issues/domain/decomposition-markdown.ts";
 import { makeIssueExecutorService } from "../../src/issues/app/issue-routing.ts";
 import {
     makeHandOffRouterService,
@@ -73,10 +72,7 @@ import {
     type HandOffRecoveryInput,
 } from "../../src/issues/app/recovery.ts";
 import { makeResolutionVerificationService } from "../../src/issues/app/resolution-verification.ts";
-import {
-    IssueQueueResumeStrategy,
-    REVIEW_ITERATION_LIMIT,
-} from "../../src/issues/domain/stage.ts";
+import { REVIEW_ITERATION_LIMIT } from "../../src/issues/domain/stage.ts";
 import {
     type IssueVerificationService,
     VerificationCommandError,
@@ -330,10 +326,7 @@ const makeFakeRecovery = (
     return {
         service: {
             handleReviewExhaustion: async () => ({
-                outcome: "escalated-to-decomposition",
                 diagnosticsPath: "/diag/review-exhaustion",
-                nextWorkflow: "decomposition",
-                resume: IssueQueueResumeStrategy,
             }),
             handleHandOff: async (input) => {
                 recoveryInputs.push(input);
@@ -1082,28 +1075,6 @@ describe("issue executor hand-off routing", () => {
             expect(harness.recoveryInputs).toHaveLength(1);
         });
 
-        test("a decomposer session failure becomes a hand-off", async () => {
-            const harness = await makeExecutorHarness({
-                implementation: {
-                    execute: async () => ({
-                        kind: IssueExecutionOutcomeKind.Escalated,
-                        diagnosticsPath: "/diag/reviews",
-                        reason: "Review exhausted",
-                    }),
-                },
-                decomposition: {
-                    execute: async () => {
-                        throw sessionFailure("decomposer", {
-                            kind: "invalid_result",
-                            message: "schema never validated",
-                        });
-                    },
-                },
-            });
-            const outcome = await harness.executor.execute(harness.context);
-            expect(outcome.kind).toBe(IssueExecutionOutcomeKind.HandOff);
-        });
-
         test("a usage limit defers the issue without handing it off", async () => {
             const harness = await makeExecutorHarness({
                 implementation: implementationFailing(
@@ -1125,21 +1096,12 @@ describe("issue executor hand-off routing", () => {
 
         test("expired credentials defer the issue as an auth halt", async () => {
             const harness = await makeExecutorHarness({
-                implementation: {
-                    execute: async () => ({
-                        kind: IssueExecutionOutcomeKind.Escalated,
-                        diagnosticsPath: "/diag/reviews",
-                        reason: "Review exhausted",
+                implementation: implementationFailing(
+                    sessionFailure("implementer", {
+                        kind: "auth",
+                        message: "not logged in",
                     }),
-                },
-                decomposition: {
-                    execute: async () => {
-                        throw sessionFailure("decomposer", {
-                            kind: "auth",
-                            message: "not logged in",
-                        });
-                    },
-                },
+                ),
             });
             const outcome = await harness.executor.execute(harness.context);
             expect(outcome).toMatchObject({
@@ -1183,57 +1145,6 @@ describe("issue executor hand-off routing", () => {
             expect(cancelled.kind).toBe(IssueExecutionOutcomeKind.Failed);
             expect(harness.recoveryInputs).toHaveLength(0);
         });
-    });
-
-    const depthLimit = {
-        execute: async () => {
-            throw new DecompositionDepthLimitError(4, 3);
-        },
-    } satisfies DecompositionExecutorService;
-
-    test("a decomposition depth limit hands off with preserved diagnostics", async () => {
-        const harness = await makeExecutorHarness({
-            implementation: {
-                execute: async () => ({
-                    kind: IssueExecutionOutcomeKind.Escalated,
-                    diagnosticsPath: "/diag/reviews",
-                    reason: "Review exhausted",
-                }),
-            },
-            decomposition: depthLimit,
-        });
-        const outcome = await harness.executor.execute(harness.context);
-        expect(outcome).toMatchObject({
-            kind: IssueExecutionOutcomeKind.HandOff,
-            reason: HandOffReason.DecompositionLimitReached,
-            diagnosticsPath: "/diag/hand-off",
-        });
-        expect(harness.recoveryInputs).toHaveLength(1);
-        expect(harness.recoveryInputs[0]?.decision.reason).toBe(
-            HandOffReason.DecompositionLimitReached,
-        );
-    });
-
-    test("a decomposition depth limit still hands off when no router is wired", async () => {
-        const harness = await makeExecutorHarness({
-            implementation: {
-                execute: async () => ({
-                    kind: IssueExecutionOutcomeKind.Escalated,
-                    diagnosticsPath: "/diag/reviews",
-                    reason: "Review exhausted",
-                }),
-            },
-            decomposition: depthLimit,
-            withRouter: false,
-        });
-        const outcome = await harness.executor.execute(harness.context);
-        expect(outcome).toMatchObject({
-            kind: IssueExecutionOutcomeKind.HandOff,
-            reason: HandOffReason.DecompositionLimitReached,
-        });
-        expect(
-            (outcome as { diagnosticsPath?: string }).diagnosticsPath,
-        ).toBeUndefined();
     });
 
     test("resumes a pending handoff after a verifier failure without trusting the signal", async () => {
@@ -1423,23 +1334,140 @@ describe("issue executor hand-off routing", () => {
         expect(store.has(IssueArtifactKind.PendingHandOff)).toBe(false);
     });
 
-    test("review exhaustion still returns Escalated with its created children", async () => {
-        const harness = await makeExecutorHarness({
-            implementation: {
-                execute: async () => ({
-                    kind: IssueExecutionOutcomeKind.Escalated,
-                    diagnosticsPath: "/diag/review-exhaustion",
-                    reason: "Review did not converge.",
-                }),
+    test.each(["restore", "verify"])(
+        "review recovery %s failure keeps the issue failed",
+        async (failure) => {
+            const workspace = mkdtempSync(
+                join(tmpdir(), "ralphie-review-failure-"),
+            );
+            try {
+                const recovery = makeIssueRecoveryService(
+                    {
+                        fileSystem: nodeRecoveryFileSystem,
+                        layout: testLayout(workspace, "run-1"),
+                        clock: fixedClock(),
+                        ids: countingIds("recovery"),
+                    },
+                    {
+                        capture: async () => CHECKPOINT,
+                        createPatch: async () => "preserved patch",
+                        restore: async () => {
+                            if (failure === "restore")
+                                throw new Error("restore failed");
+                        },
+                    },
+                    makeTestProgressRecorder([]),
+                    {
+                        capture: async () => INVARIANT,
+                        verify: async () => {
+                            if (failure === "verify")
+                                throw new Error("verify failed");
+                        },
+                    },
+                );
+                const implementation = await makeImplementationHarness({
+                    budgets: { reviewRounds: 1 },
+                    recovery,
+                    scripts: [
+                        {
+                            titlePrefix: "Implement issue #42",
+                            result: { structured: implementationChanged },
+                        },
+                        ...reviewScripts({
+                            structured:
+                                changesRequestedReview("Missing behavior"),
+                        }),
+                    ],
+                });
+                const executor = await makeExecutorHarness({
+                    implementation: implementation.executor,
+                });
+                expect(
+                    await executor.executor.execute(implementation.context),
+                ).toMatchObject({
+                    kind: IssueExecutionOutcomeKind.Failed,
+                    message: `${failure} failed`,
+                });
+                expect(
+                    readFileSync(
+                        `${testLayout(workspace, "run-1").diagnosticsPath(42, "review-exhaustion")}/changes.patch`,
+                        "utf8",
+                    ),
+                ).toBe("preserved patch");
+                expect(executor.trace).not.toContain("decomposition:42");
+            } finally {
+                rmSync(workspace, { recursive: true, force: true });
+            }
+        },
+    );
+
+    test("review diagnostic failure never publishes a successful hand-off", async () => {
+        const recovery = makeFakeRecovery().service;
+        const implementation = await makeImplementationHarness({
+            budgets: { reviewRounds: 1 },
+            recovery: {
+                ...recovery,
+                handleReviewExhaustion: async () => {
+                    throw new RalphieError({
+                        message: "Review diagnostics could not be preserved",
+                    });
+                },
             },
+            scripts: [
+                {
+                    titlePrefix: "Implement issue #42",
+                    result: { structured: implementationChanged },
+                },
+                ...reviewScripts({
+                    structured: changesRequestedReview("Missing behavior"),
+                }),
+            ],
         });
-        const outcome = await harness.executor.execute(harness.context);
-        expect(outcome.kind).toBe(IssueExecutionOutcomeKind.Escalated);
-        if (outcome.kind === IssueExecutionOutcomeKind.Escalated) {
-            expect(outcome.diagnosticsPath).toBe("/diag/review-exhaustion");
-            expect(outcome.childIssueNumbers).toEqual([51]);
-        }
-        expect(harness.trace).toContain("decomposition:42");
+        const executor = await makeExecutorHarness({
+            implementation: implementation.executor,
+        });
+        expect(
+            await executor.executor.execute(implementation.context),
+        ).toMatchObject({
+            kind: IssueExecutionOutcomeKind.Failed,
+            message: "Review diagnostics could not be preserved",
+        });
+        expect(implementation.recoveryInputs).toHaveLength(0);
+    });
+
+    test("review exhaustion hands off with diagnostics and never decomposes", async () => {
+        const implementation = await makeImplementationHarness({
+            budgets: { reviewRounds: 1 },
+            scripts: [
+                {
+                    titlePrefix: "Implement issue #42",
+                    result: { structured: implementationChanged },
+                },
+                ...reviewScripts({
+                    structured: changesRequestedReview(
+                        "Fix the missing behavior",
+                    ),
+                }),
+            ],
+        });
+        const executor = await makeExecutorHarness({
+            implementation: implementation.executor,
+        });
+        const outcome = await executor.executor.execute(implementation.context);
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.HandOff,
+            reason: HandOffReason.ImplementationExhausted,
+            diagnosticsPath: "/diag/review-exhaustion",
+            evidence: expect.arrayContaining([
+                expect.stringContaining("/diag/review-exhaustion"),
+            ]),
+        });
+        expect(executor.trace).not.toContain("decomposition:42");
+        expect(
+            implementation.prompts.some(({ title }) =>
+                title.startsWith("Decompose"),
+            ),
+        ).toBe(false);
     });
 });
 
@@ -1645,7 +1673,7 @@ describe("implementation executor hand-off routing", () => {
         ).toBe(false);
     });
 
-    test("review exhaustion returns Escalated after the full iteration budget", async () => {
+    test("review exhaustion returns a hand-off after the full iteration budget", async () => {
         const harness = await makeImplementationHarness({
             scripts: [
                 {
@@ -1665,8 +1693,8 @@ describe("implementation executor hand-off routing", () => {
             context: harness.context,
             artifacts: harness.store,
         });
-        expect(outcome.kind).toBe(IssueExecutionOutcomeKind.Escalated);
-        if (outcome.kind === IssueExecutionOutcomeKind.Escalated) {
+        expect(outcome.kind).toBe(IssueExecutionOutcomeKind.HandOff);
+        if (outcome.kind === IssueExecutionOutcomeKind.HandOff) {
             expect(outcome.diagnosticsPath).toBe("/diag/review-exhaustion");
         }
         const reviewPrompts = harness.prompts.filter(({ title }) =>
@@ -1682,6 +1710,8 @@ describe("implementation executor hand-off routing", () => {
         for (const reviewRounds of [2, REVIEW_ITERATION_LIMIT + 1]) {
             const workspace = mkdtempSync(join(tmpdir(), "ralphie-rounds-"));
             try {
+                const recoveryTrace: string[] = [];
+                let diagnosticPath = "";
                 const recovery = makeIssueRecoveryService(
                     {
                         fileSystem: nodeRecoveryFileSystem,
@@ -1691,11 +1721,32 @@ describe("implementation executor hand-off routing", () => {
                     },
                     {
                         capture: async () => CHECKPOINT,
-                        createPatch: async () => "",
-                        restore: async () => {},
+                        createPatch: async () => {
+                            recoveryTrace.push("patch");
+                            return "preserved patch";
+                        },
+                        restore: async () => {
+                            const directory = testLayout(
+                                workspace,
+                                "run-1",
+                            ).diagnosticsDirectory(42);
+                            diagnosticPath = `${directory}/review-exhaustion`;
+                            expect(
+                                readFileSync(
+                                    `${diagnosticPath}/changes.patch`,
+                                    "utf8",
+                                ),
+                            ).toBe("preserved patch");
+                            recoveryTrace.push("restore");
+                        },
                     },
                     makeTestProgressRecorder([]),
-                    makeInvariant([]),
+                    {
+                        capture: async () => INVARIANT,
+                        verify: async () => {
+                            recoveryTrace.push("verify");
+                        },
+                    },
                 );
                 const harness = await makeImplementationHarness({
                     budgets: { reviewRounds },
@@ -1722,7 +1773,24 @@ describe("implementation executor hand-off routing", () => {
                     artifacts: harness.store,
                 });
 
-                expect(outcome.kind).toBe(IssueExecutionOutcomeKind.Escalated);
+                expect(outcome.kind).toBe(IssueExecutionOutcomeKind.HandOff);
+                expect(recoveryTrace).toEqual(["patch", "restore", "verify"]);
+                const metadata = JSON.parse(
+                    readFileSync(`${diagnosticPath}/metadata.json`, "utf8"),
+                );
+                expect(
+                    metadata.reviews.map(
+                        (review: { attempt: number }) => review.attempt,
+                    ),
+                ).toEqual(
+                    Array.from(
+                        { length: reviewRounds },
+                        (_, index) => index + 1,
+                    ),
+                );
+                expect(outcome).toMatchObject({
+                    diagnosticsPath: diagnosticPath,
+                });
                 expect(
                     harness.prompts.filter(({ title }) =>
                         title.startsWith("Review standards for issue #42"),
@@ -2439,7 +2507,7 @@ describe("two-axis review gate", () => {
                 ],
             });
             const outcome = await run(harness);
-            expect(outcome.kind).toBe(IssueExecutionOutcomeKind.Escalated);
+            expect(outcome.kind).toBe(IssueExecutionOutcomeKind.HandOff);
             expect(harness.trace).not.toContain("ops:commit");
             expect(harness.trace).not.toContain("ops:push");
         },

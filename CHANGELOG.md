@@ -7,6 +7,12 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Review exhaustion now preserves the patch and ordered review diagnostics,
+  restores and verifies the issue checkpoint, and hands off `ready-for-human`
+  with reason `implementation_exhausted` and the diagnostic location. It no
+  longer starts decomposition. Removed the `escalated` outcome and the
+  decomposition-specific review recovery result fields.
+
 - Scheduling now uses live native GitHub `blocked by` links, including links
   created manually, blockers outside intake filters, and other repositories.
   Only closure releases a blocker, including tracking issues; generated issue

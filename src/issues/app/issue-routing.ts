@@ -32,7 +32,7 @@ export type IssueExecutorService = {
 export const makeIssueExecutorService = (
     artifactStores: IssueArtifactStoreService,
     implementationExecutor: ImplementationExecutorService,
-    decompositionExecutor: DecompositionExecutorService,
+    _decompositionExecutor: DecompositionExecutorService,
     progress?: ProgressReporterService,
     handOffRouter?: HandOffRouterService,
 ): IssueExecutorService => {
@@ -93,25 +93,7 @@ export const makeIssueExecutorService = (
             return await reuseHandOff(context, artifacts);
         }
         const input = { context, artifacts };
-        const implementation = await implementationExecutor.execute(input);
-        if (implementation.kind !== IssueExecutionOutcomeKind.Escalated) {
-            return implementation;
-        }
-
-        const decomposition = await decompositionExecutor.execute(input);
-        if (decomposition.kind === IssueExecutionOutcomeKind.HandOff) {
-            return decomposition;
-        }
-        if (decomposition.kind !== IssueExecutionOutcomeKind.Decomposed) {
-            return {
-                kind: IssueExecutionOutcomeKind.Failed,
-                message: "Review escalation did not complete decomposition.",
-            } as const;
-        }
-        return {
-            ...implementation,
-            childIssueNumbers: decomposition.childIssueNumbers,
-        };
+        return await implementationExecutor.execute(input);
     };
 
     /**

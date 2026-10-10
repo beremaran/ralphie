@@ -1126,12 +1126,6 @@ describe("workflow", () => {
             evidence: ["targeted validation passed"],
         },
         { kind: IssueExecutionOutcomeKind.Decomposed, childIssueNumbers: [51] },
-        {
-            kind: IssueExecutionOutcomeKind.Escalated,
-            diagnosticsPath: "/tmp/diagnostics.json",
-            reason: "review budget exhausted",
-            childIssueNumbers: [52],
-        },
         { kind: IssueExecutionOutcomeKind.Skipped, reason: "no changes" },
     ] satisfies ReadonlyArray<IssueExecutionOutcome>)(
         "records the executor outcome",
@@ -1145,10 +1139,7 @@ describe("workflow", () => {
             expect(summary.outcomes).toEqual([{ issueNumber: 42, outcome }]);
             expect(summary.counts[outcome.kind]).toBe(1);
             expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
-            if (
-                outcome.kind === IssueExecutionOutcomeKind.Decomposed ||
-                outcome.kind === IssueExecutionOutcomeKind.Escalated
-            ) {
+            if (outcome.kind === IssueExecutionOutcomeKind.Decomposed) {
                 expect(
                     calls.filter((call) => call.startsWith("listIssues:")),
                 ).toHaveLength(2);

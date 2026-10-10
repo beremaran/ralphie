@@ -88,12 +88,6 @@ const currentOutcomeSchema = z.union([
         kind: z.literal(IssueExecutionOutcomeKind.Decomposed),
         childIssueNumbers: z.array(z.number().int().positive()),
     }),
-    z.object({
-        kind: z.literal(IssueExecutionOutcomeKind.Escalated),
-        diagnosticsPath: z.string().min(1),
-        reason: z.string().min(1),
-        childIssueNumbers: z.array(z.number().int().positive()).optional(),
-    }),
     handOffOutcomeSchema,
     z
         .object({
