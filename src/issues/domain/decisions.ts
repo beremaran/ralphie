@@ -27,7 +27,7 @@ export enum HandOffReason {
     NeedsHumanJudgment = "needs_human_judgment",
 }
 
-export enum PreflightDisposition {
+export enum HandOffDisposition {
     Actionable = "actionable",
     AlreadyResolved = "already_resolved",
     HandOff = "hand_off",
@@ -92,17 +92,17 @@ export type IssueResolutionDecision = z.infer<
 >;
 export type ResolutionVerificationDecision = IssueResolutionDecision;
 
-const preflightBareActionableSchema = z.object({
-    disposition: z.literal(PreflightDisposition.Actionable),
+const actionableVerificationSchema = z.object({
+    disposition: z.literal(HandOffDisposition.Actionable),
 });
 
 const alreadyResolvedDecisionSchema = z.object({
-    disposition: z.literal(PreflightDisposition.AlreadyResolved),
+    disposition: z.literal(HandOffDisposition.AlreadyResolved),
 });
 
 export const handOffDecisionSchema = z
     .object({
-        disposition: z.literal(PreflightDisposition.HandOff),
+        disposition: z.literal(HandOffDisposition.HandOff),
         reason: z.enum(HandOffReason),
         summary: nonBlankStringSchema,
         evidence: z.array(nonBlankStringSchema).min(1),
@@ -111,35 +111,10 @@ export const handOffDecisionSchema = z
     .strict();
 
 export const handOffVerificationSchema = z.discriminatedUnion("disposition", [
-    preflightBareActionableSchema,
+    actionableVerificationSchema,
     alreadyResolvedDecisionSchema,
     handOffDecisionSchema,
 ]);
-
-const preflightActionableDecisionSchema = z.object({
-    disposition: z.literal(PreflightDisposition.Actionable),
-    fitsOneSession: z
-        .boolean()
-        .describe(
-            "True when one implementation session can finish the whole issue; false when it must be decomposed into child issues.",
-        ),
-});
-
-/** The single read-only pre-flight session's disposition for one issue. */
-export const preflightDecisionSchema = z.discriminatedUnion("disposition", [
-    preflightActionableDecisionSchema,
-    alreadyResolvedDecisionSchema,
-    handOffDecisionSchema,
-]);
-
-export type PreflightDecision = z.infer<typeof preflightDecisionSchema>;
-
-/** What is retained about an actionable pre-flight for restarts. */
-export const sessionFitDecisionSchema = z.object({
-    fitsOneSession: z.boolean(),
-});
-
-export type SessionFitDecision = z.infer<typeof sessionFitDecisionSchema>;
 
 export type HandOffVerification = z.infer<typeof handOffVerificationSchema>;
 export type HandOffDecision = Omit<

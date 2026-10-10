@@ -12,7 +12,6 @@ import {
     commitMessageDecisionSchema,
     handOffVerificationSchema,
     issueBreakdownDecisionSchema,
-    preflightDecisionSchema,
     resolutionVerificationDecisionSchema,
     reviewDecisionSchema,
 } from "../../src/issues/domain/decisions.ts";
@@ -24,7 +23,6 @@ import { triageDecisionSchema } from "../../src/issues/domain/triage.ts";
 
 /** Every result contract a role sends to a harness, before its envelope. */
 export const roleSchemas: ReadonlyArray<readonly [string, z.ZodType]> = [
-    ["preflight", preflightDecisionSchema],
     ["implementation", implementationResultSchema],
     ["standards review", standardsReviewSchema],
     ["spec review", specReviewSchema],

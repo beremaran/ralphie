@@ -22,7 +22,6 @@ export type ProgressStage =
     | "issue-execution"
     | "issue-queue"
     | "triage"
-    | "preflight"
     | "implementation"
     | "change-staging"
     | "verification"

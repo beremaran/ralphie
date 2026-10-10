@@ -4,7 +4,6 @@ import { provideRepositoryFacts } from "../../src/agent/repository-facts.ts";
 import {
     buildDecompositionPrompt,
     buildHandOffVerificationPrompt,
-    buildPreflightPrompt,
     buildResolutionVerificationPrompt,
     buildTriagePrompt,
 } from "../../src/agent/prompts.ts";
@@ -86,7 +85,6 @@ describe("read-only prompts state that there is no shell", () => {
         targetBranch: "main",
     };
     const prompts: ReadonlyArray<readonly [string, string]> = [
-        ["preflight", buildPreflightPrompt(base)],
         ["hand-off verifier", buildHandOffVerificationPrompt(base)],
         ["resolution verifier", buildResolutionVerificationPrompt(base)],
         [

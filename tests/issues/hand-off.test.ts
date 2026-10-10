@@ -33,6 +33,7 @@ import { requestStructuredOutput } from "../../src/agent/structured-output.ts";
 import { type HandOffRequest } from "../../src/agent/task-session.ts";
 import {
     IssueArtifactKind,
+    issueFreshnessFingerprint,
     makeIssueArtifactStore,
     type IssueArtifactStore,
     type IssueArtifactStoreService,
@@ -43,11 +44,10 @@ import {
     type DecompositionExecutorService,
 } from "../../src/issues/app/decomposition-executor.ts";
 import {
-    PreflightDisposition,
+    HandOffDisposition,
     IssueResolutionStatus,
     HandOffReason,
     handOffVerificationSchema,
-    preflightDecisionSchema,
     type HandOffVerification,
     type IssueResolutionDecision,
 } from "../../src/issues/domain/decisions.ts";
@@ -56,7 +56,6 @@ import {
     makeImplementationExecutorService,
     type ImplementationExecutorService,
 } from "../../src/issues/app/implementation-executor.ts";
-import type { PreflightAssessmentService } from "../../src/issues/app/preflight.ts";
 import {
     type IssueExecutionContext,
     IssueExecutionOutcomeKind,
@@ -128,7 +127,7 @@ const attentionRequest: HandOffRequest = {
 };
 
 const attentionDecision = {
-    disposition: PreflightDisposition.HandOff as const,
+    disposition: HandOffDisposition.HandOff as const,
     reason: HandOffReason.MissingInformation as const,
     summary: "A prerequisite is still open.",
     evidence: ["Issue body links the open prerequisite."],
@@ -434,29 +433,8 @@ const makeTrackedStore = async (
     };
 };
 
-const resolutionVerification = {
-    verify: async () => ({
-        decision: {
-            status: IssueResolutionStatus.Resolved,
-            summary: "The checkout already satisfies the issue.",
-            evidence: ["The focused regression test passes."],
-        },
-        sessionID: "resolution-1",
-    }),
-};
-
-const defaultImplementation: ImplementationExecutorService = {
-    execute: async () => ({
-        kind: IssueExecutionOutcomeKind.Completed,
-        completion: "pushed-commit",
-        commitSha: "abc123",
-        reviewCount: 1,
-    }),
-};
-
 type ExecutorHarnessOptions = {
     readonly trace?: string[];
-    readonly grounding?: PreflightAssessmentService;
     readonly implementation?: ImplementationExecutorService;
     readonly decomposition?: DecompositionExecutorService;
     readonly withRouter?: boolean;
@@ -476,18 +454,6 @@ const makeExecutorHarness = async (options: ExecutorHarnessOptions = {}) => {
     const store = await makeTrackedStore(options.failPersist);
     const artifactStores: IssueArtifactStoreService = {
         forIssue: async () => store,
-    };
-    const grounding: PreflightAssessmentService = options.grounding ?? {
-        assess: async (context) => {
-            trace.push(`preflight:${context.issue.number}`);
-            return {
-                decision: {
-                    disposition: PreflightDisposition.Actionable,
-                    fitsOneSession: true,
-                },
-                sessionID: "preflight-1",
-            };
-        },
     };
     const recoveryTrace: string[] = [];
     const { service: recovery, recoveryInputs } = makeFakeRecovery({
@@ -529,8 +495,6 @@ const makeExecutorHarness = async (options: ExecutorHarnessOptions = {}) => {
         artifactStores,
         implementation,
         decomposition,
-        grounding,
-        resolutionVerification,
         progress,
         router,
     );
@@ -545,7 +509,6 @@ const makeExecutorHarness = async (options: ExecutorHarnessOptions = {}) => {
         verifyCalls,
         recoveryInputs,
         recoveryTrace,
-        grounding,
     };
 };
 
@@ -805,65 +768,13 @@ const makeDecompositionHarness = async (
 };
 
 describe("structured-output hand-off side channel", () => {
-    test("surfaces a valid side-channel request from a grounding call", async () => {
-        const { client } = fakePi([
-            {
-                titlePrefix: "Check readiness of issue #42",
-                result: {
-                    structured: {
-                        disposition: PreflightDisposition.Actionable,
-                    },
-                    handOff: attentionRequest,
-                },
-            },
-        ]);
-        const result = await requestStructuredOutput(client, {
-            role: "preflight",
-            directory: "/work/repository",
-            title: "Check readiness of issue #42",
-            prompt: "ground the fixture issue",
-            schema: handOffVerificationSchema,
-        });
-        expect(result.output).toEqual({
-            disposition: PreflightDisposition.Actionable,
-        });
-        expect(result.handOff).toEqual(attentionRequest);
-    });
-
-    test("parses the side channel like every structured call, including the pre-flight schema", async () => {
-        const { client } = fakePi([
-            {
-                titlePrefix: "Pre-flight issue #42",
-                result: {
-                    structured: {
-                        disposition: PreflightDisposition.Actionable,
-                        fitsOneSession: false,
-                    },
-                    handOff: attentionRequest,
-                },
-            },
-        ]);
-        const result = await requestStructuredOutput(client, {
-            role: "preflight",
-            directory: "/work/repository",
-            title: "Pre-flight issue #42",
-            prompt: "pre-flight the fixture issue",
-            schema: preflightDecisionSchema,
-        });
-        expect(result.output).toEqual({
-            disposition: PreflightDisposition.Actionable,
-            fitsOneSession: false,
-        });
-        expect(result.handOff).toEqual(attentionRequest);
-    });
-
     test("rejects an invalid side-channel value", async () => {
         const { client } = fakePi([
             {
                 titlePrefix: "Check readiness of issue #42",
                 result: {
                     structured: {
-                        disposition: PreflightDisposition.Actionable,
+                        disposition: HandOffDisposition.Actionable,
                     },
                     handOff: { reason: "not-a-reason" },
                 },
@@ -918,8 +829,8 @@ describe("hand-off router", () => {
     });
 
     test.each([
-        { disposition: PreflightDisposition.Actionable },
-        { disposition: PreflightDisposition.AlreadyResolved },
+        { disposition: HandOffDisposition.Actionable },
+        { disposition: HandOffDisposition.AlreadyResolved },
     ])(
         "clears the handoff and resumes when the verifier returns $disposition",
         async ({ disposition }) => {
@@ -1130,118 +1041,37 @@ describe("issue executor hand-off routing", () => {
             reviewCount: 1,
         });
         expect(verifierPromptsOf(harness.prompts)).toHaveLength(0);
-        expect(harness.trace).toContain("preflight:42");
+        expect(harness.trace[0]).toBe("implementation:42");
         expect(harness.trace).toContain("implementation:42");
         expect(harness.recoveryInputs).toHaveLength(0);
     });
 
-    test("confirms a grounding signal with one fresh read-only verifier session and recovers once", async () => {
-        const trace: string[] = [];
-        const harness = await makeExecutorHarness({
-            trace,
-            grounding: {
-                assess: async () => ({
-                    decision: attentionDecision,
-                    sessionID: "grounding-1",
-                    handOff: attentionRequest,
-                }),
-            },
+    test("reuses a recorded hand-off before opening any session", async () => {
+        const harness = await makeExecutorHarness();
+        await harness.store.write(IssueArtifactKind.HandOffDecision, {
+            decision: attentionDecision,
+            fingerprint: issueFreshnessFingerprint(harness.context.issue),
         });
         const outcome = await harness.executor.execute(harness.context);
-        expect(outcome).toMatchObject({
-            kind: IssueExecutionOutcomeKind.HandOff,
-            diagnosticsPath: "/diag/hand-off",
-            reason: HandOffReason.MissingInformation,
-            summary: "A prerequisite is still open.",
-            evidence: ["Issue body links the open prerequisite."],
-            questions: ["Complete the prerequisite, then retry."],
-        });
-        const verifierPrompts = verifierPromptsOf(harness.prompts);
-        expect(verifierPrompts).toHaveLength(1);
-        const verifierSession = harness.creates.find(
-            (created) => created.sessionID === verifierPrompts[0]?.sessionID,
-        );
-        expect(verifierSession).toBeDefined();
-        expect(harness.verifyCalls).toEqual([INVARIANT]);
-        expect(harness.recoveryInputs).toHaveLength(1);
-        expect(harness.recoveryInputs[0]).toMatchObject({
-            checkpoint: CHECKPOINT,
-            fingerprint: currentFingerprint,
-            request: attentionRequest,
-        });
-        expect(harness.trace).not.toContain("implementation:42");
-    });
-
-    test("does not treat a grounding hand_off result as confirmation when its side-channel request is rejected", async () => {
-        const events: ProgressUpdate[] = [];
-        const progress = makeTestProgressRecorder(events);
-        const { client, prompts } = fakePi([
-            {
-                titlePrefix: VERIFIER_TITLE,
-                result: {
-                    structured: {
-                        disposition: PreflightDisposition.Actionable,
-                    },
-                },
-            },
-        ]);
-        const store = await makeTrackedStore();
-        const { service: recovery, recoveryInputs } = makeFakeRecovery();
-        const router = makeHandOffRouterService(recovery);
-        const verifyCalls: Array<{ branch: string; head: string }> = [];
-        const context = makeContext({
-            agent: client,
-            invariant: makeInvariant(verifyCalls),
-        });
-        const executor = makeIssueExecutorService(
-            { forIssue: async () => store },
-            defaultImplementation,
-            {
-                execute: async () => {
-                    throw new Error("decomposition must not run");
-                },
-            },
-            {
-                assess: async () => ({
-                    decision: attentionDecision,
-                    sessionID: "grounding-1",
-                    handOff: attentionRequest,
-                }),
-            },
-            resolutionVerification,
-            progress,
-            router,
-        );
-        const outcome = await executor.execute(context);
-        expect(outcome).toMatchObject({
-            kind: IssueExecutionOutcomeKind.HandOff,
-            reason: HandOffReason.MissingInformation,
-            artifactPath: context.runLayout.issueArtifactsPath(
-                context.issue.number,
-            ),
-        });
-        expect(outcome).not.toHaveProperty("diagnosticsPath");
-        expect(verifierPromptsOf(prompts)).toHaveLength(1);
-        expect(recoveryInputs).toHaveLength(0);
-        expect(store.has(IssueArtifactKind.PendingHandOff)).toBe(false);
-        expect(store.has(IssueArtifactKind.HandOffDecision)).toBe(true);
-        expect(verifyCalls).toEqual([INVARIANT]);
+        expect(outcome.kind).toBe(IssueExecutionOutcomeKind.HandOff);
+        expect(harness.trace).toEqual([]);
+        expect(harness.creates).toHaveLength(0);
     });
 
     describe("session failures before attempts", () => {
-        const preflightFailing = (error: RalphieError) => ({
-            assess: async (): Promise<never> => {
+        const implementationFailing = (error: RalphieError) => ({
+            execute: async (): Promise<never> => {
                 throw error;
             },
         });
-        const timeout = sessionFailure("preflight", {
+        const timeout = sessionFailure("implementer", {
             kind: "timeout",
             message: "took too long",
         });
 
-        test("a pre-flight session failure becomes a ready-for-human hand-off", async () => {
+        test("an implementer session failure becomes a ready-for-human hand-off", async () => {
             const harness = await makeExecutorHarness({
-                grounding: preflightFailing(timeout),
+                implementation: implementationFailing(timeout),
             });
             const outcome = await harness.executor.execute(harness.context);
             expect(outcome).toMatchObject({
@@ -1254,13 +1084,11 @@ describe("issue executor hand-off routing", () => {
 
         test("a decomposer session failure becomes a hand-off", async () => {
             const harness = await makeExecutorHarness({
-                grounding: {
-                    assess: async () => ({
-                        decision: {
-                            disposition: PreflightDisposition.Actionable,
-                            fitsOneSession: false,
-                        },
-                        sessionID: "preflight-1",
+                implementation: {
+                    execute: async () => ({
+                        kind: IssueExecutionOutcomeKind.Escalated,
+                        diagnosticsPath: "/diag/reviews",
+                        reason: "Review exhausted",
                     }),
                 },
                 decomposition: {
@@ -1278,8 +1106,8 @@ describe("issue executor hand-off routing", () => {
 
         test("a usage limit defers the issue without handing it off", async () => {
             const harness = await makeExecutorHarness({
-                grounding: preflightFailing(
-                    sessionFailure("preflight", {
+                implementation: implementationFailing(
+                    sessionFailure("implementer", {
                         kind: "transient",
                         message: "You've hit your session limit",
                         resetHint: "3:10pm",
@@ -1297,13 +1125,11 @@ describe("issue executor hand-off routing", () => {
 
         test("expired credentials defer the issue as an auth halt", async () => {
             const harness = await makeExecutorHarness({
-                grounding: {
-                    assess: async () => ({
-                        decision: {
-                            disposition: PreflightDisposition.Actionable,
-                            fitsOneSession: false,
-                        },
-                        sessionID: "preflight-1",
+                implementation: {
+                    execute: async () => ({
+                        kind: IssueExecutionOutcomeKind.Escalated,
+                        diagnosticsPath: "/diag/reviews",
+                        reason: "Review exhausted",
                     }),
                 },
                 decomposition: {
@@ -1325,7 +1151,7 @@ describe("issue executor hand-off routing", () => {
 
         test("checkout and GitHub errors keep failing so the next run retries", async () => {
             const harness = await makeExecutorHarness({
-                grounding: preflightFailing(
+                implementation: implementationFailing(
                     new RalphieError({ message: "checkout failed" }),
                 ),
             });
@@ -1339,8 +1165,8 @@ describe("issue executor hand-off routing", () => {
 
         test("a user stop never hands off", async () => {
             const harness = await makeExecutorHarness({
-                grounding: preflightFailing(
-                    sessionFailure("preflight", {
+                implementation: implementationFailing(
+                    sessionFailure("implementer", {
                         kind: "aborted",
                         message: "stopped",
                     }),
@@ -1359,44 +1185,21 @@ describe("issue executor hand-off routing", () => {
         });
     });
 
-    test("routes fitsOneSession false to decomposition without implementing", async () => {
-        const trace: string[] = [];
-        const harness = await makeExecutorHarness({
-            trace,
-            grounding: {
-                assess: async () => ({
-                    decision: {
-                        disposition: PreflightDisposition.Actionable,
-                        fitsOneSession: false,
-                    },
-                    sessionID: "preflight-1",
-                }),
-            },
-        });
-        const outcome = await harness.executor.execute(harness.context);
-        expect(outcome.kind).toBe(IssueExecutionOutcomeKind.Decomposed);
-        expect(trace).toContain("decomposition:42");
-        expect(trace).not.toContain("implementation:42");
-    });
-
     const depthLimit = {
         execute: async () => {
             throw new DecompositionDepthLimitError(4, 3);
         },
     } satisfies DecompositionExecutorService;
-    const decomposeGrounding: PreflightAssessmentService = {
-        assess: async () => ({
-            decision: {
-                disposition: PreflightDisposition.Actionable,
-                fitsOneSession: false,
-            },
-            sessionID: "preflight-1",
-        }),
-    };
 
     test("a decomposition depth limit hands off with preserved diagnostics", async () => {
         const harness = await makeExecutorHarness({
-            grounding: decomposeGrounding,
+            implementation: {
+                execute: async () => ({
+                    kind: IssueExecutionOutcomeKind.Escalated,
+                    diagnosticsPath: "/diag/reviews",
+                    reason: "Review exhausted",
+                }),
+            },
             decomposition: depthLimit,
         });
         const outcome = await harness.executor.execute(harness.context);
@@ -1413,7 +1216,13 @@ describe("issue executor hand-off routing", () => {
 
     test("a decomposition depth limit still hands off when no router is wired", async () => {
         const harness = await makeExecutorHarness({
-            grounding: decomposeGrounding,
+            implementation: {
+                execute: async () => ({
+                    kind: IssueExecutionOutcomeKind.Escalated,
+                    diagnosticsPath: "/diag/reviews",
+                    reason: "Review exhausted",
+                }),
+            },
             decomposition: depthLimit,
             withRouter: false,
         });
@@ -1425,21 +1234,6 @@ describe("issue executor hand-off routing", () => {
         expect(
             (outcome as { diagnosticsPath?: string }).diagnosticsPath,
         ).toBeUndefined();
-    });
-
-    test("reuses a cached pre-flight decision on restart", async () => {
-        const trace: string[] = [];
-        const harness = await makeExecutorHarness({ trace });
-        const first = await harness.executor.execute(harness.context);
-        const second = await harness.executor.execute(harness.context);
-        expect(first.kind).toBe(IssueExecutionOutcomeKind.Completed);
-        expect(second.kind).toBe(IssueExecutionOutcomeKind.Completed);
-        expect(trace.filter((entry) => entry === "preflight:42")).toHaveLength(
-            1,
-        );
-        expect(
-            trace.filter((entry) => entry === "implementation:42"),
-        ).toHaveLength(2);
     });
 
     test("resumes a pending handoff after a verifier failure without trusting the signal", async () => {
@@ -1470,20 +1264,23 @@ describe("issue executor hand-off routing", () => {
         });
         const executor = makeIssueExecutorService(
             { forIssue: async () => store },
-            defaultImplementation,
+            {
+                execute: async ({ context, artifacts }) =>
+                    (await router.route({
+                        context,
+                        artifacts,
+                        request: attentionRequest,
+                        checkpoint: CHECKPOINT,
+                    })) ?? {
+                        kind: IssueExecutionOutcomeKind.Failed,
+                        message: "Request rejected",
+                    },
+            },
             {
                 execute: async () => {
                     throw new Error("decomposition must not run");
                 },
             },
-            {
-                assess: async () => ({
-                    decision: attentionDecision,
-                    sessionID: "grounding-1",
-                    handOff: attentionRequest,
-                }),
-            },
-            resolutionVerification,
             progress,
             router,
         );
@@ -1527,20 +1324,23 @@ describe("issue executor hand-off routing", () => {
         });
         const executor = makeIssueExecutorService(
             { forIssue: async () => store },
-            defaultImplementation,
+            {
+                execute: async ({ context, artifacts }) =>
+                    (await router.route({
+                        context,
+                        artifacts,
+                        request: attentionRequest,
+                        checkpoint: CHECKPOINT,
+                    })) ?? {
+                        kind: IssueExecutionOutcomeKind.Failed,
+                        message: "Request rejected",
+                    },
+            },
             {
                 execute: async () => {
                     throw new Error("decomposition must not run");
                 },
             },
-            {
-                assess: async () => ({
-                    decision: attentionDecision,
-                    sessionID: "grounding-1",
-                    handOff: attentionRequest,
-                }),
-            },
-            resolutionVerification,
             progress,
             router,
         );
@@ -1584,20 +1384,23 @@ describe("issue executor hand-off routing", () => {
         });
         const executor = makeIssueExecutorService(
             { forIssue: async () => store },
-            defaultImplementation,
+            {
+                execute: async ({ context, artifacts }) =>
+                    (await router.route({
+                        context,
+                        artifacts,
+                        request: attentionRequest,
+                        checkpoint: CHECKPOINT,
+                    })) ?? {
+                        kind: IssueExecutionOutcomeKind.Failed,
+                        message: "Request rejected",
+                    },
+            },
             {
                 execute: async () => {
                     throw new Error("decomposition must not run");
                 },
             },
-            {
-                assess: async () => ({
-                    decision: attentionDecision,
-                    sessionID: "grounding-1",
-                    handOff: attentionRequest,
-                }),
-            },
-            resolutionVerification,
             progress,
             router,
         );
@@ -1618,28 +1421,6 @@ describe("issue executor hand-off routing", () => {
         expect(verifierPromptsOf(prompts)).toHaveLength(1);
         expect(recoveryInputs).toHaveLength(2);
         expect(store.has(IssueArtifactKind.PendingHandOff)).toBe(false);
-    });
-
-    test("fails closed when a signal arrives without a router", async () => {
-        const harness = await makeExecutorHarness({
-            withRouter: false,
-            grounding: {
-                assess: async () => ({
-                    decision: attentionDecision,
-                    sessionID: "grounding-1",
-                    handOff: attentionRequest,
-                }),
-            },
-        });
-        const outcome = await harness.executor.execute(harness.context);
-        expect(outcome).toMatchObject({
-            kind: IssueExecutionOutcomeKind.Failed,
-        });
-        if (outcome.kind === IssueExecutionOutcomeKind.Failed) {
-            expect(outcome.message).toContain("verifier/router service");
-        }
-        expect(verifierPromptsOf(harness.prompts)).toHaveLength(0);
-        expect(harness.store.has(IssueArtifactKind.PendingHandOff)).toBe(false);
     });
 
     test("review exhaustion still returns Escalated with its created children", async () => {
@@ -1688,8 +1469,8 @@ describe("implementation executor hand-off routing", () => {
     });
 
     test.each([
-        { disposition: PreflightDisposition.Actionable },
-        { disposition: PreflightDisposition.AlreadyResolved },
+        { disposition: HandOffDisposition.Actionable },
+        { disposition: HandOffDisposition.AlreadyResolved },
     ])(
         "resumes the original implementation and review flow when the verifier rejects with $disposition",
         async ({ disposition }) => {
@@ -2193,10 +1974,6 @@ describe("hand-off artifacts", () => {
 
     test("invalidateStaleIssueDecisions clears stale decisions across kinds", async () => {
         const store = await makeIssueArtifactStore(issue.number);
-        await store.write(IssueArtifactKind.PreflightDecision, {
-            decision: { fitsOneSession: true },
-            fingerprint: changedFingerprint,
-        });
         await store.write(IssueArtifactKind.HandOffDecision, {
             decision: attentionDecision,
             fingerprint: changedFingerprint,
@@ -2204,7 +1981,6 @@ describe("hand-off artifacts", () => {
         expect(
             await store.invalidateStaleIssueDecisions(currentFingerprint),
         ).toBe(true);
-        expect(store.has(IssueArtifactKind.PreflightDecision)).toBe(false);
         expect(store.has(IssueArtifactKind.HandOffDecision)).toBe(false);
     });
 });
@@ -2960,11 +2736,21 @@ describe("no-change implementation attempts", () => {
         harness: Awaited<ReturnType<typeof makeImplementationHarness>>,
         extra: { unresolvedResolution?: IssueResolutionDecision } = {},
     ) =>
-        harness.executor.execute({
-            context: harness.context,
-            artifacts: harness.store,
-            ...extra,
-        });
+        extra.unresolvedResolution === undefined
+            ? makeIssueExecutorService(
+                  { forIssue: async () => harness.store },
+                  harness.executor,
+                  {
+                      execute: async () => {
+                          throw new Error("No decomposition expected");
+                      },
+                  },
+              ).execute(harness.context)
+            : harness.executor.execute({
+                  context: harness.context,
+                  artifacts: harness.store,
+                  ...extra,
+              });
     const implementPrompts = (
         harness: Awaited<ReturnType<typeof makeImplementationHarness>>,
     ) =>
@@ -2985,6 +2771,10 @@ describe("no-change implementation attempts", () => {
         });
         expect(harness.trace).not.toContain("ops:commit");
         expect(harness.trace).not.toContain("ops:push");
+        expect(harness.requests.map(({ title }) => title)).toEqual([
+            "Implement issue #42",
+            "Verify resolution of issue #42",
+        ]);
     });
 
     test("retries with the verifier's summary while attempts remain", async () => {
@@ -3092,7 +2882,7 @@ describe("implementation executor failure accounting", () => {
                     titlePrefix: VERIFIER_TITLE,
                     result: {
                         structured: {
-                            disposition: PreflightDisposition.Actionable,
+                            disposition: HandOffDisposition.Actionable,
                         },
                     },
                 },

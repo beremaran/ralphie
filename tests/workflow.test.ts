@@ -34,6 +34,7 @@ import {
     IssueArtifactKind,
     type IssueArtifactStoreService,
     makeIssueArtifactStore,
+    issueFreshnessFingerprint,
 } from "../src/issues/app/artifacts.ts";
 import { defaultRoles } from "./shared/agent-sessions.ts";
 import { makeFakeHarness } from "./shared/fake-harness.ts";
@@ -46,16 +47,18 @@ import { makeTestProgressRecorder } from "./shared/progress-recorder.ts";
 import { countingIds, fixedClock, testLayout } from "./shared/test-values.ts";
 import { type RunControl, type RunEventLog } from "../src/run/ports.ts";
 import { type RunStateStoreService } from "../src/run/ports.ts";
-import { type RunState, RunStateStatus } from "../src/run/state.ts";
+import {
+    type RunState,
+    RunStateStatus,
+    runStateSchema,
+} from "../src/run/state.ts";
 import { type WorkspaceService } from "../src/workspace/ports.ts";
 import { workflow } from "../src/workflow/workflow.ts";
 import { IssueOrder, IssueSort } from "../src/github/domain.ts";
 import type { IssueWorkflowRuntime } from "../src/runtime.ts";
 import { RalphieError } from "../src/shared/error.ts";
 import {
-    type PreflightDecision,
-    PreflightDisposition,
-    IssueResolutionStatus,
+    HandOffDisposition,
     HandOffReason,
 } from "../src/issues/domain/decisions.ts";
 
@@ -363,41 +366,12 @@ const expectCallOrder = (
     ]);
 };
 
-type GroundedRoute =
-    | "actionable"
-    | "decomposition"
-    | "already-resolved"
-    | "hand-off";
-
-const preflightDecisionFor = (route: GroundedRoute): PreflightDecision => {
-    switch (route) {
-        case "actionable":
-            return {
-                disposition: PreflightDisposition.Actionable,
-                fitsOneSession: true,
-            };
-        case "decomposition":
-            return {
-                disposition: PreflightDisposition.Actionable,
-                fitsOneSession: false,
-            };
-        case "already-resolved":
-            return { disposition: PreflightDisposition.AlreadyResolved };
-        case "hand-off":
-            return {
-                disposition: PreflightDisposition.HandOff,
-                reason: HandOffReason.ExternalDependency,
-                summary: "A prerequisite is still open.",
-                evidence: ["Issue body links the open prerequisite."],
-                questions: ["Complete the prerequisite, then retry."],
-            };
-    }
-};
+type ExecutionRoute = "actionable" | "hand-off";
 
 /** Exercise workflow routing through the real issue-executor outcome contract. */
-const groundedRouteExecutor = (
+const implementationRouteExecutor = (
     calls: string[],
-    routes: Readonly<Record<number, GroundedRoute>>,
+    routes: Readonly<Record<number, ExecutionRoute>>,
 ): IssueExecutorService => {
     const stores = new Map<
         number,
@@ -425,6 +399,30 @@ const groundedRouteExecutor = (
         artifacts,
         {
             execute: async ({ context }) => {
+                if (routes[context.issue.number] === "hand-off") {
+                    const decision = {
+                        disposition: HandOffDisposition.HandOff as const,
+                        reason: HandOffReason.ExternalDependency,
+                        summary: "A prerequisite is still open.",
+                        evidence: ["Issue body links the open prerequisite."],
+                        questions: ["Complete the prerequisite, then retry."],
+                    };
+                    const store = await artifacts.forIssue(
+                        context.issue.number,
+                    );
+                    await store.write(IssueArtifactKind.HandOffDecision, {
+                        decision,
+                        fingerprint: issueFreshnessFingerprint(context.issue),
+                    });
+                    const { disposition: _, ...details } = decision;
+                    return {
+                        kind: IssueExecutionOutcomeKind.HandOff,
+                        ...details,
+                        artifactPath: context.runLayout.issueArtifactsPath(
+                            context.issue.number,
+                        ),
+                    };
+                }
                 calls.push(`implementation:${context.issue.number}`);
                 calls.push(
                     `directPush:${context.issue.number}:${context.targetBranch}`,
@@ -440,30 +438,6 @@ const groundedRouteExecutor = (
         {
             execute: async () => {
                 throw new Error("The route fixture must not decompose");
-            },
-        },
-        {
-            assess: async (context) => {
-                calls.push(`preflight:${context.issue.number}`);
-                return {
-                    decision: preflightDecisionFor(
-                        routes[context.issue.number] ?? "actionable",
-                    ),
-                    sessionID: `preflight-${context.issue.number}`,
-                };
-            },
-        },
-        {
-            verify: async (context) => {
-                calls.push(`verification:${context.issue.number}`);
-                return {
-                    decision: {
-                        status: IssueResolutionStatus.Resolved,
-                        summary: "The requested behavior is already present.",
-                        evidence: ["The focused regression test passes."],
-                    },
-                    sessionID: `verification-${context.issue.number}`,
-                };
             },
         },
     );
@@ -501,6 +475,19 @@ describe("workflow", () => {
         expect(summary.counts.completed).toBe(1);
         expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
         expect(states.at(-1)?.maxDecompositionDepth).toBe(6);
+        const started = states.find(
+            ({ activeIssue }) => activeIssue?.stage === "issue-execution",
+        );
+        expect(started?.activeIssue).toEqual({
+            issueNumber: 42,
+            stage: "issue-execution",
+        });
+        expect(
+            runStateSchema.parse({
+                ...started,
+                activeIssue: { issueNumber: 42, stage: "preflight" },
+            }).activeIssue?.stage,
+        ).toBe("preflight");
         expect(states.at(-1)?.queue.completedIssueNumbers).toEqual([42]);
         expect(calls).toEqual([
             "removeWorkspace:/tmp/ralphie",
@@ -984,7 +971,7 @@ describe("workflow", () => {
         const calls: string[] = [];
         const states: RunState[] = [];
         const events: ProgressUpdate[] = [];
-        const executor = groundedRouteExecutor(calls, {
+        const executor = implementationRouteExecutor(calls, {
             42: "hand-off",
             43: "actionable",
         });
@@ -1061,7 +1048,7 @@ describe("workflow", () => {
         ]);
         expect(summary.counts[IssueExecutionOutcomeKind.HandOff]).toBe(1);
         expect(summary.counts.completed).toBe(1);
-        expect(calls).toContain("preflight:43");
+        expect(calls).toContain("implementation:43");
         expect(calls).toContain("closeIssue:43");
         expect(calls).not.toContain("closeIssue:42");
         expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);

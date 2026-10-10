@@ -78,7 +78,6 @@ export const PROGRESS_STAGE_LABELS: Readonly<Record<ProgressStage, string>> = {
     "issue-execution": "Executing issue",
     "issue-queue": "Updating issue queue",
     triage: "Triaging issue",
-    preflight: "Pre-flight check",
     implementation: "Implementing changes",
     "change-staging": "Staging changes",
     verification: "Running verification",
@@ -273,7 +272,7 @@ const displayIssuesFrom = (
 
 /**
  * Status transitions are driven only by terminal queue events, so mid-issue
- * stages (pre-flight, verification, review) never overwrite an outcome and a
+ * stages (verification, review) never overwrite an outcome and a
  * later hand-off decision can still supersede an execution success.
  */
 const displayQueueStatusFor = (

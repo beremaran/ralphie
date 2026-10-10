@@ -155,7 +155,7 @@ harness defaults for that role.
 | `roles.fixer` | the resolved `implementer` | Per-role assignment. |
 
 The sessions map onto the roles as follows: AFK triage is the `triager`; the
-pre-flight session and hand-off confirmation are the `preflight`;
+hand-off confirmation uses the `preflight` role;
 implementation is the `implementer` (it also writes the commit message);
 repair sessions are the `fixer`; the review gate runs the `standards-reviewer`
 and the `spec-reviewer`; issue-resolution checks are the `resolution-verifier`;

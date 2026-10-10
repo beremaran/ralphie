@@ -11,7 +11,7 @@ import {
     type PendingHandOffArtifact,
 } from "./artifacts.ts";
 import {
-    PreflightDisposition,
+    HandOffDisposition,
     handOffVerificationSchema,
     HandOffReason,
     type HandOffDecision,
@@ -85,7 +85,7 @@ const verificationPrompt = (
 
 An earlier agent made this bounded hand-off request:
 <hand-off-request>${JSON.stringify(request)}</hand-off-request>
-Independently verify the request and submit the pre-flight disposition with the required tool.`;
+Independently verify the request and submit the hand-off verification disposition with the required tool.`;
 
 const outcome = (
     decision: HandOffDecision,
@@ -147,7 +147,7 @@ const verifyHandoff = async (
         verifyRepositoryInvariant: context.repositoryInvariant.verify,
         signal: context.signal,
     });
-    if (verified.output.disposition !== PreflightDisposition.HandOff) {
+    if (verified.output.disposition !== HandOffDisposition.HandOff) {
         await artifacts.clearPendingHandOff(context.signal);
         return undefined;
     }
@@ -214,7 +214,7 @@ export const makeHandOffRouterService = (
             handOffWithDecision({
                 context,
                 decision: {
-                    disposition: PreflightDisposition.HandOff,
+                    disposition: HandOffDisposition.HandOff,
                     reason: HandOffReason.NeedsHumanJudgment,
                     summary: `An agent session failed while Ralphie was working on issue #${context.issue.number}: ${message}`,
                     evidence: [message],

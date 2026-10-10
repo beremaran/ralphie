@@ -23,7 +23,7 @@ import {
 import { IssueArtifactKind, issueFreshnessFingerprint } from "./artifacts.ts";
 import {
     type CommitMessageDecision,
-    PreflightDisposition,
+    HandOffDisposition,
     type HandOffDecision,
     HandOffReason,
     type IssueResolutionDecision,
@@ -441,7 +441,7 @@ export const makeImplementationExecutorService = (
         if (result.kind !== IssueExecutionOutcomeKind.Failed) return result;
         const { context } = input;
         const decision: HandOffDecision = {
-            disposition: PreflightDisposition.HandOff,
+            disposition: HandOffDisposition.HandOff,
             reason: HandOffReason.ImplementationExhausted,
             summary: `Ralphie could not finish issue #${context.issue.number}: ${result.message}`,
             evidence: [result.message],

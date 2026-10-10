@@ -137,8 +137,7 @@ A normal issue execution obtains a durable per-issue artifact store at:
 <workspace>/.ralphie/runs/<run-id>/issues/<issue-number>/artifacts.json
 ```
 
-The store prevents accidental overwrites and records readiness deferrals,
-pre-flight decisions, checkpoints, review attempts, commit messages, created
+The store prevents accidental overwrites and records checkpoints, review attempts, commit messages, created
 commits, resolution proof, decomposition decisions, and created child-number
 mappings. Stale or legacy un-fingerprinted decisions are removed on load
 without disturbing the other artifacts for the issue.
@@ -230,11 +229,11 @@ The labels and comments a hand-off publishes are described under
 outcome and before moving to the next issue. The comment carries a hidden
 `ralphie:hand-off` marker, so a retry updates it instead of posting another.
 Issues held back by open
-blockers, whether reported by pre-flight or by queue order, are recorded as
+blockers reported by queue scheduling, are recorded as
 skipped and change nothing on GitHub. A hand-off publishing failure fails the
 run; the issue keeps its labels and a later run re-evaluates it from scratch.
 
-When an executor session or pre-flight asks for a hand-off, Ralphie first persists the
+When an executor session asks for a hand-off, Ralphie first persists the
 bounded request, clean checkpoint, and issue freshness fingerprint. Exactly one
 fresh read-only hand-off verification session verifies that request before the next artifact,
 Git, or GitHub mutation. Only a `hand_off` verifier disposition confirms
@@ -295,7 +294,7 @@ checkpoint first.
 
 Because each run starts clean, recovery is a new run rather than a continuation:
 completed issues are already closed and no longer selected, while interrupted
-issues repeat pre-flight, implementation, and review. Inspect the retained
+issues repeat implementation and review. Inspect the retained
 `state.json` and artifacts before deleting them if the failure needs
 investigation.
 

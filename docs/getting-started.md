@@ -123,8 +123,8 @@ When running from source, use the source entry point instead:
 bun run index.ts owner/repository
 ```
 
-This performs authentication and Git preflight, prepares a clean checkout,
-discovers issues, and asks the configured harness to pre-flight, implement, review, and commit the
+This performs authentication and Git checks, prepares a clean checkout,
+discovers issues, and asks the configured harness to implement, review, and commit the
 work. Successful delivery pushes directly to the selected branch and closes the
 issue. See [Workflows](workflows.md) for what the selected route means and
 [Operations and recovery](operations-and-recovery.md)

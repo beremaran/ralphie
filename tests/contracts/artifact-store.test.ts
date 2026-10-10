@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -21,6 +21,29 @@ issueArtifactStoreContract({
 
 issueArtifactStoreContract({
     name: "durable",
+    loadSaved: async (state) => {
+        const workspace = await mkdtemp(join(tmpdir(), "ralphie-artifacts-"));
+        const layout = makeRunLayout(workspace, "contract-run");
+        const path = layout.issueArtifactsPath(42);
+        await mkdir(join(path, ".."), { recursive: true });
+        await writeFile(path, JSON.stringify(state));
+        const store = await makeDurableIssueArtifactStore(
+            42,
+            { repository: "owner/repo" },
+            {
+                fileSystem: nodeIssueArtifactFileSystem,
+                layout,
+                ids: countingIds("temp"),
+            },
+        );
+        return {
+            store,
+            readSaved: async () => JSON.parse(await readFile(path, "utf8")),
+            cleanup: async () => {
+                await rm(workspace, { recursive: true, force: true });
+            },
+        };
+    },
     make: async () => {
         const workspace = await mkdtemp(join(tmpdir(), "ralphie-artifacts-"));
         const store = await makeDurableIssueArtifactStore(

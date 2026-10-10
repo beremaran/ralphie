@@ -57,10 +57,7 @@ import {
 } from "./issues/app/recovery.ts";
 import { nodeReviewEvidenceFiles } from "./issues/adapters/review-evidence-file-system.ts";
 import { nodeRecoveryFileSystem } from "./issues/adapters/recovery-file-system.ts";
-import {
-    makePreflightAssessmentService,
-    type PreflightAssessmentService,
-} from "./issues/app/preflight.ts";
+
 import {
     makeHandOffRouterService,
     type HandOffRouterService,
@@ -119,7 +116,6 @@ export type RalphieRuntime = {
     readonly gitIssuePreparation: GitIssuePreparationService;
     readonly gitRemoteSafety: GitRemoteSafetyService;
     readonly issueArtifactStore: IssueArtifactStoreService;
-    readonly preflightAssessment: PreflightAssessmentService;
     /** Shared fresh, read-only resolution verifier for issue routes. */
     readonly resolutionVerification: ResolutionVerificationService;
     readonly decompositionExecutor: DecompositionExecutorService;
@@ -250,7 +246,6 @@ export const makeLiveRuntime = ({
     );
     const handOffRouter = makeHandOffRouterService(issueRecovery);
     const issueVerification = makeIssueVerificationService(commandRunner);
-    const preflightAssessment = makePreflightAssessmentService(progress);
     const resolutionVerification = makeResolutionVerificationService(progress);
     const decompositionExecutor = makeDecompositionExecutorService(
         githubIssueMutations,
@@ -276,8 +271,6 @@ export const makeLiveRuntime = ({
         issueArtifactStore,
         implementationExecutor,
         decompositionExecutor,
-        preflightAssessment,
-        resolutionVerification,
         progress,
         handOffRouter,
     );
@@ -298,7 +291,6 @@ export const makeLiveRuntime = ({
         gitIssuePreparation: actualGitIssuePreparation,
         gitRemoteSafety,
         issueArtifactStore,
-        preflightAssessment,
         resolutionVerification,
         decompositionExecutor,
         implementationExecutor,

@@ -15,8 +15,12 @@ All notable changes to Ralphie are documented here. The project follows
   reconsidered after each issue finishes. Unreadable blockers and dependency
   cycles are reported as skipped work without label changes or polling;
   cross-repository blockers are identified by their full issue URLs.
-- Pre-flight sessions no longer accept a `blocked` result: scheduling dependency
-  decisions belong to the deterministic GitHub checks.
+- Removed the pre-flight session, progress stage, session-fit decision, and
+  `preflight-decision` artifact. Agent-ready issues start with implementation;
+  no-change attempts still require resolution-verifier proof. Saved artifacts
+  drop the retired entry while preserving other artifacts. New active issue
+  state uses `issue-execution`; saved `preflight` stages remain resumable.
+  Hand-off verification retains the `preflight` role.
 
 ## [0.2.3] - 2026-10-08
 
