@@ -17,7 +17,6 @@ import type {
 import type { TriageService } from "../issues/app/triage.ts";
 import type { TriageStateLabels } from "../issues/domain/triage.ts";
 import type { HandOffLabels } from "../issues/domain/hand-off.ts";
-import type { ParentCompletionService } from "../issues/ports.ts";
 import type {
     GitIssueCheckpointService,
     GitIssueOperationsService,
@@ -64,7 +63,6 @@ export type IssueWorkflowRuntime = {
     readonly gitRepositoryInvariant: GitRepositoryInvariantService;
     readonly gitIssueCheckpoint: GitIssueCheckpointService;
     readonly gitIssueOperations: GitIssueOperationsService;
-    readonly parentCompletion: ParentCompletionService;
     readonly issueExecutor: IssueExecutorService;
     readonly harness: HarnessService;
 };

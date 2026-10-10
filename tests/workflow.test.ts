@@ -11,7 +11,6 @@ import { type GitIssueCheckpointService } from "../src/git/ports.ts";
 import { type GitIssueOperationsService } from "../src/git/ports.ts";
 import { type GitHubConnectionService } from "../src/github/ports.ts";
 import { type GitHubIssueMutationService } from "../src/github/ports.ts";
-import { makeParentCompletionService } from "../src/issues/app/parent-completion.ts";
 import {
     type GitHubHandOffInput,
     type GitHubHandOffService,
@@ -104,7 +103,7 @@ type TestRuntimeOptions = {
     readonly githubTriage?: GitHubTriageService;
     readonly onStateSave?: (state: RunState) => void;
     readonly eventLog?: RunEventLog;
-    /** Native sub-issues reported for every parent during reconciliation. */
+    /** Native sub-issues exposed by the tracker. */
     readonly parentSubIssues?: ReadonlyArray<GitHubIssue>;
     readonly blockers?: Readonly<Record<number, ReadonlyArray<GitHubIssue>>>;
     readonly listBlockedBy?: (
@@ -308,11 +307,6 @@ const testRuntime = (
         githubIssues,
         githubIssueRelationships: relationships,
         githubIssueMutations: mutations,
-        parentCompletion: makeParentCompletionService({
-            issues: githubIssues,
-            relationships,
-            mutations,
-        }),
         githubHandOff: options.handOffService ?? {
             handOff: async () => ({ comment: "created" }),
         },
@@ -1813,7 +1807,54 @@ describe("workflow", () => {
         },
     );
 
-    test("completes a decomposed parent whose sub-issues all closed earlier", async () => {
+    test.each([
+        "Human-managed tracking issue",
+        '<!-- ralphie:decomposition original="legacy" -->',
+    ])("never works native tracking issues with body %s", async (body) => {
+        const calls: string[] = [];
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                issueLists: [[{ ...firstIssue, body, subIssueCount: 1 }]],
+            }),
+        );
+        expectNoIssueWork(calls);
+        expect(summary.outcomes).toEqual([]);
+    });
+
+    test("skips an issue that gains native sub-issues before execution", async () => {
+        const calls: string[] = [];
+        await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                refreshedIssues: { 42: { ...firstIssue, subIssueCount: 1 } },
+            }),
+        );
+        expectNoIssueWork(calls);
+    });
+
+    test("legacy child markers do not turn an issue without native sub-issues into tracking work", async () => {
+        const calls: string[] = [];
+        await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                issueLists: [
+                    [
+                        firstIssue,
+                        {
+                            ...secondIssue,
+                            body: '<!-- ralphie:decomposition root=42 parent=42 key="a" depth=1 -->',
+                        },
+                    ],
+                ],
+            }),
+        );
+        expect(calls.some((call) => call.startsWith("executeIssue:42:"))).toBe(
+            true,
+        );
+    });
+
+    test("leaves a tracking parent open and untouched when its sub-issues closed earlier", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
         const decomposedParent: GitHubIssue = {
@@ -1837,11 +1878,8 @@ describe("workflow", () => {
             }),
         );
         expect(summary.outcomes).toEqual([]);
-        expect(calls).toContain("closeIssue:43");
-        expect(calls.indexOf("commentIssue:43")).toBeGreaterThan(-1);
-        expect(calls.indexOf("commentIssue:43")).toBeLessThan(
-            calls.indexOf("closeIssue:43"),
-        );
+        expect(calls).not.toContain("closeIssue:43");
+        expect(calls).not.toContain("commentIssue:43");
         expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
     });
 
@@ -1948,7 +1986,33 @@ describe("workflow native blockers", () => {
         expect(executedNumbers(calls)).toEqual([42]);
     });
 
-    test("an open tracking issue still blocks after all of its children close", async () => {
+    test("waits on a tracking issue's open children without changing the dependent", async () => {
+        const calls: string[] = [];
+        const tracking = { ...secondIssue, subIssueCount: 1 };
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(calls, [], {
+                issueLists: [[firstIssue, tracking]],
+                blockers: { 42: [tracking] },
+                parentSubIssues: [
+                    {
+                        ...secondIssue,
+                        number: 99,
+                        url: "https://github.com/owner/repo/issues/99",
+                    },
+                ],
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([]);
+        expect(summary.outcomes[0]?.outcome).toEqual({
+            kind: IssueExecutionOutcomeKind.Skipped,
+            reason: "Blocked by open issue #99.",
+        });
+        expect(calls).not.toContain("closeIssue:42");
+        expect(calls).not.toContain("commentIssue:42");
+    });
+
+    test("a tracking issue releases dependents after its children close", async () => {
         const calls: string[] = [];
         const tracking = { ...secondIssue, subIssueCount: 1 };
         const summary = await workflow(
@@ -1961,8 +2025,8 @@ describe("workflow native blockers", () => {
                 ],
             }),
         );
-        expect(executedNumbers(calls)).toEqual([]);
-        expect(summary.counts.skipped).toBe(1);
+        expect(executedNumbers(calls)).toEqual([42]);
+        expect(summary.counts.skipped).toBe(0);
         expect(calls).not.toContain("closeIssue:43");
     });
 
