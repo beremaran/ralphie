@@ -38,7 +38,6 @@ import {
     throwIfAborted,
     RunHaltedError,
 } from "../shared/error.ts";
-import { DEFAULT_MAX_DECOMPOSITION_DEPTH } from "../issues/domain/decomposition-markdown.ts";
 import type {
     IssueWorkflow,
     IssueWorkflowRuntime,
@@ -98,8 +97,6 @@ const outcomeMessage = (
             return outcome.completion === "already-resolved"
                 ? `Issue #${issueNumber} was already resolved.`
                 : `Issue #${issueNumber} implemented and pushed.`;
-        case IssueExecutionOutcomeKind.Decomposed:
-            return `Issue #${issueNumber} decomposed into ${outcome.childIssueNumbers.length} child issues.`;
         case IssueExecutionOutcomeKind.HandOff:
             return `Issue #${issueNumber} handed off to ${handOffTarget(outcome.reason)}: ${outcome.summary}`;
         case IssueExecutionOutcomeKind.Failed:
@@ -170,11 +167,6 @@ const copyOutcome = (outcome: IssueExecutionOutcome): RunStateOutcome => {
                           ? {}
                           : { reviewCount: outcome.reviewCount }),
                   };
-        case IssueExecutionOutcomeKind.Decomposed:
-            return {
-                kind: outcome.kind,
-                childIssueNumbers: [...outcome.childIssueNumbers],
-            };
         case IssueExecutionOutcomeKind.HandOff:
             return copyHandOffOutcome(outcome);
         case IssueExecutionOutcomeKind.Skipped:
@@ -316,7 +308,6 @@ type PersistWorkflowStateInput = {
     readonly repository: string;
     readonly branch: string;
     readonly roles: RoleAssignments;
-    readonly maxDecompositionDepth: number;
     readonly outcomes: ReadonlyArray<WorkflowOutcomeEntry>;
     readonly clock: Clock;
     readonly checkout: WorkflowCheckout;
@@ -367,7 +358,6 @@ const persistWorkflowState = async (
         runId: input.actualRunId,
         repository: input.repository,
         branch: input.branch,
-        maxDecompositionDepth: input.maxDecompositionDepth,
         roles: input.roles,
         queue: {
             pending,
@@ -437,7 +427,6 @@ type RepositoryCheckout = {
 type WorkflowConfiguration = {
     readonly repo: string;
     readonly requestedBranch?: string;
-    readonly maxDecompositionDepth: number;
     readonly issueFilters: IssueFilters;
     readonly roles: RoleAssignments;
     readonly sessionLimits?: SessionLimits;
@@ -468,7 +457,6 @@ const makeWorkflowConfiguration = (
     const {
         repo,
         branch: requestedBranch,
-        maxDecompositionDepth = DEFAULT_MAX_DECOMPOSITION_DEPTH,
         issueFilters,
         roles,
         sessionLimits,
@@ -486,7 +474,6 @@ const makeWorkflowConfiguration = (
     return {
         repo,
         requestedBranch,
-        maxDecompositionDepth,
         issueFilters,
         roles,
         ...(sessionLimits === undefined ? {} : { sessionLimits }),
@@ -518,7 +505,6 @@ const summaryMessage = (
     counts: Readonly<Record<IssueExecutionOutcomeKind, number>>,
 ): string =>
     `${prefix}: ${counts.completed} completed, ` +
-    `${counts.decomposed} decomposed, ` +
     `${counts[IssueExecutionOutcomeKind.HandOff]} hand-off, ` +
     `${counts.skipped} skipped, ${counts.deferred} deferred, ${counts.failed} failed.`;
 
@@ -542,7 +528,7 @@ const haltMessage = (
     return (
         `Run halted at issue #${issueNumber}, which was left untouched ` +
         `(no hand-off, labels unchanged): ${outcome.reason} ${cause}.${reset} ` +
-        `${counts.completed} completed, ${counts.decomposed} decomposed, ` +
+        `${counts.completed} completed, ` +
         `${counts[IssueExecutionOutcomeKind.HandOff]} hand-off, ` +
         `${counts.failed} failed before the halt.`
     );
@@ -563,7 +549,6 @@ const emitRunStarted = async (
                 : { branch: config.requestedBranch }),
             workspace: config.workspace,
             roles: config.roles,
-            maxDecompositionDepth: config.maxDecompositionDepth,
             runId: config.actualRunId,
         },
     });
@@ -665,7 +650,6 @@ export const workflow = async (
     const {
         repo,
         requestedBranch,
-        maxDecompositionDepth,
         issueFilters,
         roles,
         workspace,
@@ -818,7 +802,6 @@ export const workflow = async (
                         repository: repo,
                         branch,
                         roles,
-                        maxDecompositionDepth,
                         outcomes,
                         clock,
                         checkout,
@@ -935,7 +918,6 @@ export const workflow = async (
             reviewRounds: config.reviewRounds,
             verificationFixes: config.verificationFixes,
             signal,
-            maxDecompositionDepth,
             intakeLabels: issueFilters.labels,
         });
 
@@ -1008,10 +990,7 @@ export const workflow = async (
             issueNumber: number,
             outcome: IssueExecutionOutcome,
         ): void => {
-            if (
-                outcome.kind === IssueExecutionOutcomeKind.Completed ||
-                outcome.kind === IssueExecutionOutcomeKind.Decomposed
-            ) {
+            if (outcome.kind === IssueExecutionOutcomeKind.Completed) {
                 queue.complete(issueNumber);
             }
         };
@@ -1137,14 +1116,6 @@ export const workflow = async (
             await persistState(RunStateStatus.Active);
         };
 
-        const refreshAfterDecomposition = async (
-            outcome: IssueExecutionOutcome,
-        ): Promise<void> => {
-            if (outcome.kind === IssueExecutionOutcomeKind.Decomposed) {
-                await refreshQueue();
-            }
-        };
-
         const recordIssueOutcome = (
             issueNumber: number,
             outcome: IssueExecutionOutcome,
@@ -1182,7 +1153,6 @@ export const workflow = async (
             await completeIssue(issueContext, outcome);
             completeQueueItem(issueContext.issue.number, outcome);
             await finishSuccessfulIssue(issueContext);
-            await refreshAfterDecomposition(outcome);
         };
 
         /** Opt-in AFK triage; promoted issues join the queue before it runs. */

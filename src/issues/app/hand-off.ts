@@ -44,7 +44,7 @@ export type HandOffRouterService = {
     }) => Promise<IssueExecutionOutcome>;
     /**
      * Hand the issue off with a decision Ralphie itself reached (such as the
-     * decomposition depth limit), preserving diagnostics at the current
+     * implementation budget limit), preserving diagnostics at the current
      * checkout so the hand-off comment has a real location.
      */
     readonly handOffWithDecision: (input: {

@@ -17,7 +17,6 @@ import type { RunLayout } from "../../run/ports.ts";
  */
 export enum IssueExecutionOutcomeKind {
     Completed = "completed",
-    Decomposed = "decomposed",
     HandOff = "hand-off",
     Skipped = "skipped",
     /** The environment (limit, outage, expired login) stopped the issue. */
@@ -39,11 +38,6 @@ export type IssueExecutionOutcome =
           readonly completion: "already-resolved";
           readonly resolutionSummary: string;
           readonly evidence: ReadonlyArray<string>;
-      }
-    | {
-          readonly kind: IssueExecutionOutcomeKind.Decomposed;
-          /** Issues created from the original issue's decomposition. */
-          readonly childIssueNumbers: ReadonlyArray<number>;
       }
     | ({
           readonly kind: IssueExecutionOutcomeKind.HandOff;
@@ -121,11 +115,8 @@ export type IssueExecutionContext = {
     readonly repositoryInvariant: GitRepositoryInvariantService;
     readonly verificationCommands?: ReadonlyArray<string>;
     readonly signal?: AbortSignal;
-    /** Maximum generated-child lineage depth allowed for decomposition. */
-    readonly maxDecompositionDepth?: number;
     /**
-     * Labels that gate intake. Decomposed children inherit those of them that
-     * the parent carries, so a scoped run still picks the children up.
+     * Labels that gate intake.
      */
     readonly intakeLabels?: ReadonlyArray<string>;
 };

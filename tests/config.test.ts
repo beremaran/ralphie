@@ -20,7 +20,6 @@ limits:
   implementationAttempts: 4
   reviewRounds: 2
   verificationFixes: 6
-  maxDecompositionDepth: 5
 repos:
   acme/api:
     branch: develop
@@ -47,7 +46,6 @@ repos:
             implementationAttempts: 4,
             reviewRounds: 2,
             verificationFixes: 6,
-            maxDecompositionDepth: 5,
             verificationCommands: ["bun run check", "bun test"],
         });
     });
@@ -72,7 +70,6 @@ repos:
             implementationAttempts: 3,
             reviewRounds: 5,
             verificationFixes: 5,
-            maxDecompositionDepth: 3,
             verificationCommands: [],
         });
         expect(options.branch).toBeUndefined();
@@ -351,6 +348,18 @@ roles:
         expect(message).toContain(
             "roles.preflight: removed key; use roles.hand-off-verifier instead",
         );
+    });
+
+    test("rejects the removed decomposer role", async () => {
+        const { message } = await failureFor("roles:\n  decomposer: claude\n");
+        expect(message).toContain("roles.decomposer: removed key");
+    });
+
+    test("rejects the removed decomposition depth limit", async () => {
+        const { message } = await failureFor(
+            "limits:\n  maxDecompositionDepth: 3\n",
+        );
+        expect(message).toContain("limits.maxDecompositionDepth: removed key");
     });
 
     test("layers roles and harnesses per repository and per run", async () => {

@@ -16,7 +16,6 @@ describe("role assignments", () => {
             expect(assignment).toEqual({ harness: "claude", approval: "safe" });
         }
         expect(Object.keys(roles).sort()).toEqual([
-            "decomposer",
             "fixer",
             "hand-off-verifier",
             "implementer",
@@ -89,7 +88,7 @@ describe("role assignments", () => {
             harnesses: { claude: { model: "opus", effort: "high" } },
             roles: {
                 triager: { harness: "claude", model: "haiku" },
-                decomposer: { harness: "claude", effort: "low" },
+                "hand-off-verifier": { harness: "claude", effort: "low" },
             },
         });
 
@@ -105,7 +104,7 @@ describe("role assignments", () => {
             model: "haiku",
             effort: "high",
         });
-        expect(roles.decomposer).toEqual({
+        expect(roles["hand-off-verifier"]).toEqual({
             harness: "claude",
             approval: "safe",
             model: "opus",

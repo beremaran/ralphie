@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 
 import { provideRepositoryFacts } from "../../src/agent/repository-facts.ts";
 import {
-    buildDecompositionPrompt,
     buildHandOffVerificationPrompt,
     buildResolutionVerificationPrompt,
     buildTriagePrompt,
@@ -87,13 +86,6 @@ describe("read-only prompts state that there is no shell", () => {
     const prompts: ReadonlyArray<readonly [string, string]> = [
         ["hand-off verifier", buildHandOffVerificationPrompt(base)],
         ["resolution verifier", buildResolutionVerificationPrompt(base)],
-        [
-            "decomposer",
-            buildDecompositionPrompt({
-                ...base,
-                toTicketsInvocation: "/to-tickets",
-            }),
-        ],
         [
             "triager",
             buildTriagePrompt({

@@ -389,52 +389,42 @@ const implementationRouteExecutor = (
             return tracked;
         },
     };
-    return makeIssueExecutorService(
-        artifacts,
-        {
-            execute: async ({ context }) => {
-                if (routes[context.issue.number] === "hand-off") {
-                    const decision = {
-                        disposition: HandOffDisposition.HandOff as const,
-                        reason: HandOffReason.ExternalDependency,
-                        summary: "A prerequisite is still open.",
-                        evidence: ["Issue body links the open prerequisite."],
-                        questions: ["Complete the prerequisite, then retry."],
-                    };
-                    const store = await artifacts.forIssue(
-                        context.issue.number,
-                    );
-                    await store.write(IssueArtifactKind.HandOffDecision, {
-                        decision,
-                        fingerprint: issueFreshnessFingerprint(context.issue),
-                    });
-                    const { disposition: _, ...details } = decision;
-                    return {
-                        kind: IssueExecutionOutcomeKind.HandOff,
-                        ...details,
-                        artifactPath: context.runLayout.issueArtifactsPath(
-                            context.issue.number,
-                        ),
-                    };
-                }
-                calls.push(`implementation:${context.issue.number}`);
-                calls.push(
-                    `directPush:${context.issue.number}:${context.targetBranch}`,
-                );
-                return {
-                    kind: IssueExecutionOutcomeKind.Completed,
-                    completion: "pushed-commit",
-                    commitSha: `commit-${context.issue.number}`,
-                    reviewCount: 1,
+    return makeIssueExecutorService(artifacts, {
+        execute: async ({ context }) => {
+            if (routes[context.issue.number] === "hand-off") {
+                const decision = {
+                    disposition: HandOffDisposition.HandOff as const,
+                    reason: HandOffReason.ExternalDependency,
+                    summary: "A prerequisite is still open.",
+                    evidence: ["Issue body links the open prerequisite."],
+                    questions: ["Complete the prerequisite, then retry."],
                 };
-            },
+                const store = await artifacts.forIssue(context.issue.number);
+                await store.write(IssueArtifactKind.HandOffDecision, {
+                    decision,
+                    fingerprint: issueFreshnessFingerprint(context.issue),
+                });
+                const { disposition: _, ...details } = decision;
+                return {
+                    kind: IssueExecutionOutcomeKind.HandOff,
+                    ...details,
+                    artifactPath: context.runLayout.issueArtifactsPath(
+                        context.issue.number,
+                    ),
+                };
+            }
+            calls.push(`implementation:${context.issue.number}`);
+            calls.push(
+                `directPush:${context.issue.number}:${context.targetBranch}`,
+            );
+            return {
+                kind: IssueExecutionOutcomeKind.Completed,
+                completion: "pushed-commit",
+                commitSha: `commit-${context.issue.number}`,
+                reviewCount: 1,
+            };
         },
-        {
-            execute: async () => {
-                throw new Error("The route fixture must not decompose");
-            },
-        },
-    );
+    });
 };
 
 const baseOptions = {
@@ -462,13 +452,11 @@ describe("workflow", () => {
                     harnesses: { codex: { model: "gpt-5", effort: "high" } },
                     roles: { default: "codex" },
                 }),
-                maxDecompositionDepth: 6,
             },
             testRuntime(calls, states, {}, events),
         );
         expect(summary.counts.completed).toBe(1);
         expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
-        expect(states.at(-1)?.maxDecompositionDepth).toBe(6);
         const started = states.find(
             ({ activeIssue }) => activeIssue?.stage === "issue-execution",
         );
@@ -482,6 +470,35 @@ describe("workflow", () => {
                 activeIssue: { issueNumber: 42, stage: "preflight" },
             }).activeIssue?.stage,
         ).toBe("preflight");
+        const resumed = runStateSchema.parse({
+            ...started,
+            maxDecompositionDepth: 5,
+            roles: { ...started?.roles, decomposer: { harness: "claude" } },
+            outcomes: [
+                {
+                    issueNumber: 7,
+                    outcome: { kind: "decomposed", childIssueNumbers: [8] },
+                },
+            ],
+        });
+        expect(resumed).not.toHaveProperty("maxDecompositionDepth");
+        expect(resumed.roles).not.toHaveProperty("decomposer");
+        expect(resumed.outcomes[0]?.outcome.kind).toBe(
+            IssueExecutionOutcomeKind.Skipped,
+        );
+        const reviewEscalation = runStateSchema.safeParse({
+            ...started,
+            outcomes: [
+                {
+                    issueNumber: 9,
+                    outcome: { kind: "escalated", reviewCount: 3 },
+                },
+            ],
+        });
+        expect(reviewEscalation.success).toBe(true);
+        expect(reviewEscalation.data?.outcomes[0]?.outcome.kind).toBe(
+            IssueExecutionOutcomeKind.Skipped,
+        );
         const { "hand-off-verifier": verifier, ...legacyRoles } =
             started?.roles ?? baseOptions.roles;
         expect(
@@ -659,45 +676,6 @@ describe("workflow", () => {
         expect(calls).not.toContain("prepareFeatureBranch:");
         expect(calls).not.toContain("pushBranch:");
         expect(calls).toContain("closeIssue:43");
-    });
-
-    test("continues after the decomposition ceiling", async () => {
-        const calls: string[] = [];
-        const states: RunState[] = [];
-        const summary = await workflow(
-            {
-                ...baseOptions,
-            },
-            testRuntime(calls, states, {
-                issueLists: [[firstIssue, secondIssue]],
-                outcomes: [
-                    {
-                        kind: IssueExecutionOutcomeKind.HandOff,
-                        reason: HandOffReason.DecompositionLimitReached,
-                        summary: "Maximum decomposition depth reached.",
-                        evidence: [
-                            "The next depth exceeds the configured maximum.",
-                        ],
-                        questions: [
-                            "Increase the maximum or narrow the issue.",
-                        ],
-                        route: "hand-off",
-                    },
-                    {
-                        kind: IssueExecutionOutcomeKind.Completed,
-                        completion: "pushed-commit",
-                        commitSha: "second-sha",
-                    },
-                ],
-            }),
-        );
-
-        expect(summary.outcomes.map(({ issueNumber }) => issueNumber)).toEqual([
-            42, 43,
-        ]);
-        expect(summary.counts[IssueExecutionOutcomeKind.HandOff]).toBe(1);
-        expect(calls).toContain("closeIssue:43");
-        expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
     });
 
     test("records a hand-off outcome and continues without reporting an ordinary failure", async () => {
@@ -910,11 +888,6 @@ describe("workflow", () => {
             "ready-for-human",
             "## Hand-off",
         ],
-        [
-            HandOffReason.DecompositionLimitReached,
-            "ready-for-human",
-            "## Hand-off",
-        ],
     ] as const)(
         "hands off %s to %s with the AI disclaimer first",
         async (reason, label, heading) => {
@@ -1119,7 +1092,6 @@ describe("workflow", () => {
             resolutionSummary: "The checkout already satisfies the issue.",
             evidence: ["targeted validation passed"],
         },
-        { kind: IssueExecutionOutcomeKind.Decomposed, childIssueNumbers: [51] },
         { kind: IssueExecutionOutcomeKind.Skipped, reason: "no changes" },
     ] satisfies ReadonlyArray<IssueExecutionOutcome>)(
         "records the executor outcome",
@@ -1133,11 +1105,6 @@ describe("workflow", () => {
             expect(summary.outcomes).toEqual([{ issueNumber: 42, outcome }]);
             expect(summary.counts[outcome.kind]).toBe(1);
             expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
-            if (outcome.kind === IssueExecutionOutcomeKind.Decomposed) {
-                expect(
-                    calls.filter((call) => call.startsWith("listIssues:")),
-                ).toHaveLength(2);
-            }
         },
     );
 
@@ -1282,33 +1249,6 @@ describe("workflow", () => {
             head: "head-1",
         });
         expect(states.at(-1)?.outcomes).toHaveLength(1);
-    });
-
-    test("refreshes the queue after decomposition and runs a new child within budget", async () => {
-        const calls: string[] = [];
-        const states: RunState[] = [];
-        const child = { ...firstIssue, number: 51, title: "Child" };
-        const summary = await workflow(
-            { ...baseOptions },
-            testRuntime(calls, states, {
-                issueLists: [[firstIssue], [child]],
-                outcomes: [
-                    {
-                        kind: IssueExecutionOutcomeKind.Decomposed,
-                        childIssueNumbers: [51],
-                    },
-                    {
-                        kind: IssueExecutionOutcomeKind.Completed,
-                        completion: "pushed-commit",
-                        commitSha: "child-sha",
-                    },
-                ],
-            }),
-        );
-        expect(summary.outcomes.map(({ issueNumber }) => issueNumber)).toEqual([
-            42, 51,
-        ]);
-        expect(states.at(-1)?.queue.processedCount).toBe(2);
     });
 
     test("stops before other work when workspace removal fails", async () => {

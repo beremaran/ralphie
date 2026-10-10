@@ -106,7 +106,6 @@ export const HARNESS_ROLES = [
     "standards-reviewer",
     "spec-reviewer",
     "resolution-verifier",
-    "decomposer",
 ] as const;
 
 export type HarnessRole = (typeof HARNESS_ROLES)[number];
