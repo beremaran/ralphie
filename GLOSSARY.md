@@ -31,13 +31,14 @@ _Avoid_: Patch, fork
 
 **Agent-ready issue**:
 An open issue carrying the configured intake label, which by default is the
-`ready-for-agent` triage label.
+`ready-for-agent` triage label. The label means the issue is fully specified
+and ready for an AFK agent, so Ralphie never checks its readiness or size again.
 _Avoid_: Actionable issue, eligible issue
 
-**Pre-flight**:
-A read-only check that an agent-ready issue can be worked now and fits in one
-session.
-_Avoid_: Grounding, readiness check, complexity assessment
+**Tracking issue**:
+An issue with open native sub-issues. Its children carry the work, so it is
+never worked itself, and anything blocked by it waits on its children.
+_Avoid_: Parent, epic, decomposed issue
 
 **Hand-off**:
 Returning an issue to humans by moving it to a human-facing triage label with
