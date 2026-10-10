@@ -10,12 +10,10 @@ import { hasErrorCode, RalphieError } from "../../shared/error.ts";
 import type { IdGenerator, RunLayout } from "../../run/ports.ts";
 import {
     commitMessageDecisionSchema,
-    issueBreakdownDecisionSchema,
     issueResolutionDecisionSchema,
     handOffDecisionSchema,
     reviewDecisionSchema,
     type CommitMessageDecision,
-    type IssueBreakdownDecision,
     type IssueResolutionDecision,
     IssueResolutionStatus,
     type HandOffDecision,
@@ -32,21 +30,7 @@ export enum IssueArtifactKind {
     IssueResolutionDecision = "issue-resolution-decision",
     HandOffDecision = "hand-off-decision",
     PendingHandOff = "pending-hand-off",
-    IssueBreakdownDecision = "issue-breakdown-decision",
-    CreatedIssueNumbers = "created-issue-numbers",
-    CreatedIssueDependencies = "created-issue-dependencies",
 }
-
-export type CreatedIssueNumberMapping = Readonly<Record<string, number>>;
-
-/**
- * Persisted native dependency edges derived from a breakdown: child key to
- * the created issue numbers it depends on. Kept regardless of native GitHub
- * dependency availability so recovery never depends on live API state.
- */
-export type CreatedIssueDependencyMapping = Readonly<
-    Record<string, ReadonlyArray<number>>
->;
 
 export type IssueFreshnessFingerprint =
     | {
@@ -87,9 +71,6 @@ export type IssueArtifactValues = {
     readonly [IssueArtifactKind.IssueResolutionDecision]: IssueResolutionDecisionArtifact;
     readonly [IssueArtifactKind.HandOffDecision]: HandOffDecisionArtifact;
     readonly [IssueArtifactKind.PendingHandOff]: PendingHandOffArtifact;
-    readonly [IssueArtifactKind.IssueBreakdownDecision]: IssueBreakdownDecision;
-    readonly [IssueArtifactKind.CreatedIssueNumbers]: CreatedIssueNumberMapping;
-    readonly [IssueArtifactKind.CreatedIssueDependencies]: CreatedIssueDependencyMapping;
 };
 
 export type IssueArtifactStore = {
@@ -120,11 +101,6 @@ export type IssueArtifactStore = {
     ) => Promise<void>;
     readonly appendReview: (
         review: ReviewAttempt,
-        signal?: AbortSignal,
-    ) => Promise<void>;
-    readonly recordCreatedIssue: (
-        key: string,
-        issueNumber: number,
         signal?: AbortSignal,
     ) => Promise<void>;
     /** Drop artifacts from an interrupted implementation attempt after checkout restore. */
@@ -252,14 +228,6 @@ const validReviewOrder = (reviews: ReadonlyArray<ReviewAttempt>): boolean =>
     reviews.length <= MAX_REVIEW_ROUNDS &&
     reviews.every((review, index) => review.attempt === index + 1);
 
-const validCreatedIssueNumberMapping = (
-    mapping: CreatedIssueNumberMapping,
-): boolean =>
-    Object.entries(mapping).every(
-        ([key, issueNumber]) =>
-            key.trim().length > 0 && validIssueNumber(issueNumber),
-    );
-
 const reviewAttemptSchema = z.object({
     attempt: z.number().int().positive(),
     sessionID: z.string().min(1),
@@ -345,18 +313,17 @@ const persistedArtifactsV2BaseSchema = z
         [IssueArtifactKind.CreatedCommit]: createdCommitSchema.optional(),
         [IssueArtifactKind.IssueResolutionDecision]:
             issueResolutionDecisionSchema.optional(),
-        [IssueArtifactKind.IssueBreakdownDecision]:
-            issueBreakdownDecisionSchema.optional(),
-        [IssueArtifactKind.CreatedIssueNumbers]: z
-            .record(z.string(), z.number().int().positive())
-            .optional(),
-        [IssueArtifactKind.CreatedIssueDependencies]: z
-            .record(z.string(), z.array(z.number().int().positive()).optional())
-            .optional(),
     })
     .strict();
 
+const retiredArtifactFields = {
+    "issue-breakdown-decision": z.unknown().optional(),
+    "created-issue-numbers": z.unknown().optional(),
+    "created-issue-dependencies": z.unknown().optional(),
+};
+
 const persistedArtifactsV2Schema = persistedArtifactsV2BaseSchema.extend({
+    ...retiredArtifactFields,
     "preflight-decision": z.unknown().optional(),
 });
 
@@ -383,6 +350,7 @@ const persistedArtifactsLoadSchema = persistedArtifactsV2BaseSchema
         [IssueArtifactKind.IssueResolutionDecision]: true,
     })
     .extend({
+        ...retiredArtifactFields,
         "preflight-decision": z.unknown().optional(),
         [IssueArtifactKind.IssueResolutionDecision]: z.unknown().optional(),
         [IssueArtifactKind.HandOffDecision]: z.unknown().optional(),
@@ -538,7 +506,13 @@ type LoadedArtifactState = {
 
 const loadCurrentArtifactState = (value: unknown): LoadedArtifactState => {
     const parsed = persistedArtifactStateLoadSchema.parse(value);
-    const { "preflight-decision": removed, ...artifacts } = parsed.artifacts;
+    const {
+        "preflight-decision": removed,
+        "issue-breakdown-decision": breakdown,
+        "created-issue-numbers": numbers,
+        "created-issue-dependencies": dependencies,
+        ...artifacts
+    } = parsed.artifacts;
     const loaded = { ...parsed, artifacts };
     const schemas = {
         [IssueArtifactKind.IssueResolutionDecision]:
@@ -567,7 +541,9 @@ const loadCurrentArtifactState = (value: unknown): LoadedArtifactState => {
     return {
         state: persistedArtifactStateSchema.parse(loaded),
         migrated: false,
-        decisionsInvalidated: removed !== undefined,
+        decisionsInvalidated: [removed, breakdown, numbers, dependencies].some(
+            (value) => value !== undefined,
+        ),
     };
 };
 
@@ -591,6 +567,7 @@ const migrateArtifactState = (
                         ([kind]) =>
                             kind !== "complexity-decision" &&
                             kind !== "preflight-decision" &&
+                            !(kind in retiredArtifactFields) &&
                             kind !== IssueArtifactKind.IssueResolutionDecision,
                     ),
                 ),
@@ -866,16 +843,6 @@ const makeStore = (
                     message: `Review attempts for issue ${issueNumber} must be ordered from 1 and within ${MAX_REVIEW_ROUNDS} attempts.`,
                 });
             }
-            if (
-                kind === IssueArtifactKind.CreatedIssueNumbers &&
-                !validCreatedIssueNumberMapping(
-                    value as CreatedIssueNumberMapping,
-                )
-            ) {
-                throw new RalphieError({
-                    message: `Created issue numbers for issue ${issueNumber} must use non-empty keys and positive issue numbers.`,
-                });
-            }
             const nextValues = new Map(values);
             nextValues.set(kind, value);
             await save(nextValues, signal);
@@ -954,32 +921,6 @@ const makeStore = (
                 ...existing,
                 review,
             ]);
-            await save(nextValues, signal);
-        },
-
-        recordCreatedIssue: async (key, createdIssueNumber, signal) => {
-            throwIfArtifactWriteAborted(signal, issueNumber);
-            if (
-                key.trim().length === 0 ||
-                !validIssueNumber(createdIssueNumber)
-            ) {
-                throw new RalphieError({
-                    message: `Created issue mapping for issue ${issueNumber} requires a non-empty key and positive issue number.`,
-                });
-            }
-            const existing = (values.get(
-                IssueArtifactKind.CreatedIssueNumbers,
-            ) ?? {}) as CreatedIssueNumberMapping;
-            if (existing[key] !== undefined) {
-                throw new RalphieError({
-                    message: `Created issue mapping already contains key ${key} for issue ${issueNumber}.`,
-                });
-            }
-            const nextValues = new Map(values);
-            nextValues.set(IssueArtifactKind.CreatedIssueNumbers, {
-                ...existing,
-                [key]: createdIssueNumber,
-            });
             await save(nextValues, signal);
         },
 

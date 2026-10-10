@@ -17,9 +17,7 @@ import type { RunLayout } from "../../run/ports.ts";
  */
 export enum IssueExecutionOutcomeKind {
     Completed = "completed",
-    Decomposed = "decomposed",
     HandOff = "hand-off",
-    Escalated = "escalated",
     Skipped = "skipped",
     /** The environment (limit, outage, expired login) stopped the issue. */
     Deferred = "deferred",
@@ -40,11 +38,6 @@ export type IssueExecutionOutcome =
           readonly completion: "already-resolved";
           readonly resolutionSummary: string;
           readonly evidence: ReadonlyArray<string>;
-      }
-    | {
-          readonly kind: IssueExecutionOutcomeKind.Decomposed;
-          /** Issues created from the original issue's decomposition. */
-          readonly childIssueNumbers: ReadonlyArray<number>;
       }
     | ({
           readonly kind: IssueExecutionOutcomeKind.HandOff;
@@ -72,14 +65,6 @@ export type IssueExecutionOutcome =
                 readonly diagnosticsPath?: never;
             }
       ))
-    | {
-          readonly kind: IssueExecutionOutcomeKind.Escalated;
-          /** Where recovery diagnostics for the escalation were written. */
-          readonly diagnosticsPath: string;
-          readonly reason: string;
-          /** Child issues created after the restored checkout entered decomposition. */
-          readonly childIssueNumbers?: ReadonlyArray<number>;
-      }
     | {
           readonly kind: IssueExecutionOutcomeKind.Skipped;
           readonly reason: string;
@@ -123,18 +108,15 @@ export type IssueExecutionContext = {
     /** The harness and the role assignments every agent session uses. */
     readonly agent: AgentSessions;
     readonly implementationAttempts?: number;
-    /** Review attempts allowed before escalating; defaults to the stage limit. */
+    /** Review attempts allowed before handing off; defaults to the stage limit. */
     readonly reviewRounds?: number;
     /** Verification repair attempts allowed; defaults to the stage limit. */
     readonly verificationFixes?: number;
     readonly repositoryInvariant: GitRepositoryInvariantService;
     readonly verificationCommands?: ReadonlyArray<string>;
     readonly signal?: AbortSignal;
-    /** Maximum generated-child lineage depth allowed for decomposition. */
-    readonly maxDecompositionDepth?: number;
     /**
-     * Labels that gate intake. Decomposed children inherit those of them that
-     * the parent carries, so a scoped run still picks the children up.
+     * Labels that gate intake.
      */
     readonly intakeLabels?: ReadonlyArray<string>;
 };

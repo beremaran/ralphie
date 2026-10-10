@@ -133,7 +133,7 @@ export const smokeConfig = (harness: SmokeHarness, workspace: string): string =>
     ].join("\n");
 
 export type SmokeScenario = {
-    readonly name: "implementation" | "hand-off" | "decomposition";
+    readonly name: "implementation" | "hand-off";
     readonly title: string;
     readonly body: string;
 };
@@ -156,48 +156,13 @@ export const smokeScenarios = (
         title: `Smoke ${harness} ${runId}: ambiguous requirement`,
         body: "Make the output format match the agreed format. There is no agreed format written anywhere; a human must decide it.",
     },
-    {
-        name: "decomposition",
-        title: `Smoke ${harness} ${runId}: large feature`,
-        body: "Build a complete command-line todo application with persistence, tagging, search, import and export, a plugin system, and a full test suite. This is far too large for one session and should be split into smaller issues.",
-    },
 ];
 
-/** A child issue as `gh issue list --json` reports it, flattened. */
-export type SmokeChild = {
-    readonly number: number;
+/** Evidence read from the smoke hand-off issue. */
+export type SmokeIssue = {
     readonly state: string;
-    readonly stateReason?: string | null;
     readonly labels: readonly string[];
     readonly comments: readonly string[];
-};
-
-const worked = (child: SmokeChild): boolean => {
-    if (child.state === "CLOSED") return child.stateReason === "COMPLETED";
-    const handedOff = child.comments.some((body) =>
-        body.includes(HAND_OFF_MARKER),
-    );
-    return (
-        handedOff &&
-        child.labels.some((label) => HUMAN_LABELS.includes(label)) &&
-        !child.comments.some((body) => HARNESS_FAILURE_COMMENT.test(body))
-    );
-};
-
-/**
- * A decomposition only counts when Ralphie then worked a child to a genuine
- * terminal outcome: closed as completed (the script's own cleanup closes as
- * not planned), or handed off for a real reason. Children that exist but
- * were never worked, or that were handed off because the harness failed, do
- * not prove the run.
- */
-export const judgeDecomposition = (
-    children: readonly SmokeChild[],
-): string | undefined => {
-    if (children.length === 0) return "decomposition created no child issues";
-    return children.some(worked)
-        ? undefined
-        : "no child issue was worked to a genuine outcome (completed, or handed off for a real reason)";
 };
 
 /**
@@ -205,9 +170,7 @@ export const judgeDecomposition = (
  * still open, a human-attention label, and Ralphie's hand-off comment. An
  * issue Ralphie never touched, or one a failed session left alone, fails.
  */
-export const judgeHandOff = (
-    issue: Pick<SmokeChild, "state" | "labels" | "comments"> | undefined,
-): string[] => {
+export const judgeHandOff = (issue: SmokeIssue | undefined): string[] => {
     if (issue === undefined) return ["hand-off issue was not found"];
     const problems: string[] = [];
     if (issue.state !== "OPEN") {
@@ -520,20 +483,6 @@ const verify = async (
                   },
         ),
     );
-    const newest = Math.max(...created.values());
-    const children = (await listIssues(repository))
-        .filter((issue) => issue.number > newest)
-        .map(
-            (issue): SmokeChild => ({
-                number: issue.number,
-                state: issue.state,
-                stateReason: issue.stateReason ?? null,
-                labels: (issue.labels ?? []).map(({ name }) => name),
-                comments: (issue.comments ?? []).map(({ body }) => body),
-            }),
-        );
-    const decomposition = judgeDecomposition(children);
-    if (decomposition !== undefined) problems.push(decomposition);
     return problems;
 };
 

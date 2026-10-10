@@ -17,7 +17,6 @@ import type {
 import type { TriageService } from "../issues/app/triage.ts";
 import type { TriageStateLabels } from "../issues/domain/triage.ts";
 import type { HandOffLabels } from "../issues/domain/hand-off.ts";
-import type { ParentCompletionService } from "../issues/ports.ts";
 import type {
     GitIssueCheckpointService,
     GitIssueOperationsService,
@@ -64,7 +63,6 @@ export type IssueWorkflowRuntime = {
     readonly gitRepositoryInvariant: GitRepositoryInvariantService;
     readonly gitIssueCheckpoint: GitIssueCheckpointService;
     readonly gitIssueOperations: GitIssueOperationsService;
-    readonly parentCompletion: ParentCompletionService;
     readonly issueExecutor: IssueExecutorService;
     readonly harness: HarnessService;
 };
@@ -80,7 +78,6 @@ export type WorkflowTriageOptions = {
 export type WorkflowOptions = {
     readonly repo: string;
     readonly branch?: string;
-    readonly maxDecompositionDepth?: number;
     readonly issueFilters: IssueFilters;
     /** The harness, model and effort every role runs with. */
     readonly roles: RoleAssignments;
@@ -88,7 +85,7 @@ export type WorkflowOptions = {
     readonly sessionLimits?: SessionLimits;
     readonly verificationCommands?: ReadonlyArray<string>;
     readonly implementationAttempts?: number;
-    /** Review rounds allowed before escalating to decomposition. */
+    /** Review rounds allowed before handing off to a human. */
     readonly reviewRounds?: number;
     /** Verification repair attempts allowed after a failing verify command. */
     readonly verificationFixes?: number;

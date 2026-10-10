@@ -44,7 +44,7 @@ export type HandOffRouterService = {
     }) => Promise<IssueExecutionOutcome>;
     /**
      * Hand the issue off with a decision Ralphie itself reached (such as the
-     * decomposition depth limit), preserving diagnostics at the current
+     * implementation budget limit), preserving diagnostics at the current
      * checkout so the hand-off comment has a real location.
      */
     readonly handOffWithDecision: (input: {
@@ -139,7 +139,7 @@ const verifyHandoff = async (
         title: `Verify hand-off request for issue #${context.issue.number}`,
         prompt: verificationPrompt(context, handoff.request),
         schema: handOffVerificationSchema,
-        role: "preflight",
+        role: "hand-off-verifier",
         repositoryInvariant: {
             branch: handoff.checkpoint.branch,
             head: handoff.checkpoint.sha,

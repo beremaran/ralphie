@@ -1,3 +1,4 @@
+import { createNativeDependencyResolver } from "../issues/app/native-dependencies.ts";
 import type { SessionLimits } from "../agent/sessions.ts";
 import type { RoleAssignments } from "../harness/app/roles.ts";
 import {
@@ -11,7 +12,6 @@ import {
     type GitHubIssue,
     type IssueFilters,
 } from "../github/domain.ts";
-import { isDecomposedParent } from "../issues/domain/decomposition-markdown.ts";
 import {
     IssueExecutionOutcomeKind,
     type IssueExecutionContext,
@@ -39,7 +39,6 @@ import {
     throwIfAborted,
     RunHaltedError,
 } from "../shared/error.ts";
-import { DEFAULT_MAX_DECOMPOSITION_DEPTH } from "../issues/domain/decomposition-markdown.ts";
 import type {
     IssueWorkflow,
     IssueWorkflowRuntime,
@@ -99,12 +98,8 @@ const outcomeMessage = (
             return outcome.completion === "already-resolved"
                 ? `Issue #${issueNumber} was already resolved.`
                 : `Issue #${issueNumber} implemented and pushed.`;
-        case IssueExecutionOutcomeKind.Decomposed:
-            return `Issue #${issueNumber} decomposed into ${outcome.childIssueNumbers.length} child issues.`;
         case IssueExecutionOutcomeKind.HandOff:
             return `Issue #${issueNumber} handed off to ${handOffTarget(outcome.reason)}: ${outcome.summary}`;
-        case IssueExecutionOutcomeKind.Escalated:
-            return `Issue #${issueNumber} escalated: ${outcome.reason}`;
         case IssueExecutionOutcomeKind.Failed:
             return `Issue #${issueNumber} failed: ${outcome.message}`;
         case IssueExecutionOutcomeKind.Deferred:
@@ -173,22 +168,8 @@ const copyOutcome = (outcome: IssueExecutionOutcome): RunStateOutcome => {
                           ? {}
                           : { reviewCount: outcome.reviewCount }),
                   };
-        case IssueExecutionOutcomeKind.Decomposed:
-            return {
-                kind: outcome.kind,
-                childIssueNumbers: [...outcome.childIssueNumbers],
-            };
         case IssueExecutionOutcomeKind.HandOff:
             return copyHandOffOutcome(outcome);
-        case IssueExecutionOutcomeKind.Escalated:
-            return {
-                kind: outcome.kind,
-                diagnosticsPath: outcome.diagnosticsPath,
-                reason: outcome.reason,
-                ...(outcome.childIssueNumbers === undefined
-                    ? {}
-                    : { childIssueNumbers: [...outcome.childIssueNumbers] }),
-            };
         case IssueExecutionOutcomeKind.Skipped:
             return copySkippedOutcome(outcome);
         case IssueExecutionOutcomeKind.Deferred:
@@ -328,7 +309,6 @@ type PersistWorkflowStateInput = {
     readonly repository: string;
     readonly branch: string;
     readonly roles: RoleAssignments;
-    readonly maxDecompositionDepth: number;
     readonly outcomes: ReadonlyArray<WorkflowOutcomeEntry>;
     readonly clock: Clock;
     readonly checkout: WorkflowCheckout;
@@ -379,7 +359,6 @@ const persistWorkflowState = async (
         runId: input.actualRunId,
         repository: input.repository,
         branch: input.branch,
-        maxDecompositionDepth: input.maxDecompositionDepth,
         roles: input.roles,
         queue: {
             pending,
@@ -449,7 +428,6 @@ type RepositoryCheckout = {
 type WorkflowConfiguration = {
     readonly repo: string;
     readonly requestedBranch?: string;
-    readonly maxDecompositionDepth: number;
     readonly issueFilters: IssueFilters;
     readonly roles: RoleAssignments;
     readonly sessionLimits?: SessionLimits;
@@ -480,7 +458,6 @@ const makeWorkflowConfiguration = (
     const {
         repo,
         branch: requestedBranch,
-        maxDecompositionDepth = DEFAULT_MAX_DECOMPOSITION_DEPTH,
         issueFilters,
         roles,
         sessionLimits,
@@ -498,7 +475,6 @@ const makeWorkflowConfiguration = (
     return {
         repo,
         requestedBranch,
-        maxDecompositionDepth,
         issueFilters,
         roles,
         ...(sessionLimits === undefined ? {} : { sessionLimits }),
@@ -530,8 +506,6 @@ const summaryMessage = (
     counts: Readonly<Record<IssueExecutionOutcomeKind, number>>,
 ): string =>
     `${prefix}: ${counts.completed} completed, ` +
-    `${counts.decomposed} decomposed, ` +
-    `${counts.escalated} escalated, ` +
     `${counts[IssueExecutionOutcomeKind.HandOff]} hand-off, ` +
     `${counts.skipped} skipped, ${counts.deferred} deferred, ${counts.failed} failed.`;
 
@@ -555,7 +529,7 @@ const haltMessage = (
     return (
         `Run halted at issue #${issueNumber}, which was left untouched ` +
         `(no hand-off, labels unchanged): ${outcome.reason} ${cause}.${reset} ` +
-        `${counts.completed} completed, ${counts.decomposed} decomposed, ` +
+        `${counts.completed} completed, ` +
         `${counts[IssueExecutionOutcomeKind.HandOff]} hand-off, ` +
         `${counts.failed} failed before the halt.`
     );
@@ -576,7 +550,6 @@ const emitRunStarted = async (
                 : { branch: config.requestedBranch }),
             workspace: config.workspace,
             roles: config.roles,
-            maxDecompositionDepth: config.maxDecompositionDepth,
             runId: config.actualRunId,
         },
     });
@@ -671,7 +644,6 @@ export const workflow = async (
         gitRepository: repository,
         gitRepositoryInvariant: invariantService,
         gitIssueCheckpoint: checkpoints,
-        parentCompletion,
         issueExecutor: normalIssueExecutor,
         harness,
     } = runtime;
@@ -679,7 +651,6 @@ export const workflow = async (
     const {
         repo,
         requestedBranch,
-        maxDecompositionDepth,
         issueFilters,
         roles,
         workspace,
@@ -832,7 +803,6 @@ export const workflow = async (
                         repository: repo,
                         branch,
                         roles,
-                        maxDecompositionDepth,
                         outcomes,
                         clock,
                         checkout,
@@ -867,7 +837,6 @@ export const workflow = async (
             outcomes,
             persistState,
             issueExecutor,
-            discoveredIssues,
         } = await prepareWorkflow();
 
         const restoreIssueCheckout =
@@ -882,64 +851,6 @@ export const workflow = async (
                     ),
                 );
             };
-
-        /**
-         * Complete any decomposed tracking parent whose sub-issues are all
-         * closed. Runs against issues the run already discovered or
-         * refreshed, so a parent whose final child closed in a previous run
-         * is completed on the next run without extra discovery reads.
-         */
-        const reconcileDiscoveredParents = async (
-            issues: ReadonlyArray<GitHubIssue>,
-        ): Promise<void> => {
-            for (const parent of issues.filter(isDecomposedParent)) {
-                await track(
-                    progress,
-                    "issue-closure",
-                    `Checking whether parent issue #${parent.number} is complete...`,
-                    () => parentCompletion.reconcileParent(repo, parent.number),
-                    (completed) =>
-                        completed
-                            ? `Parent issue #${parent.number} completed; every sub-issue is closed.`
-                            : `Parent issue #${parent.number} stays open; some sub-issues are not closed yet.`,
-                    {
-                        issue: {
-                            number: parent.number,
-                            title: parent.title,
-                        },
-                    },
-                );
-            }
-        };
-
-        /** Reconcile the tracking parent of a just-completed child issue. */
-        const reconcileParentOfCompletedChild = async (
-            issueContext: WorkflowIssueContext,
-        ): Promise<void> => {
-            await track(
-                progress,
-                "issue-closure",
-                `Checking whether the parent of #${issueContext.issue.number} is complete...`,
-                () =>
-                    parentCompletion.reconcileAfterChildCompletion(
-                        repo,
-                        issueContext.issue.number,
-                        issueContext.issue.body,
-                    ),
-                (completed) =>
-                    completed
-                        ? `Parent of #${issueContext.issue.number} completed; every sub-issue is closed.`
-                        : `Parent of #${issueContext.issue.number} remains open.`,
-                {
-                    issue: {
-                        number: issueContext.issue.number,
-                        title: issueContext.issue.title,
-                    },
-                },
-            );
-        };
-
-        await reconcileDiscoveredParents(discoveredIssues);
 
         const captureHandOffCheckout = async (
             issueContext: WorkflowIssueContext,
@@ -1008,7 +919,6 @@ export const workflow = async (
             reviewRounds: config.reviewRounds,
             verificationFixes: config.verificationFixes,
             signal,
-            maxDecompositionDepth,
             intakeLabels: issueFilters.labels,
         });
 
@@ -1075,18 +985,13 @@ export const workflow = async (
             };
             await persistState(RunStateStatus.Active, activeIssue);
             await closeCompletedIssue(issueContext, outcome);
-            await reconcileParentOfCompletedChild(issueContext);
         };
 
         const completeQueueItem = (
             issueNumber: number,
             outcome: IssueExecutionOutcome,
         ): void => {
-            if (
-                outcome.kind === IssueExecutionOutcomeKind.Completed ||
-                outcome.kind === IssueExecutionOutcomeKind.Decomposed ||
-                outcome.kind === IssueExecutionOutcomeKind.Escalated
-            ) {
+            if (outcome.kind === IssueExecutionOutcomeKind.Completed) {
                 queue.complete(issueNumber);
             }
         };
@@ -1209,19 +1114,7 @@ export const workflow = async (
                     issues: queueDisplayIssues(queue),
                 },
             });
-            await reconcileDiscoveredParents(refreshed);
             await persistState(RunStateStatus.Active);
-        };
-
-        const refreshAfterDecomposition = async (
-            outcome: IssueExecutionOutcome,
-        ): Promise<void> => {
-            if (
-                outcome.kind === IssueExecutionOutcomeKind.Decomposed ||
-                outcome.kind === IssueExecutionOutcomeKind.Escalated
-            ) {
-                await refreshQueue();
-            }
         };
 
         const recordIssueOutcome = (
@@ -1261,7 +1154,6 @@ export const workflow = async (
             await completeIssue(issueContext, outcome);
             completeQueueItem(issueContext.issue.number, outcome);
             await finishSuccessfulIssue(issueContext);
-            await refreshAfterDecomposition(outcome);
         };
 
         /** Opt-in AFK triage; promoted issues join the queue before it runs. */
@@ -1293,6 +1185,11 @@ export const workflow = async (
             if (promoted.length > 0) await refreshQueue();
         };
 
+        const nativeDependencies = createNativeDependencyResolver(
+            githubIssueRelationships,
+            () => checkCancellation(signal),
+        );
+
         const blockerReason = async (
             issue: GitHubIssue,
         ): Promise<string | undefined> => {
@@ -1308,9 +1205,7 @@ export const workflow = async (
                 );
                 if (unreadable.length > 0)
                     return `Cannot determine native blocker states: ${unreadable.map((blocker) => blocker.url).join(", ")}.`;
-                const open = blockers.filter(
-                    (blocker) => blocker.state === "open",
-                );
+                const open = await nativeDependencies.openLeaves(blockers);
                 if (open.length === 0) return undefined;
                 const names = open.map((blocker) =>
                     blocker.url ===
@@ -1336,9 +1231,11 @@ export const workflow = async (
             issue: GitHubIssue,
         ): Promise<void> => {
             const reason =
-                issue.state !== "open"
-                    ? "Live reconciliation found that the issue is no longer open."
-                    : "Live reconciliation found that the issue no longer has every required label.";
+                (issue.subIssueCount ?? 0) > 0
+                    ? "Live reconciliation found that the issue is a tracking issue."
+                    : issue.state !== "open"
+                      ? "Live reconciliation found that the issue is no longer open."
+                      : "Live reconciliation found that the issue no longer has every required label.";
             const outcome = {
                 kind: IssueExecutionOutcomeKind.Skipped,
                 reason,
@@ -1365,7 +1262,10 @@ export const workflow = async (
             activeQueueIssues.set(queuedIssue.number, queuedIssue);
             const issue = await githubIssues.refresh(repo, queuedIssue.number);
             activeQueueIssues.set(issue.number, issue);
-            if (!isIssueEligible(issue, issueFilters)) {
+            if (
+                !isIssueEligible(issue, issueFilters) ||
+                (issue.subIssueCount ?? 0) > 0
+            ) {
                 await skipIneligibleIssue(issue);
                 return true;
             }

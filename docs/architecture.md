@@ -59,7 +59,7 @@ the GitHub capability adapters share one adapter-owned session, git adapters
 receive the command runner, and the run receives a composition-resolved
 `RunLayout` plus injected `Clock` and `IdGenerator`, so no application code
 reads the clock, generates ids, or composes workspace paths itself.
-Cross-cutting composed services such as parent completion and issue
+Cross-cutting composed services such as native dependency resolution and issue
 preparation live in `issues/app/`, and `workflow/ports.ts` exposes the
 driving `IssueWorkflow` port that the CLI invokes.
 
@@ -152,7 +152,7 @@ the normal check gate.
 | Hand-offs | `src/issues/domain/hand-off.ts`, `src/issues/app/hand-off.ts`, `src/github/adapters/hand-off.ts` |
 | AFK triage | `src/workflow/triage-phase.ts`, `src/issues/app/triage.ts`, `src/github/adapters/triage.ts` |
 | Implementation/review/delivery | `src/issues/app/implementation-executor.ts` (attempts and delivery), `src/issues/app/implementation-attempt.ts` (prompt, result, retry policy), `src/issues/app/candidate-review.ts` (candidate commits and the two-axis review gate), `src/issues/app/verification.ts`, `src/git/adapters/issue-operations.ts`, `src/git/adapters/remote-safety.ts` |
-| Decomposition and GitHub mutations | `src/issues/app/decomposition-executor.ts`, `src/github/adapters/issue-mutations.ts`, `src/github/adapters/issue-relationships.ts` |
+| GitHub issue closure and read-only native hierarchy/dependencies | `src/github/adapters/issue-mutations.ts`, `src/github/adapters/issue-relationships.ts` |
 | Role assignments, session requests, and structured results | `src/harness/app/roles.ts`, `src/agent/` |
 | Harness sessions, structured results, and the harness adapters | `src/harness/ports.ts`, `src/harness/app/`, `src/harness/adapters/` |
 | Git checkpoints, safety, and branches | `src/git/` |

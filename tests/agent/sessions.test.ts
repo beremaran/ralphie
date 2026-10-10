@@ -56,7 +56,7 @@ describe("agent sessions over the harness", () => {
     test("surface the hand-off side channel from the result", async () => {
         const fake = makeFakeHarness({
             roles: {
-                preflight: {
+                "hand-off-verifier": {
                     value: {
                         result: { ok: true },
                         handOff: { reason: "missing_information" },
@@ -67,7 +67,7 @@ describe("agent sessions over the harness", () => {
 
         const result = await requestStructuredOutput(
             { harness: fake.service, roles: defaultRoles() },
-            { ...base, role: "preflight", schema },
+            { ...base, role: "hand-off-verifier", schema },
         );
 
         expect(result.handOff).toEqual({
@@ -109,7 +109,7 @@ describe("agent sessions over the harness", () => {
     test("turn a failed session into an error that names the role and kind", async () => {
         const fake = makeFakeHarness({
             roles: {
-                decomposer: {
+                "hand-off-verifier": {
                     failure: { kind: "timeout", message: "took too long" },
                 },
             },
@@ -117,11 +117,11 @@ describe("agent sessions over the harness", () => {
 
         const error = await requestStructuredOutput(
             { harness: fake.service, roles: defaultRoles() },
-            { ...base, role: "decomposer", schema },
+            { ...base, role: "hand-off-verifier", schema },
         ).catch((caught: unknown) => caught);
 
         expect(error).toBeInstanceOf(RalphieError);
-        expect((error as Error).message).toContain("decomposer");
+        expect((error as Error).message).toContain("hand-off-verifier");
         expect((error as Error).message).toContain("timeout");
         expect((error as Error).message).toContain("took too long");
     });

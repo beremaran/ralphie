@@ -5,22 +5,18 @@ import {
     isAbortedSession,
     isSessionFailure,
 } from "../../agent/sessions.ts";
-import { DecompositionDepthLimitError } from "../domain/decomposition-markdown.ts";
 import {
     IssueArtifactKind,
     issueFreshnessFingerprint,
     type IssueArtifactStoreService,
 } from "./artifacts.ts";
-import { HandOffDisposition } from "../domain/decisions.ts";
 import type {
     IssueExecutionContext,
     IssueExecutionOutcome,
 } from "./execution-model.ts";
 import { IssueExecutionOutcomeKind } from "./execution-model.ts";
-import type { DecompositionExecutorService } from "./decomposition-executor.ts";
 import type { ImplementationExecutorService } from "./implementation-executor.ts";
 import { type HandOffRouterService } from "./hand-off.ts";
-import { decompositionLimitOutcome } from "../domain/decomposition-limit.ts";
 
 export type IssueExecutorService = {
     readonly execute: (
@@ -32,7 +28,6 @@ export type IssueExecutorService = {
 export const makeIssueExecutorService = (
     artifactStores: IssueArtifactStoreService,
     implementationExecutor: ImplementationExecutorService,
-    decompositionExecutor: DecompositionExecutorService,
     progress?: ProgressReporterService,
     handOffRouter?: HandOffRouterService,
 ): IssueExecutorService => {
@@ -93,25 +88,7 @@ export const makeIssueExecutorService = (
             return await reuseHandOff(context, artifacts);
         }
         const input = { context, artifacts };
-        const implementation = await implementationExecutor.execute(input);
-        if (implementation.kind !== IssueExecutionOutcomeKind.Escalated) {
-            return implementation;
-        }
-
-        const decomposition = await decompositionExecutor.execute(input);
-        if (decomposition.kind === IssueExecutionOutcomeKind.HandOff) {
-            return decomposition;
-        }
-        if (decomposition.kind !== IssueExecutionOutcomeKind.Decomposed) {
-            return {
-                kind: IssueExecutionOutcomeKind.Failed,
-                message: "Review escalation did not complete decomposition.",
-            } as const;
-        }
-        return {
-            ...implementation,
-            childIssueNumbers: decomposition.childIssueNumbers,
-        };
+        return await implementationExecutor.execute(input);
     };
 
     /**
@@ -171,35 +148,6 @@ export const makeIssueExecutorService = (
         }
     };
 
-    /** The ceiling hands off with preserved diagnostics when a router exists. */
-    const handOffDepthLimit = async (
-        context: IssueExecutionContext,
-        error: DecompositionDepthLimitError,
-    ): Promise<IssueExecutionOutcome> => {
-        const limit = decompositionLimitOutcome(context.issue.number, error);
-        if (
-            handOffRouter === undefined ||
-            limit.kind !== IssueExecutionOutcomeKind.HandOff ||
-            context.signal?.aborted === true
-        ) {
-            return limit;
-        }
-        try {
-            return await handOffRouter.handOffWithDecision({
-                context,
-                decision: {
-                    disposition: HandOffDisposition.HandOff,
-                    reason: limit.reason,
-                    summary: limit.summary,
-                    evidence: limit.evidence,
-                    questions: limit.questions,
-                },
-            });
-        } catch {
-            return limit;
-        }
-    };
-
     return {
         execute: async (context) => {
             let artifacts:
@@ -213,9 +161,6 @@ export const makeIssueExecutorService = (
                 );
                 return await executeIssue(context, artifacts);
             } catch (error) {
-                if (error instanceof DecompositionDepthLimitError) {
-                    return await handOffDepthLimit(context, error);
-                }
                 if (error instanceof RalphieError) {
                     const deferred = deferredOutcome(context, error);
                     if (deferred !== undefined) return deferred;

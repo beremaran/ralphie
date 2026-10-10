@@ -75,52 +75,6 @@ export const makeGitHubIssueMutationsService = (
 ): GitHubIssueMutationService => {
     const api = () => session.client();
     return {
-        create: async (repository, input) => {
-            const client = api();
-            try {
-                const response = await client.rest.issues.create({
-                    ...repositoryParameters(repository),
-                    title: input.title,
-                    body: input.body,
-                    ...(input.labels === undefined || input.labels.length === 0
-                        ? {}
-                        : { labels: [...input.labels] }),
-                });
-                return mapGitHubIssue(response.data);
-            } catch (cause) {
-                throw mutationError(
-                    `Failed to create an issue in ${repository}.`,
-                    cause,
-                );
-            }
-        },
-
-        update: async (repository, issueNumber, input) => {
-            const client = api();
-            try {
-                if (input.title === undefined && input.body === undefined) {
-                    throw new RalphieError({
-                        message: "Issue update requires a title or body.",
-                    });
-                }
-
-                const response = await client.rest.issues.update({
-                    ...repositoryParameters(repository),
-                    issue_number: issueNumber,
-                    ...(input.title === undefined
-                        ? {}
-                        : { title: input.title }),
-                    ...(input.body === undefined ? {} : { body: input.body }),
-                });
-                return mapGitHubIssue(response.data);
-            } catch (cause) {
-                throw mutationError(
-                    `Failed to update issue #${issueNumber} in ${repository}.`,
-                    cause,
-                );
-            }
-        },
-
         close: async (repository, issueNumber, reason) => {
             const client = api();
             try {
@@ -133,22 +87,6 @@ export const makeGitHubIssueMutationsService = (
             } catch (cause) {
                 throw mutationError(
                     `Failed to close issue #${issueNumber} in ${repository}.`,
-                    cause,
-                );
-            }
-        },
-
-        comment: async (repository, issueNumber, body) => {
-            const client = api();
-            try {
-                await client.rest.issues.createComment({
-                    ...repositoryParameters(repository),
-                    issue_number: issueNumber,
-                    body,
-                });
-            } catch (cause) {
-                throw mutationError(
-                    `Failed to comment on issue #${issueNumber} in ${repository}.`,
                     cause,
                 );
             }

@@ -27,6 +27,6 @@ blocker written only in issue prose is ignored. An issue too big for one
 session fails through the normal implementation budgets and comes back to a
 human. Ralphie still reads the tracker's hierarchy: an issue with open native
 sub-issues is a tracking issue and is never worked. If it blocks another issue,
-its dependents wait until the tracking issue itself is closed; finishing its
-children does not release the dependency. Ralphie no longer closes finished
-parents.
+its dependents wait for its open leaf descendants to close. This lets child
+completion release dependents without requiring Ralphie to close the tracking
+issue. Ralphie no longer closes finished parents.

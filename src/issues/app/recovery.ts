@@ -21,7 +21,6 @@ import {
     ReviewVerdict,
 } from "../domain/decisions.ts";
 import type { Clock, IdGenerator, RunLayout } from "../../run/ports.ts";
-import { IssueQueueResumeStrategy } from "../domain/stage.ts";
 import type { VerificationEvidence } from "./verification.ts";
 import type { IssueFreshnessFingerprint } from "./artifacts.ts";
 
@@ -64,15 +63,15 @@ export type ReviewExhaustionInput = {
     readonly reviews: ReadonlyArray<ReviewAttempt>;
     /** The review budget these attempts exhausted. */
     readonly reviewRounds: number;
+    readonly repositoryInvariant?: GitRepositoryInvariantService;
+    readonly signal?: AbortSignal;
 };
 
-export type ReviewExhaustionOutcome = "escalated-to-decomposition";
+/** Diagnostic preservation or checkpoint verification failed; never publish a hand-off. */
+export class ReviewRecoveryError extends RalphieError {}
 
 export type ReviewExhaustionResult = {
-    readonly outcome: "escalated-to-decomposition";
     readonly diagnosticsPath: string;
-    readonly nextWorkflow: "decomposition";
-    readonly resume: IssueQueueResumeStrategy;
 };
 
 export type HandOffRecoveryInput = {
@@ -328,6 +327,17 @@ export const makeIssueRecoveryService = (
         });
         try {
             await git.restore(input.repositoryPath, input.checkpoint);
+            const invariant = input.repositoryInvariant ?? repositoryInvariant;
+            if (invariant === undefined)
+                throw new RalphieError({
+                    message:
+                        "Review recovery requires checkpoint verification.",
+                });
+            await invariant.verify(
+                input.repositoryPath,
+                { branch: input.checkpoint.branch, head: input.checkpoint.sha },
+                input.signal,
+            );
         } catch (error) {
             await progress.emit({
                 ...issueContext,
@@ -450,7 +460,7 @@ export const makeIssueRecoveryService = (
                 ...issueContext,
                 stage: "review-exhaustion",
                 status: "info",
-                message: `Review did not converge; escalating #${input.issue.number} to decomposition.`,
+                message: `Review did not converge; preserving diagnostics for a human hand-off on #${input.issue.number}.`,
             });
 
             const patch = await git.createPatch(input.repositoryPath);
@@ -458,10 +468,7 @@ export const makeIssueRecoveryService = (
             await restoreCheckout(input, diagnosticsPath);
 
             return {
-                outcome: "escalated-to-decomposition",
                 diagnosticsPath,
-                nextWorkflow: "decomposition",
-                resume: IssueQueueResumeStrategy,
             };
         },
 
