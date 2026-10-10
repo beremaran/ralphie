@@ -5,6 +5,8 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-10-11
+
 ### Changed
 
 - Removed decomposition, the `decomposer` role, the `/to-tickets` prompt overlay,
