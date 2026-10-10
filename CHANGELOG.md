@@ -7,6 +7,15 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Removed decomposition, the `decomposer` role, the `/to-tickets` prompt overlay,
+  the `decomposed` outcome, and the `decomposition_limit_reached` hand-off reason.
+  `roles.decomposer` and `limits.maxDecompositionDepth` now fail as removed keys.
+  Saved stores drop breakdown, created-number and dependency-map artifacts;
+  saved runs drop decomposition depth and role assignments without rejecting
+  otherwise valid state. The pinned vendored skill remains unchanged.
+- Removed the `decomposition`, `issue-creation` and `issue-relationships`
+  progress stages. Ralphie no longer creates issues or native relationships.
+  The opt-in live smoke script now exercises implementation and hand-offs only.
 - Review exhaustion now preserves the patch and ordered review diagnostics,
   restores and verifies the issue checkpoint, and hands off `ready-for-human`
   with reason `implementation_exhausted` and the diagnostic location. It no

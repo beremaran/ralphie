@@ -83,7 +83,10 @@ implementer's `needs_attention` status with a `needsAttention` object (`reason`
 and `questions`) in that result. It is not a mutation-capable tool, and Ralphie verifies the request before handing
 off. Ralphie
 stages, verifies, commits, pushes, and mutates
-GitHub through deterministic domain services. Invalid output or a harness failure
+GitHub through deterministic domain services. Ralphie's GitHub write surface is
+hand-off comments and labels, AFK triage comments and labels, and issue closure;
+Git delivery pushes the reviewed commit. Ralphie never creates issues, attaches
+sub-issues, adds dependency links, or closes tracking parents. Invalid output or a harness failure
 becomes a failed issue outcome without proceeding to the next operation.
 A turn that produces no assistant message fails instead of producing a
 decision.
