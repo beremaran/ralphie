@@ -89,8 +89,6 @@ export const PROGRESS_STAGE_LABELS: Readonly<Record<ProgressStage, string>> = {
     "checkout-restore": "Restoring checkout",
     commit: "Creating commit",
     push: "Pushing changes",
-    "issue-creation": "Creating issues",
-    "issue-relationships": "Linking issues",
     "issue-closure": "Closing issue",
     "hand-off": "Handing off issue",
 };

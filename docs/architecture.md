@@ -152,7 +152,7 @@ the normal check gate.
 | Hand-offs | `src/issues/domain/hand-off.ts`, `src/issues/app/hand-off.ts`, `src/github/adapters/hand-off.ts` |
 | AFK triage | `src/workflow/triage-phase.ts`, `src/issues/app/triage.ts`, `src/github/adapters/triage.ts` |
 | Implementation/review/delivery | `src/issues/app/implementation-executor.ts` (attempts and delivery), `src/issues/app/implementation-attempt.ts` (prompt, result, retry policy), `src/issues/app/candidate-review.ts` (candidate commits and the two-axis review gate), `src/issues/app/verification.ts`, `src/git/adapters/issue-operations.ts`, `src/git/adapters/remote-safety.ts` |
-| GitHub mutations and hierarchy reads | `src/github/adapters/issue-mutations.ts`, `src/github/adapters/issue-relationships.ts` |
+| GitHub issue closure and read-only native hierarchy/dependencies | `src/github/adapters/issue-mutations.ts`, `src/github/adapters/issue-relationships.ts` |
 | Role assignments, session requests, and structured results | `src/harness/app/roles.ts`, `src/agent/` |
 | Harness sessions, structured results, and the harness adapters | `src/harness/ports.ts`, `src/harness/app/`, `src/harness/adapters/` |
 | Git checkpoints, safety, and branches | `src/git/` |

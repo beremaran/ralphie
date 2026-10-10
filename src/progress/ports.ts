@@ -33,8 +33,6 @@ export type ProgressStage =
     | "checkout-restore"
     | "commit"
     | "push"
-    | "issue-creation"
-    | "issue-relationships"
     | "issue-closure"
     | "hand-off";
 
