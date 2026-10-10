@@ -483,7 +483,22 @@ describe("workflow", () => {
         });
         expect(resumed).not.toHaveProperty("maxDecompositionDepth");
         expect(resumed.roles).not.toHaveProperty("decomposer");
-        expect(resumed.outcomes[0]?.outcome.kind).toBe("skipped");
+        expect(resumed.outcomes[0]?.outcome.kind).toBe(
+            IssueExecutionOutcomeKind.Skipped,
+        );
+        const reviewEscalation = runStateSchema.safeParse({
+            ...started,
+            outcomes: [
+                {
+                    issueNumber: 9,
+                    outcome: { kind: "escalated", reviewCount: 3 },
+                },
+            ],
+        });
+        expect(reviewEscalation.success).toBe(true);
+        expect(reviewEscalation.data?.outcomes[0]?.outcome.kind).toBe(
+            IssueExecutionOutcomeKind.Skipped,
+        );
         const { "hand-off-verifier": verifier, ...legacyRoles } =
             started?.roles ?? baseOptions.roles;
         expect(

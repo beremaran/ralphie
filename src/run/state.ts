@@ -107,6 +107,17 @@ const outcomeSchema = z.preprocess((value) => {
         typeof value === "object" &&
         value !== null &&
         "kind" in value &&
+        value.kind === "escalated"
+    ) {
+        return {
+            kind: "skipped",
+            reason: "Previously escalated by an earlier Ralphie run.",
+        };
+    }
+    if (
+        typeof value === "object" &&
+        value !== null &&
+        "kind" in value &&
         value.kind === "decomposed"
     ) {
         return {
