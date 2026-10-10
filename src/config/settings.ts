@@ -126,7 +126,7 @@ const rolesSchema = z.strictObject({
     default: roleAssignmentSchema.optional(),
     reviewer: roleAssignmentSchema.optional(),
     triager: roleAssignmentSchema.optional(),
-    preflight: roleAssignmentSchema.optional(),
+    "hand-off-verifier": roleAssignmentSchema.optional(),
     implementer: roleAssignmentSchema.optional(),
     fixer: roleAssignmentSchema.optional(),
     "standards-reviewer": roleAssignmentSchema.optional(),

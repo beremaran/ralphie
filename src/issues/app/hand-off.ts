@@ -139,7 +139,7 @@ const verifyHandoff = async (
         title: `Verify hand-off request for issue #${context.issue.number}`,
         prompt: verificationPrompt(context, handoff.request),
         schema: handOffVerificationSchema,
-        role: "preflight",
+        role: "hand-off-verifier",
         repositoryInvariant: {
             branch: handoff.checkpoint.branch,
             head: handoff.checkpoint.sha,
