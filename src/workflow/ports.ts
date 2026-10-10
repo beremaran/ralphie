@@ -10,6 +10,7 @@ import type {
 import type { GitHubIssuesService } from "../github/ports.ts";
 import type { GitHubIssueMutationService } from "../github/ports.ts";
 import type {
+    GitHubIssueRelationshipService,
     GitHubHandOffService,
     GitHubTriageService,
 } from "../github/ports.ts";
@@ -52,6 +53,7 @@ export type IssueWorkflowRuntime = {
     readonly workspace: WorkspaceService;
     readonly githubConnection: GitHubConnectionService;
     readonly githubIssues: GitHubIssuesService;
+    readonly githubIssueRelationships: GitHubIssueRelationshipService;
     readonly githubIssueMutations: GitHubIssueMutationService;
     readonly githubHandOff: GitHubHandOffService;
     /** Posts Agent Briefs and already-implemented comments for AFK triage. */

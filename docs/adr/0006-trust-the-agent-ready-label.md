@@ -26,5 +26,7 @@ Consequences: the queue sees only native GitHub `blocked_by` links, so a
 blocker written only in issue prose is ignored. An issue too big for one
 session fails through the normal implementation budgets and comes back to a
 human. Ralphie still reads the tracker's hierarchy: an issue with open native
-sub-issues is a tracking issue and is never worked, but Ralphie no longer
-closes finished parents.
+sub-issues is a tracking issue and is never worked. If it blocks another issue,
+its dependents wait until the tracking issue itself is closed; finishing its
+children does not release the dependency. Ralphie no longer closes finished
+parents.

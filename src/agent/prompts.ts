@@ -265,13 +265,13 @@ one disposition:
   large or spans too many concerns and must be split into child issues first.
 - "already_resolved": the checkout appears to satisfy the issue; a separate
   resolution-verification contract will require proof.
-- "blocked": the issue names or links open issues (for example "blocked by
-  #12") that must be finished first. Set \`blockedBy\` to the numbers of the
-  blocking issues that are still open. You cannot query GitHub: use only what the issue text and
-  comments say, and do not report issues the text shows as closed.
 - "hand_off": a human must decide. Use only one of the reasons
   "outdated_premise", "conflicting_requirements", "missing_information",
   "external_dependency", or "cannot_reproduce".
+
+Ralphie has already checked native GitHub blockers before starting this issue.
+Issue prose and comments do not establish scheduling dependencies; do not infer
+that an issue is blocked from them. Assess the requested work against the checkout.
 
 For a hand_off result, summary and every question must be nonblank. Every
 evidence item must cite a concrete repository path (with line when useful) or an entry of

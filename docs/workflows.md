@@ -17,7 +17,30 @@ references.
 
 Ralphie processes open issues that carry the label `labels.ready-for-agent`
 maps to (default `ready-for-agent`) and every label listed in
-`intake.requireLabels`. Issues without them are never read.
+`intake.requireLabels`. These filters select work to execute; native blockers
+are read regardless of their labels or repository.
+
+### Native blocker eligibility
+
+Native GitHub `blocked by` relationships are the source of truth for whether
+an agent-ready issue can start. This applies to manually created links and
+Ralphie-created links; body text is not a scheduling dependency. Intake filters
+select work to execute, not which blockers count.
+
+- Every open native blocker prevents execution, regardless of its labels,
+  inclusion in the run, or repository. Reading a blocker does not schedule it.
+- A blocker releases its dependents only when it is closed, including closure
+  as `not planned`. An open tracking issue continues blocking even when all
+  its children are closed; child completion does not substitute for closure.
+- Fetch native blockers and their current states immediately before starting
+  each issue. Reconsider blocked issues after each issue finishes. Changes
+  during an active session take effect at the next scheduling decision.
+- An unreadable blocker prevents execution of its dependent; report the
+  inaccessible relationship rather than assuming it is satisfied.
+- Continue other eligible work. When nothing can start, report each blocked
+  issue and its blockers, leave labels unchanged, and finish without polling.
+  Dependency cycles also prevent execution and are reported. A later invocation
+  checks again.
 
 ### AFK triage
 
@@ -53,12 +76,12 @@ It returns one disposition:
 - `actionable` with `fitsOneSession`: `true` routes to implementation, `false`
   routes to decomposition.
 - `already_resolved`: tentative; see below.
-- `blocked` with the numbers of the open issues it waits on: the issue is
-  skipped for this run with no label or other GitHub change, and is picked up
-  again on a later run once the blockers close.
 - `hand_off` with a reason, evidence and questions: the issue is handed
   off (see [Hand-offs](#hand-offs)) while Ralphie continues with the next
   queue item.
+
+Scheduling dependencies are checked deterministically before pre-flight; the
+session cannot return `blocked` or infer scheduling dependencies from issue prose.
 
 The prompt pins the exact checked-out commit so evidence is never mistaken for
 a newer revision. An actionable result is retained as an artifact, so a
@@ -66,9 +89,10 @@ restart does not repeat the session.
 
 ```mermaid
 flowchart TD
-    A[Open GitHub issue] --> Z[Pre-flight session]
+    A[Open GitHub issue] --> Q{Native blockers closed and readable?}
+    Q -->|Yes| Z[Pre-flight session]
+    Q -->|No| W[Keep pending, continue other work, report if still blocked]
     Z -->|Hand-off| Y[Swap triage label, comment, continue queue]
-    Z -->|Blocked by open issue| W[Skip, no label change, continue queue]
     Z -->|Actionable or apparently resolved| B{fitsOneSession}
     B -->|true| C[Implementation session]
     C --> D[Deterministically stage changes]
@@ -371,13 +395,15 @@ the queue.
 ### Platform support for native sub-issues and dependencies
 
 Native sub-issues and `blocked_by` dependencies are GitHub REST features required
-for decomposition. Ralphie's current GitHub client targets `github.com` only;
-GitHub Enterprise Server is not supported. There is **no body-link fallback**:
+for scheduling and decomposition. Ralphie's current GitHub client targets
+`github.com` only; GitHub Enterprise Server is not supported. There is **no body-link fallback**:
 Ralphie never silently degrades to body-only hierarchy semantics.
 
 - Creating, recovering, or linking children fails with an actionable error
   naming the missing platform capability when an endpoint is unavailable or the
-  token lacks issue write permission.
+  token lacks issue write permission. Scheduling reads that fail leave the
+  affected issue blocked and report the failure while other eligible work
+  continues.
 - The compatibility check is per live operation: the first relationship read or
   write against an unsupported endpoint surfaces the error.
 - Recovery metadata (stable markers and the persisted key/dependency mappings)

@@ -5,6 +5,19 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+### Changed
+
+- Scheduling now uses live native GitHub `blocked by` links, including links
+  created manually, blockers outside intake filters, and other repositories.
+  Only closure releases a blocker, including tracking issues; generated issue
+  body dependencies no longer control the queue.
+- Blockers are rechecked before starting an issue and waiting issues are
+  reconsidered after each issue finishes. Unreadable blockers and dependency
+  cycles are reported as skipped work without label changes or polling;
+  cross-repository blockers are identified by their full issue URLs.
+- Pre-flight sessions no longer accept a `blocked` result: scheduling dependency
+  decisions belong to the deterministic GitHub checks.
+
 ## [0.2.3] - 2026-10-08
 
 ### Changed

@@ -186,6 +186,31 @@ describe("GitHub issue relationships", () => {
         expect(blockers.map(({ number }) => number)).toEqual([2, 3, 4]);
     });
 
+    test("listBlockedBy preserves cross-repository identity and closed blocker states", async () => {
+        const { service } = fakeClient({
+            [BLOCKED_BY]: () => [
+                record(2),
+                {
+                    ...record(2, 222),
+                    html_url: "https://github.com/other/repo/issues/2",
+                },
+                { ...record(3), state: "closed", state_reason: "not_planned" },
+            ],
+        });
+        const blockers = await service.listBlockedBy(REPOSITORY, 1);
+        expect(blockers.map(({ url, state }) => ({ url, state }))).toEqual([
+            {
+                url: "https://github.com/owner/repository/issues/2",
+                state: "open",
+            },
+            { url: "https://github.com/other/repo/issues/2", state: "open" },
+            {
+                url: "https://github.com/owner/repository/issues/3",
+                state: "closed",
+            },
+        ]);
+    });
+
     test("addBlockedBy posts the blocker's numeric id", async () => {
         const { service, requests } = fakeClient({
             [BLOCKED_BY]: () => [],

@@ -110,21 +110,6 @@ export const nextDecompositionLineage = (
     };
 };
 
-/** Read GitHub issue-number blockers from a generated child body. */
-export const parseGeneratedIssueDependencies = (
-    issue: GitHubIssue,
-): ReadonlyArray<number> => {
-    if (!issue.body?.includes(`<!-- ${RALPHIE_DECOMPOSITION_MARKER} `))
-        return [];
-    const section = issue.body
-        .split(/^## (?:Blocked by|Dependencies)[ \t]*\n\n/m)[1]
-        ?.split("\n\n## ")[0];
-    if (section === undefined) return [];
-    return [...section.matchAll(/^- #(\d+)(?:\s|$)/gm)].map((match) =>
-        Number(match[1]),
-    );
-};
-
 type BreakdownChild = IssueBreakdownDecision["issues"][number];
 
 /**

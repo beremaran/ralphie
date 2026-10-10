@@ -35,9 +35,15 @@ An open issue carrying the configured intake label, which by default is the
 and ready for an AFK agent, so Ralphie never checks its readiness or size again.
 _Avoid_: Actionable issue, eligible issue
 
+**Blocker**:
+An issue named by a native GitHub `blocked by` relationship as a prerequisite
+for another issue, regardless of its repository, labels or inclusion in a run;
+it stops blocking only when closed, regardless of its closure reason.
+_Avoid_: Body dependency, prerequisite link
+
 **Tracking issue**:
 An issue with open native sub-issues. Its children carry the work, so it is
-never worked itself, and anything blocked by it waits on its children.
+never worked itself; when it is a blocker, its dependents wait for it to close.
 _Avoid_: Parent, epic, decomposed issue
 
 **Hand-off**:

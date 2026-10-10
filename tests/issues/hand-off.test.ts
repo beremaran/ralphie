@@ -1427,31 +1427,6 @@ describe("issue executor hand-off routing", () => {
         ).toBeUndefined();
     });
 
-    test("skips an issue blocked by an open issue without implementing", async () => {
-        const trace: string[] = [];
-        const harness = await makeExecutorHarness({
-            trace,
-            grounding: {
-                assess: async () => ({
-                    decision: {
-                        disposition: PreflightDisposition.Blocked,
-                        blockedBy: [7, 9],
-                    },
-                    sessionID: "preflight-1",
-                }),
-            },
-        });
-        const outcome = await harness.executor.execute(harness.context);
-        expect(outcome).toEqual({
-            kind: IssueExecutionOutcomeKind.Skipped,
-            reason: "Blocked by open issues #7, #9.",
-        });
-        expect(trace).toEqual([]);
-        expect(harness.store.has(IssueArtifactKind.PreflightDecision)).toBe(
-            false,
-        );
-    });
-
     test("reuses a cached pre-flight decision on restart", async () => {
         const trace: string[] = [];
         const harness = await makeExecutorHarness({ trace });

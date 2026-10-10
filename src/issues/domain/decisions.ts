@@ -30,7 +30,6 @@ export enum HandOffReason {
 export enum PreflightDisposition {
     Actionable = "actionable",
     AlreadyResolved = "already_resolved",
-    Blocked = "blocked",
     HandOff = "hand_off",
 }
 
@@ -126,19 +125,10 @@ const preflightActionableDecisionSchema = z.object({
         ),
 });
 
-const preflightBlockedDecisionSchema = z.object({
-    disposition: z.literal(PreflightDisposition.Blocked),
-    blockedBy: z
-        .array(z.number().int().positive())
-        .min(1)
-        .describe("Numbers of the open issues that must be finished first."),
-});
-
 /** The single read-only pre-flight session's disposition for one issue. */
 export const preflightDecisionSchema = z.discriminatedUnion("disposition", [
     preflightActionableDecisionSchema,
     alreadyResolvedDecisionSchema,
-    preflightBlockedDecisionSchema,
     handOffDecisionSchema,
 ]);
 
