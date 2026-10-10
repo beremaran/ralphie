@@ -6,8 +6,6 @@ import { parseRepositorySlug } from "../repository.ts";
 import {
     MAX_ISSUE_COMMENT_BODY_LENGTH,
     MAX_ISSUE_COMMENTS,
-    type DecompositionChildrenQuery,
-    type GitHubDecompositionChild,
     type GitHubIssue,
     type GitHubIssueComment,
     type GitHubIssueState,
@@ -180,60 +178,6 @@ const readIssueComments = async (
     });
 };
 
-type ParsedDecompositionMarker = {
-    readonly body: string;
-    readonly decompositionKey: string;
-};
-
-const parseDecompositionMarker = (
-    issue: GitHubIssueRecord,
-    query: DecompositionChildrenQuery,
-    markerPattern: RegExp,
-): ParsedDecompositionMarker | undefined => {
-    const body = issue.body;
-    if (issue.pull_request || body == null) return undefined;
-
-    const marker = body.match(markerPattern);
-    if (marker === null) return undefined;
-    const rootIssueNumber = Number(marker[1]);
-    const parentIssueNumber = Number(marker[2]);
-    const depth = Number(marker[4]);
-    if (
-        rootIssueNumber !== query.rootIssueNumber ||
-        parentIssueNumber !== query.parentIssueNumber ||
-        depth !== query.depth
-    ) {
-        return undefined;
-    }
-
-    try {
-        const decompositionKey = JSON.parse(marker[3]!);
-        return typeof decompositionKey === "string" &&
-            decompositionKey.length > 0
-            ? { body, decompositionKey }
-            : undefined;
-    } catch {
-        return undefined;
-    }
-};
-
-const mapDecompositionChild = (
-    issue: GitHubIssueRecord,
-    query: DecompositionChildrenQuery,
-    markerPattern: RegExp,
-): ReadonlyArray<GitHubDecompositionChild> => {
-    const marker = parseDecompositionMarker(issue, query, markerPattern);
-    if (marker === undefined) return [];
-
-    return [
-        {
-            ...mapGitHubIssue(issue),
-            body: marker.body,
-            decompositionKey: marker.decompositionKey,
-        },
-    ];
-};
-
 export const makeGitHubIssuesService = (
     session: GitHubSession,
 ): GitHubIssuesService => {
@@ -296,34 +240,6 @@ export const makeGitHubIssuesService = (
                 if (cause instanceof RalphieError) throw cause;
                 throw new RalphieError({
                     message: `Failed to refresh issue #${issueNumber} for ${repository}.`,
-                    cause,
-                });
-            }
-        },
-
-        listDecompositionChildren: async (repository, query) => {
-            const client = api();
-            try {
-                const { owner, repo } = repositoryParameters(repository);
-                const data = await client.paginate(
-                    client.rest.issues.listForRepo,
-                    {
-                        owner,
-                        repo,
-                        state: "all",
-                        per_page: 100,
-                    },
-                );
-
-                const markerPattern =
-                    /<!-- ralphie:decomposition root=(\d+) parent=(\d+) key=("(?:\\.|[^"\\])*") depth=(\d+) -->/;
-                return data.flatMap((issue) =>
-                    mapDecompositionChild(issue, query, markerPattern),
-                );
-            } catch (cause) {
-                if (cause instanceof RalphieError) throw cause;
-                throw new RalphieError({
-                    message: `Failed to discover decomposed child issues for ${repository}.`,
                     cause,
                 });
             }

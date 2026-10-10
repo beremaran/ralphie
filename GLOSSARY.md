@@ -38,12 +38,14 @@ _Avoid_: Actionable issue, eligible issue
 **Blocker**:
 An issue named by a native GitHub `blocked by` relationship as a prerequisite
 for another issue, regardless of its repository, labels or inclusion in a run;
-it stops blocking only when closed, regardless of its closure reason.
+it stops blocking when closed, regardless of its closure reason. A tracking
+issue instead blocks on its open leaf descendants.
 _Avoid_: Body dependency, prerequisite link
 
 **Tracking issue**:
 An issue with open native sub-issues. Its children carry the work, so it is
-never worked itself; when it is a blocker, its dependents wait for it to close.
+never worked itself; when it is a blocker, its dependents wait for its open
+leaf descendants to close. Ralphie leaves tracking issues open.
 _Avoid_: Parent, epic, decomposed issue
 
 **Hand-off**:

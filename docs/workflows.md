@@ -1,7 +1,7 @@
 # Workflows
 
 This page is for operators and contributors who need to understand how Ralphie
-routes issues, performs implementation and decomposition, and delivers the
+routes issues, implements work, and delivers the
 result. It is the authoritative description of workflow semantics and diagrams;
 see the [documentation index](README.md) for setup, CLI, safety, and recovery
 references.
@@ -27,11 +27,11 @@ an agent-ready issue can start. This applies to manually created links and
 Ralphie-created links; body text is not a scheduling dependency. Intake filters
 select work to execute, not which blockers count.
 
-- Every open native blocker prevents execution, regardless of its labels,
+- Every open native leaf blocker prevents execution, regardless of its labels,
   inclusion in the run, or repository. Reading a blocker does not schedule it.
-- A blocker releases its dependents only when it is closed, including closure
-  as `not planned`. An open tracking issue continues blocking even when all
-  its children are closed; child completion does not substitute for closure.
+- A leaf blocker releases its dependents when it is closed, including closure
+  as `not planned`. A tracking blocker resolves to its open leaf descendants;
+  closing its children releases dependents while the tracking issue stays open.
 - Fetch native blockers and their current states immediately before starting
   each issue. Reconsider blocked issues after each issue finishes. Changes
   during an active session take effect at the next scheduling decision.
@@ -95,10 +95,7 @@ flowchart TD
     E -->|Changes requested| G[Resume implementer with /implement]
     G --> D
     E -->|Review rounds exhausted| H[Preserve diagnostics and restore checkout]
-    H --> I[Structured decomposition]
-    I --> J[Create and cross-link child issues]
-    J --> K[Leave original issue untouched and open]
-    K --> L[Refresh issue queue]
+    H --> X[ready-for-human implementation_exhausted hand-off]
     F --> M[Commit and non-force push]
     M --> O
 ```
@@ -173,11 +170,11 @@ predecessor timed out and may have left edits, while
 `ready-for-human`. A fixer timeout hands off directly without a retry. A run
 interrupted by a stop request is not a failure and hands nothing off. If the review budget is
 exhausted, Ralphie preserves the patch and review diagnostics, restores the
-clean checkpoint, and sends the issue through decomposition.
+clean checkpoint, verifies its branch and HEAD, and returns a `ready-for-human`
+`implementation_exhausted` hand-off identifying the preserved diagnostics.
 
 Agent session failures (a harness error, timeout, or result that never
-validates) in the resolution verifier, hand-off verification or
-decomposition are handled like implementation failures: the issue becomes a
+validates) in the resolution verifier or hand-off verification are handled like implementation failures: the issue becomes a
 `ready-for-human` hand-off (reason `needs_human_judgment`) with preserved
 diagnostics, so it does not re-enter the queue unchanged. Checkout, repository
 invariant and GitHub errors are not session failures; they fail the issue and
@@ -215,8 +212,8 @@ starts from the issue, the current diff and the findings instead when:
 The session that did the last fix is the one the next fix continues. The
 `limits.verificationFixes` and `limits.reviewRounds` budgets count fixes the
 same way in both modes. Exhausting `limits.verificationFixes` ends in the
-`implementation_exhausted` hand-off; exhausting `limits.reviewRounds` sends the
-issue through decomposition.
+`implementation_exhausted` hand-off; exhausting `limits.reviewRounds` preserves
+review diagnostics, restores the checkpoint, and uses the same hand-off.
 
 The boundary between agent work and deterministic operations stays explicit
 throughout the loop:
@@ -261,7 +258,7 @@ sequenceDiagram
             R->>GH: Close issue as completed
         else Review budget exhausted
             R->>G: Preserve patch and restore checkpoint
-            R->>GH: Continue through decomposition
+            R->>GH: Hand off ready-for-human with implementation_exhausted
         end
     else No changes
         R->>P: Start fresh structured resolution verification
@@ -285,7 +282,6 @@ agent-ready label, the next run's intake skips it until a human relabels it.
 | --- | --- | --- |
 | `missing_information`, `conflicting_requirements`, `cannot_reproduce`, `outdated_premise` | `needs-info` | Triage Notes: what was established, what is still needed from the reporter. |
 | `implementation_exhausted` (attempts or verification repairs ran out, or the implementation failed terminally) | `ready-for-human` | `## Hand-off` write-up: reason, summary, what was tried, what a human must decide, and the diagnostics location. |
-| `decomposition_limit_reached` (review never converged at the depth limit) | `ready-for-human` | Same write-up. |
 | `external_dependency` reported by a session | `ready-for-human` | Same write-up. |
 
 Exhausted attempts preserve a diagnostic patch and restore the clean checkout
@@ -295,106 +291,35 @@ GitHub, and neither is a deferral caused by a limit, outage or expired login. Th
 marks the contract an implementer works from. The recovery details are in
 [Operations and recovery](operations-and-recovery.md#hand-off-handling).
 
-## Decomposition workflow
+## Tracking issues
 
-1. Ask a `decomposer` session to run the vendored `/to-tickets` skill with an
-   overlay: the quiz is skipped and the breakdown comes back as structured
-   output instead of being published.
-2. Create child issues, blockers first, in the to-tickets issue template
-   (`## Parent`, `## What to build`, `## Acceptance criteria`, `## Blocked by`)
-   behind Ralphie's hidden stable marker, each with the agent-ready label
-   (`labels.ready-for-agent`) plus every label of the parent that appears in
-   `intake.requireLabels`, so a run scoped by those labels picks the children up.
-3. Attach each created or recovered child to the original issue as a **native
-   GitHub sub-issue**, reconciling against GitHub's reported hierarchy.
-4. Represent each declared `dependsOn` edge as a **native GitHub
-   `blocked_by` dependency** and persist the dependency mapping artifact.
-5. Leave the original issue **open and its body untouched**. It is the
-   tracking parent; it is never closed as a duplicate merely because it was
-   decomposed.
-
-Stable markers and persisted child mappings make the workflow retry-safe: a
-retry discovers previously created children instead of duplicating them,
-and native relationships are reconciled idempotently. Eligible children can
-enter the main implementation loop during the same run; the decomposed parent
-stays out of the queue because it is a tracking issue, not executable work.
-
-```mermaid
-flowchart LR
-    A[Original issue] --> B[Structured task breakdown]
-    B --> C{Existing child marker?}
-    C -->|Yes| D[Reuse child issue]
-    C -->|No| E[Create child issue]
-    D --> F[Reconcile native sub-issues]
-    E --> F
-    F --> G[Create native blocked_by dependencies]
-    G --> H[Keep parent open and untouched]
-    H --> I[Refresh open-issue queue]
-```
-
-The decomposition session is read-only and returns an
-`issueBreakdownDecisionSchema` result containing at least two children, each
-with a stable key, a title, what to build, acceptance criteria, and its
-blockers. Each child must fit one session, and the blocking graph must be
-acyclic. The breakdown is persisted before the first GitHub mutation.
-
-Each child receives a stable marker containing root, parent, key, and depth.
-The positive `limits.maxDecompositionDepth` setting (default `3`) bounds recursive
-splitting and is persisted in run state. If review
-exhaustion would exceed it, Ralphie does not attempt another breakdown: it
-hands the issue off as `ready-for-human` with reason
-`decomposition_limit_reached` and continues independent queued work. The
-issue is not marked complete, so its dependents remain blocked.
-Ralphie discovers those markers and reconciles them with any persisted mapping
-before creating anything. Thus a lost create response or a partial linking
-failure does not blindly duplicate children. Creation,
-number recording, native sub-issue attachment, and dependency creation
-are separate mutations; a child already
-attached to the wrong parent, or a native relationship that disagrees with a
-child's marker, halts with a recovery diagnostic instead of silently
-reparenting or duplicating issues.
-
-The decomposed parent remains open as the native tracking issue and exposes
-GitHub's completion progress for its sub-issues. Ralphie never edits its body;
-it recognises the parent by its native sub-issues (and by open children whose
-marker names it), so it is not queued again. It is closed as `completed`,
-with one explanatory comment, only when its child work is finished: completing the
-final child reconciles its parent immediately, and every run also
-reconciles decomposed parents it discovers or refreshes, so a parent whose
-final child closed in a previous run is completed on a later run. The open-issue
-queue is refreshed after decomposition; newly eligible children can run during
-the same invocation. If dependencies remain open after the queue is exhausted,
+An issue with native sub-issues is a tracking issue and is never queued,
+regardless of Ralphie markers in its body or its children's bodies. Ralphie
+never comments on or closes a parent when its children finish, including parents
+left open by previous runs. If dependencies remain open after the queue is exhausted,
 Ralphie records each blocked issue as a skipped outcome naming its open
 blockers and leaves it pending instead of handing it to an agent, then drains
 later work and completes the run. Blocked issues remain open and keep their
 labels.
 
-Review exhaustion returns an
-`escalated` outcome containing the recovery diagnostic path and, after
-successful decomposition, the created child numbers. This transition refreshes
-the queue.
+Review exhaustion returns a `hand-off` outcome with reason
+`implementation_exhausted` and the recovery diagnostic path. It never starts
+decomposition or creates child issues or relationships. Diagnostic preservation
+or checkpoint restoration/verification failures fail the issue without publishing
+a successful hand-off.
 
 ### Platform support for native sub-issues and dependencies
 
-Native sub-issues and `blocked_by` dependencies are GitHub REST features required
-for scheduling and decomposition. Ralphie's current GitHub client targets
-`github.com` only; GitHub Enterprise Server is not supported. There is **no body-link fallback**:
-Ralphie never silently degrades to body-only hierarchy semantics.
+Native sub-issues and `blocked_by` dependencies are GitHub REST features used
+for scheduling. Ralphie's current GitHub client targets `github.com` only;
+GitHub Enterprise Server is not supported. There is no body-link fallback.
+Ralphie reads native sub-issue counts, child lists and open dependencies; it
+never creates children or relationships. Failed scheduling reads leave the
+affected issue blocked and report the failure while other eligible work continues.
 
-- Creating, recovering, or linking children fails with an actionable error
-  naming the missing platform capability when an endpoint is unavailable or the
-  token lacks issue write permission. Scheduling reads that fail leave the
-  affected issue blocked and report the failure while other eligible work
-  continues.
-- The compatibility check is per live operation: the first relationship read or
-  write against an unsupported endpoint surfaces the error.
-- Recovery metadata (stable markers and the persisted key/dependency mappings)
-  remains the idempotency record, so a run can continue after a recoverable
-  relationship failure without blindly duplicating children.
-- To verify the required `github.com` endpoints before a live run:
-  `gh api repos/{owner}/{repo}/issues/1/sub_issues` and
-  `gh api repos/{owner}/{repo}/issues/1/dependencies/blocked_by` should return
-  `200` (an empty list) rather than `404`.
+To verify the required endpoints before a live run, use read-only requests:
+`gh api --method GET repos/{owner}/{repo}/issues/1/sub_issues` and
+`gh api --method GET repos/{owner}/{repo}/issues/1/dependencies/blocked_by`.
 
 ## Delivery
 

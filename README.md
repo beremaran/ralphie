@@ -6,9 +6,7 @@
 
 Ralphie is an opinionated CLI that reads open GitHub issues, asks
 a headless coding-agent harness (Claude Code first) for schema-validated
-decisions, and
-routes each issue to either focused implementation or dependency-aware
-decomposition. Agents handle reasoning and code changes; Ralphie keeps Git,
+decisions, and implements each agent-ready issue. Agents handle reasoning and code changes; Ralphie keeps Git,
 GitHub, run state, diagnostics, and safety checks deterministic.
 
 > [!CAUTION]

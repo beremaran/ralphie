@@ -1,10 +1,5 @@
 import { RalphieError } from "../shared/error.ts";
-import type {
-    DecompositionChildrenQuery,
-    GitHubDecompositionChild,
-    GitHubIssue,
-    IssueFilters,
-} from "./domain.ts";
+import type { GitHubIssue, IssueFilters } from "./domain.ts";
 
 /** Outbound port for authenticating against GitHub exactly once per run. */
 export type GitHubConnectionService = {
@@ -25,10 +20,6 @@ export type GitHubIssuesService = {
         repository: string,
         issueNumber: number,
     ) => Promise<GitHubIssue>;
-    readonly listDecompositionChildren: (
-        repository: string,
-        query: DecompositionChildrenQuery,
-    ) => Promise<ReadonlyArray<GitHubDecompositionChild>>;
 };
 
 /** Reasons accepted by GitHub when closing an issue. */
@@ -54,39 +45,12 @@ export class GitHubMutationRecoveryError extends RalphieError {
     }
 }
 
-export type CreateGitHubIssueInput = {
-    readonly title: string;
-    readonly body: string;
-    /** Labels applied at creation. */
-    readonly labels?: ReadonlyArray<string>;
-};
-
-export type UpdateGitHubIssueInput = {
-    readonly title?: string;
-    readonly body?: string;
-};
-
 export type GitHubIssueMutationService = {
-    readonly create: (
-        repository: string,
-        input: CreateGitHubIssueInput,
-    ) => Promise<GitHubIssue>;
-    readonly update: (
-        repository: string,
-        issueNumber: number,
-        input: UpdateGitHubIssueInput,
-    ) => Promise<GitHubIssue>;
     readonly close: (
         repository: string,
         issueNumber: number,
         reason: GitHubIssueCloseReason,
     ) => Promise<GitHubIssue>;
-    /** Post a new comment on an issue. */
-    readonly comment: (
-        repository: string,
-        issueNumber: number,
-        body: string,
-    ) => Promise<void>;
 };
 
 export type GitHubIssueRelationshipService = {
@@ -95,35 +59,11 @@ export type GitHubIssueRelationshipService = {
         repository: string,
         issueNumber: number,
     ) => Promise<ReadonlyArray<GitHubIssue>>;
-    /** The native parent of an issue, or `undefined` when it has none. */
-    readonly parentOf: (
-        repository: string,
-        issueNumber: number,
-    ) => Promise<GitHubIssue | undefined>;
-    /**
-     * Attach a child to a parent as a native sub-issue. Idempotent when the
-     * child is already attached to the same parent; a child attached to a
-     * different parent fails closed instead of being silently reparented.
-     */
-    readonly attachSubIssue: (
-        repository: string,
-        parentIssueNumber: number,
-        childIssueNumber: number,
-    ) => Promise<void>;
     /** List the native issues blocking the given issue. */
     readonly listBlockedBy: (
         repository: string,
         issueNumber: number,
     ) => Promise<ReadonlyArray<GitHubIssue>>;
-    /**
-     * Add a native `blocked_by` relationship. Idempotent when the dependency
-     * already exists.
-     */
-    readonly addBlockedBy: (
-        repository: string,
-        issueNumber: number,
-        blockerIssueNumber: number,
-    ) => Promise<void>;
 };
 
 export type GitHubHandOffInput = {

@@ -18,8 +18,6 @@ import { makeGitHubIssueMutationsService } from "./github/adapters/issue-mutatio
 import { type GitHubIssueMutationService } from "./github/ports.ts";
 import { makeGitHubIssueRelationshipService } from "./github/adapters/issue-relationships.ts";
 import { type GitHubIssueRelationshipService } from "./github/ports.ts";
-import { makeParentCompletionService } from "./issues/app/parent-completion.ts";
-import { type ParentCompletionService } from "./issues/ports.ts";
 import { makeGitHubIssuesService } from "./github/adapters/issues.ts";
 import { type GitHubIssuesService } from "./github/ports.ts";
 import { makeGitHubHandOffService } from "./github/adapters/hand-off.ts";
@@ -34,10 +32,6 @@ import {
     type IssueArtifactStoreService,
 } from "./issues/app/artifacts.ts";
 import { nodeIssueArtifactFileSystem } from "./issues/adapters/artifact-file-system.ts";
-import {
-    makeDecompositionExecutorService,
-    type DecompositionExecutorService,
-} from "./issues/app/decomposition-executor.ts";
 import {
     makeImplementationExecutorService,
     type ImplementationExecutorService,
@@ -102,7 +96,6 @@ export type RalphieRuntime = {
     readonly githubIssues: GitHubIssuesService;
     readonly githubIssueMutations: GitHubIssueMutationService;
     readonly githubIssueRelationships: GitHubIssueRelationshipService;
-    readonly parentCompletion: ParentCompletionService;
     /** Posts hand-off comments and swaps triage labels. */
     readonly githubHandOff: GitHubHandOffService;
     /** Posts Agent Briefs and already-implemented comments for AFK triage. */
@@ -118,7 +111,6 @@ export type RalphieRuntime = {
     readonly issueArtifactStore: IssueArtifactStoreService;
     /** Shared fresh, read-only resolution verifier for issue routes. */
     readonly resolutionVerification: ResolutionVerificationService;
-    readonly decompositionExecutor: DecompositionExecutorService;
     readonly implementationExecutor: ImplementationExecutorService;
     readonly issueExecutor: IssueExecutorService;
     readonly issueRecovery: IssueRecoveryService;
@@ -190,11 +182,6 @@ export const makeLiveRuntime = ({
     const githubIssueRelationships = makeGitHubIssueRelationshipService(
         githubConnection.session,
     );
-    const parentCompletion = makeParentCompletionService({
-        issues: githubIssues,
-        relationships: githubIssueRelationships,
-        mutations: githubIssueMutations,
-    });
     const githubHandOff = makeGitHubHandOffService(githubConnection.session);
     const githubTriage = makeGitHubTriageService(githubConnection.session);
     const bareHarness = makeHarnessService({
@@ -247,14 +234,6 @@ export const makeLiveRuntime = ({
     const handOffRouter = makeHandOffRouterService(issueRecovery);
     const issueVerification = makeIssueVerificationService(commandRunner);
     const resolutionVerification = makeResolutionVerificationService(progress);
-    const decompositionExecutor = makeDecompositionExecutorService(
-        githubIssueMutations,
-        githubIssues,
-        githubIssueRelationships,
-        progress,
-        handOffRouter,
-        skills?.labels["ready-for-agent"],
-    );
     const implementationExecutor = makeImplementationExecutorService(
         actualGitIssuePreparation,
         gitIssueOperations,
@@ -270,7 +249,6 @@ export const makeLiveRuntime = ({
     const issueExecutor = makeIssueExecutorService(
         issueArtifactStore,
         implementationExecutor,
-        decompositionExecutor,
         progress,
         handOffRouter,
     );
@@ -280,7 +258,6 @@ export const makeLiveRuntime = ({
         githubIssues,
         githubIssueMutations,
         githubIssueRelationships,
-        parentCompletion,
         githubHandOff,
         githubTriage,
         triage,
@@ -292,7 +269,6 @@ export const makeLiveRuntime = ({
         gitRemoteSafety,
         issueArtifactStore,
         resolutionVerification,
-        decompositionExecutor,
         implementationExecutor,
         issueExecutor,
         issueRecovery,

@@ -138,8 +138,12 @@ A normal issue execution obtains a durable per-issue artifact store at:
 ```
 
 The store prevents accidental overwrites and records checkpoints, review attempts, commit messages, created
-commits, resolution proof, decomposition decisions, and created child-number
-mappings. Stale or legacy un-fingerprinted decisions are removed on load
+commits, resolution proof, hand-off decisions, and pending hand-off requests.
+Loading old stores drops `preflight-decision`, `issue-breakdown-decision`,
+`created-issue-numbers`, and `created-issue-dependencies` entries while keeping
+other valid artifacts. Saved run state drops `maxDecompositionDepth` and the
+`decomposer` assignment, and migrates `preflight` to `hand-off-verifier`. A saved
+`preflight` active stage remains readable and resumes into implementation. Stale or legacy un-fingerprinted decisions are removed on load
 without disturbing the other artifacts for the issue.
 
 A successful or interrupted run uses this more detailed layout (harness
@@ -159,6 +163,12 @@ configuration is not stored in this tree):
             ├── changes.patch
             └── metadata.json
 ```
+
+When review rounds run out, `review-exhaustion/` preserves the patch and ordered
+review decisions before checkpoint restoration. Ralphie verifies the restored
+branch and HEAD before returning an `implementation_exhausted` hand-off with the
+diagnostic directory. Failed preservation, restoration or verification leaves
+the issue failed; it never starts decomposition or publishes a successful hand-off.
 
 `state.json` is versioned, schema-validated, and atomically replaced. It
 contains the repository/branch, the role assignments
@@ -210,12 +220,10 @@ aggregate partial-failure summary.
 
 Hand-off outcomes also continue the queue. A drained run completes with
 status `0`, and the handed-off issue remains open but leaves the intake queue
-because it no longer carries the agent-ready label. The deterministic
-`decomposition_limit_reached` boundary behaves the same way: raise the
-persisted `limits.maxDecompositionDepth`, narrow the issue, or resolve its review
-findings manually, then relabel the issue `ready-for-agent` for a later run.
-It never closes or marks the capped issue complete, so dependent work remains
-blocked.
+because it no longer carries the agent-ready label. Inspect the diagnostics,
+resolve the findings or split the issue yourself, then relabel it
+`ready-for-agent` for a later run. Handed-off issues remain open, so their
+dependents remain blocked.
 
 ## Hand-off handling
 
@@ -298,10 +306,9 @@ issues repeat implementation and review. Inspect the retained
 `state.json` and artifacts before deleting them if the failure needs
 investigation.
 
-Native sub-issue and dependency endpoints require `github.com`; GitHub
-Enterprise Server is not supported by the current client. With an unavailable
-endpoint or a token lacking issue write permission, live decomposition fails with
-an actionable error naming the missing capability; there is no body-link fallback.
+Native hierarchy and dependency scheduling reads require `github.com`;
+GitHub Enterprise Server is not supported. An unavailable endpoint or missing
+read permission leaves the dependent issue blocked with an actionable error.
 See [Workflows](workflows.md#platform-support-for-native-sub-issues-and-dependencies).
 
 An ordinary issue failure never stops the queue. Ralphie restores the failed

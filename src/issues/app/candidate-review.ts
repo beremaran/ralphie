@@ -34,13 +34,18 @@ import { IssueArtifactKind } from "./artifacts.ts";
 import {
     type CommitMessageDecision,
     ReviewVerdict,
+    HandOffReason,
 } from "../domain/decisions.ts";
 import {
     combineReviews,
     specReviewSchema,
     standardsReviewSchema,
 } from "../domain/review-gate.ts";
-import type { IssueRecoveryService, ReviewAttempt } from "./recovery.ts";
+import {
+    ReviewRecoveryError,
+    type IssueRecoveryService,
+    type ReviewAttempt,
+} from "./recovery.ts";
 import { assertProtectedDecisionsAuthorized } from "../domain/scope-policy.ts";
 import {
     type IssueVerificationService,
@@ -645,20 +650,37 @@ export const makeCandidateReview = ({
     ): Promise<WorkflowExecutorResult> => {
         const { context } = input;
         await foldCandidates(input, checkpoint, state);
-        const exhausted = await recovery.handleReviewExhaustion({
-            runId: context.runId,
-            repository: context.repository,
-            workspace: context.workspace,
-            repositoryPath: context.repositoryPath,
-            issue: context.issue,
-            checkpoint,
-            reviews,
-            reviewRounds: reviewBudget(context),
-        });
+        const exhausted = await recovery
+            .handleReviewExhaustion({
+                runId: context.runId,
+                repository: context.repository,
+                workspace: context.workspace,
+                repositoryPath: context.repositoryPath,
+                issue: context.issue,
+                checkpoint,
+                reviews,
+                reviewRounds: reviewBudget(context),
+                signal: context.signal,
+            })
+            .catch((cause: unknown) => {
+                throw new ReviewRecoveryError({
+                    message:
+                        cause instanceof Error ? cause.message : String(cause),
+                    cause,
+                });
+            });
         return {
-            kind: IssueExecutionOutcomeKind.Escalated,
+            kind: IssueExecutionOutcomeKind.HandOff,
             diagnosticsPath: exhausted.diagnosticsPath,
-            reason: "Review did not converge within the review iteration budget.",
+            reason: HandOffReason.ImplementationExhausted,
+            summary:
+                "Review did not converge within the review iteration budget.",
+            evidence: [
+                `Preserved patch and ordered review diagnostics: ${exhausted.diagnosticsPath}`,
+            ],
+            questions: [
+                "Review the preserved diagnostics and decide whether to finish the change or split the issue.",
+            ],
         };
     };
 

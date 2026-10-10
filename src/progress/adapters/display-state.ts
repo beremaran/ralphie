@@ -40,7 +40,7 @@ export type DisplayReviewAttempt = {
 export type DisplayState = {
     readonly repository?: string;
     readonly issue?: DisplayIssue;
-    /** The active decomposition parent, when the queue is running a leaf. */
+    /** The active tracking issue, when the queue is running a leaf. */
     readonly parentIssue?: number;
     /** The nested leaf currently being run under the active parent. */
     readonly activeLeaf?: number;
@@ -89,9 +89,6 @@ export const PROGRESS_STAGE_LABELS: Readonly<Record<ProgressStage, string>> = {
     "checkout-restore": "Restoring checkout",
     commit: "Creating commit",
     push: "Pushing changes",
-    decomposition: "Decomposing issue",
-    "issue-creation": "Creating issues",
-    "issue-relationships": "Linking issues",
     "issue-closure": "Closing issue",
     "hand-off": "Handing off issue",
 };

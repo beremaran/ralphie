@@ -11,7 +11,6 @@ import { implementationResultSchema } from "../../src/issues/app/implementation-
 import {
     commitMessageDecisionSchema,
     handOffVerificationSchema,
-    issueBreakdownDecisionSchema,
     resolutionVerificationDecisionSchema,
     reviewDecisionSchema,
 } from "../../src/issues/domain/decisions.ts";
@@ -26,7 +25,6 @@ export const roleSchemas: ReadonlyArray<readonly [string, z.ZodType]> = [
     ["implementation", implementationResultSchema],
     ["standards review", standardsReviewSchema],
     ["spec review", specReviewSchema],
-    ["decomposition breakdown", issueBreakdownDecisionSchema],
     ["triage", triageDecisionSchema],
     ["hand-off verification", handOffVerificationSchema],
     ["resolution verification", resolutionVerificationDecisionSchema],

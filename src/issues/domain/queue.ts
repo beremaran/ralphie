@@ -1,8 +1,4 @@
 import { type GitHubIssue } from "../../github/domain.ts";
-import {
-    isDecomposedParent,
-    parseDecompositionMarker,
-} from "./decomposition-markdown.ts";
 
 export type QueuedIssue = {
     readonly issue: GitHubIssue;
@@ -138,14 +134,7 @@ export const createIssueQueue = (
 export const toQueuedIssues = (
     issues: ReadonlyArray<GitHubIssue>,
 ): ReadonlyArray<QueuedIssue> => {
-    const trackingIssues = new Set(
-        issues.filter(isDecomposedParent).map(({ number }) => number),
-    );
-    for (const issue of issues) {
-        const marker = parseDecompositionMarker(issue.body);
-        if (marker !== undefined) trackingIssues.add(marker.parentIssueNumber);
-    }
     return issues
-        .filter((issue) => !trackingIssues.has(issue.number))
+        .filter((issue) => (issue.subIssueCount ?? 0) === 0)
         .map((issue) => ({ issue }));
 };

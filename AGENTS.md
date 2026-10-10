@@ -1,6 +1,6 @@
 # Ralphie
 
-Ralphie is a Bun + TypeScript CLI (published to npm as `@beremaran/ralphie`) that reads open GitHub issues, asks a headless harness CLI (Claude Code first) for schema-validated decisions, and routes each `ready-for-agent` issue, after a pre-flight session, to implementation or decomposition into child issues. Anything needing a human becomes a hand-off (`needs-info` or `ready-for-human`). Ralphie's intended division assigns reasoning and edits to sessions and Git, GitHub, run-state, and safety work to deterministic services. Sessions inherit GitHub and git authority, so prompts cannot technically prevent them from committing, pushing, or mutating GitHub.
+Ralphie is a Bun + TypeScript CLI (published to npm as `@beremaran/ralphie`) that reads open GitHub issues, asks a headless harness CLI (Claude Code first) for schema-validated decisions, and implements each `ready-for-agent` issue directly. Anything needing a human becomes a hand-off (`needs-info` or `ready-for-human`). Ralphie's intended division assigns reasoning and edits to sessions and Git, GitHub, run-state, and safety work to deterministic services. Sessions inherit GitHub and git authority, so prompts cannot technically prevent them from committing, pushing, or mutating GitHub.
 
 ## Commands
 
@@ -28,7 +28,7 @@ Never point the mutating CLI at a repository you don't control. It commits and p
 
 Flow: `index.ts` → `src/cli.ts` / `src/command.ts` / `src/options.ts` (inbound adapter, terminal decision, top-level error boundary) → `src/runtime.ts` (composition root) → `src/workflow/workflow.ts` (orchestration via the `IssueWorkflow` port in `workflow/ports.ts`).
 
-`src/` is split into bounded contexts (`agent`, `config`, `harness`, `github`, `git`, `issues`, `progress`, `run`, `process`, `workspace`, `workflow`) plus `shared/`. Each context has a `ports.ts` contract and an `adapters/` folder. The `issues` context also has `domain/` and `app/`; the routing, implementation, decomposition, verification, artifacts, and recovery logic is in `issues/app/`.
+`src/` is split into bounded contexts (`agent`, `config`, `harness`, `github`, `git`, `issues`, `progress`, `run`, `process`, `workspace`, `workflow`) plus `shared/`. Each context has a `ports.ts` contract and an `adapters/` folder. The `issues` context also has `domain/` and `app/`; the routing, implementation, verification, artifacts, and recovery logic is in `issues/app/`.
 
 `tests/architecture.test.ts` enforces these rules, so violations fail the suite:
 
@@ -41,7 +41,7 @@ Ralphie's intended workflow assigns reasoning and edits to sessions and Git, Git
 
 Agent output is structured: results are zod-validated values (the harness's native schema output where it has one, otherwise a final fenced JSON block, with bounded correction turns), not prose. Prose or premature termination does not count as completion.
 
-The `harness` context owns the provider-neutral port, the service that runs sessions, and one CLI adapter per harness (Claude Code, Codex, pi, OpenCode). Every agent session goes through `runtime.harness`, which applies the read-only fingerprint guard and skill injection; never bypass it. `config` supplies the YAML settings; the `harnesses` and `roles` keys assign a harness, model, and effort to each of the eight roles (`triager`, `preflight`, `implementer`, `fixer`, `standards-reviewer`, `spec-reviewer`, `resolution-verifier`, `decomposer`). Role-to-session mapping and access modes live in `src/agent/sessions.ts`. A new adapter must pass `tests/contracts/harness-adapter.contract.ts` and be registered in `makeHarnessAdapters` in `runtime.ts`.
+The `harness` context owns the provider-neutral port, the service that runs sessions, and one CLI adapter per harness (Claude Code, Codex, pi, OpenCode). Every agent session goes through `runtime.harness`, which applies the read-only fingerprint guard and skill injection; never bypass it. `config` supplies the YAML settings; the `harnesses` and `roles` keys assign a harness, model, and effort to each of the seven roles (`triager`, `hand-off-verifier`, `implementer`, `fixer`, `standards-reviewer`, `spec-reviewer`, `resolution-verifier`). Role-to-session mapping and access modes live in `src/agent/sessions.ts`. A new adapter must pass `tests/contracts/harness-adapter.contract.ts` and be registered in `makeHarnessAdapters` in `runtime.ts`.
 
 Sessions run Matt Pocock's skills from the pinned, hand-edit-forbidden copy in `vendor/mattpocock-skills/` (change it only with `bun run skills:sync`; local changes belong in prompt overlays, see ADR-0002). Hand-offs are the only way an issue is handed back to a human: they live in `issues/domain/hand-off.ts`, `issues/app/hand-off.ts` and `github/adapters/hand-off.ts`, and every comment Ralphie posts goes through `withDisclaimer`.
 

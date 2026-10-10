@@ -391,7 +391,6 @@ const workflowOptionsFor = (
     return {
         repo: config.repo,
         ...(settings.branch === undefined ? {} : { branch: settings.branch }),
-        maxDecompositionDepth: settings.limits.maxDecompositionDepth,
         issueFilters: {
             labels: agentReadyLabels(settings),
             ...intakeOrdering(settings.intake.sort),

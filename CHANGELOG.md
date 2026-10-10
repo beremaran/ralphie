@@ -7,10 +7,27 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Removed decomposition, the `decomposer` role, the `/to-tickets` prompt overlay,
+  the `decomposed` outcome, and the `decomposition_limit_reached` hand-off reason.
+  `roles.decomposer` and `limits.maxDecompositionDepth` now fail as removed keys.
+  Saved stores drop breakdown, created-number and dependency-map artifacts;
+  saved runs drop decomposition depth and role assignments without rejecting
+  otherwise valid state. The pinned vendored skill remains unchanged.
+- Removed the `decomposition`, `issue-creation` and `issue-relationships`
+  progress stages. Ralphie no longer creates issues or native relationships.
+  The opt-in live smoke script now exercises implementation and hand-offs only.
+- Review exhaustion now preserves the patch and ordered review diagnostics,
+  restores and verifies the issue checkpoint, and hands off `ready-for-human`
+  with reason `implementation_exhausted` and the diagnostic location. It no
+  longer starts decomposition. Removed the `escalated` outcome and the
+  decomposition-specific review recovery result fields.
+- Tracking issues are identified by native sub-issues alone. Removed automatic
+  parent completion: parents stay open without completion comments.
+
 - Scheduling now uses live native GitHub `blocked by` links, including links
   created manually, blockers outside intake filters, and other repositories.
-  Only closure releases a blocker, including tracking issues; generated issue
-  body dependencies no longer control the queue.
+  Leaf blocker closure releases dependents; tracking blockers wait on open leaf
+  descendants. Generated issue body dependencies no longer control the queue.
 - Blockers are rechecked before starting an issue and waiting issues are
   reconsidered after each issue finishes. Unreadable blockers and dependency
   cycles are reported as skipped work without label changes or polling;
@@ -20,7 +37,10 @@ All notable changes to Ralphie are documented here. The project follows
   no-change attempts still require resolution-verifier proof. Saved artifacts
   drop the retired entry while preserving other artifacts. New active issue
   state uses `issue-execution`; saved `preflight` stages remain resumable.
-  Hand-off verification retains the `preflight` role.
+- Renamed the read-only hand-off verification role from `preflight` to
+  `hand-off-verifier`, retaining its harness, model and effort defaults.
+  `roles.preflight` is a removed key; use `roles.hand-off-verifier` instead.
+  Saved runs migrate the old role assignment while retaining its settings.
 
 ## [0.2.3] - 2026-10-08
 

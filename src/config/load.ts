@@ -70,13 +70,21 @@ const startsWith = (
     prefix.length <= path.length &&
     prefix.every((segment, index) => String(path[index]) === String(segment));
 
+const removedKeyMessages: Readonly<Record<string, string>> = {
+    "roles.preflight": "removed key; use roles.hand-off-verifier instead",
+    "roles.decomposer": "removed key",
+    "limits.maxDecompositionDepth": "removed key",
+};
+
 const issueLines = (
     issue: z.core.$ZodIssue,
 ): ReadonlyArray<{ path: PropertyKey[]; message: string }> => {
     if (issue.code === "unrecognized_keys") {
         return issue.keys.map((key) => ({
             path: [...issue.path, key],
-            message: "unknown key",
+            message:
+                removedKeyMessages[`${String(issue.path.at(-1))}.${key}`] ??
+                "unknown key",
         }));
     }
     const message =

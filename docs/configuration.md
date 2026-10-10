@@ -150,16 +150,20 @@ harness defaults for that role.
 | --- | --- | --- |
 | `roles.default` | `claude` | Harness for every role without its own assignment. |
 | `roles.reviewer` | `roles.default` | Assignment both `standards-reviewer` and `spec-reviewer` inherit. |
-| `roles.triager`, `preflight`, `implementer`, `resolution-verifier`, `decomposer` | `roles.default` | Per-role assignment. |
+| `roles.triager`, `hand-off-verifier`, `implementer`, `resolution-verifier` | `roles.default` | Per-role assignment. |
 | `roles.standards-reviewer`, `roles.spec-reviewer` | `roles.reviewer`, else `roles.default` | Per-role assignment. |
 | `roles.fixer` | the resolved `implementer` | Per-role assignment. |
 
 The sessions map onto the roles as follows: AFK triage is the `triager`; the
-hand-off confirmation uses the `preflight` role;
+hand-off confirmation uses the read-only `hand-off-verifier` role;
 implementation is the `implementer` (it also writes the commit message);
 repair sessions are the `fixer`; the review gate runs the `standards-reviewer`
-and the `spec-reviewer`; issue-resolution checks are the `resolution-verifier`;
-and decomposition is the `decomposer`.
+and the `spec-reviewer`; issue-resolution checks are the `resolution-verifier`.
+
+`roles.preflight` is a removed key. Replace it with `roles.hand-off-verifier`;
+configuration loading rejects the old key with that replacement in the error.
+`roles.decomposer` and `limits.maxDecompositionDepth` are removed keys without
+replacements; configuration loading rejects each with an error naming the key.
 
 Startup checks each assigned harness (the `triager` only when
 `triage.enabled` is true) by running its `--version`. A harness older than the
@@ -183,7 +187,7 @@ under `limits.sessionTimeoutMinutes`. `pi` and `opencode` editing roles need
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `intake.requireLabels` | `[]` | An issue must carry every listed label to enter the queue (AND filter). Added to the mandatory `labels.ready-for-agent` label. Children created by decomposition inherit the parent's labels listed here, plus the agent-ready label (see [Decomposition](workflows.md#decomposition-workflow)). |
+| `intake.requireLabels` | `[]` | An issue must carry every listed label to enter the queue (AND filter). Added to the mandatory `labels.ready-for-agent` label. |
 | `intake.sort` | `created:asc` | Queue order: `created`, `updated`, or `comments`, optionally suffixed `:asc` or `:desc`. Without a suffix the order is ascending. |
 
 ### `triage`
@@ -233,12 +237,11 @@ All limits are positive; counts are integers.
 | Key | Default | Description |
 | --- | --- | --- |
 | `limits.implementationAttempts` | `3` | Implementation attempts allowed when sessions leave an unresolved empty diff or an implementer session times out. After the last attempt the issue is handed off `ready-for-human`. |
-| `limits.reviewRounds` | `5` | Review rounds before the issue escalates to decomposition. At most `20`. |
+| `limits.reviewRounds` | `5` | Review rounds before an `implementation_exhausted` hand-off. At most `20`. |
 | `limits.verificationFixes` | `5` | Repair attempts allowed after a failing `verify` command. |
 | `limits.sessionTimeoutMinutes.edit` | `60` | Wall-clock limit of one session in an editing role. Exceeding it kills the session's process group and counts as a failed attempt. |
 | `limits.sessionTimeoutMinutes.readOnly` | `15` | The same limit for read-only roles. |
 | `limits.maxBudgetUsd` | none | Spend cap in US dollars for each session. Only Claude Code enforces it; Codex, pi and OpenCode ignore it, and startup warns for every assigned harness that cannot. |
-| `limits.maxDecompositionDepth` | `3` | Maximum generated-child lineage depth. Reaching it hands the issue off as `ready-for-human` and continues independent work. |
 
 ### Repository entries
 
@@ -262,7 +265,7 @@ Each former flag now fails with an error naming its replacement.
 | `--issue-label` | `intake.requireLabels` |
 | `--issue-sort` | `intake.sort` |
 | `--implementation-attempts` | `limits.implementationAttempts` |
-| `--max-decomposition-depth` | `limits.maxDecompositionDepth` |
+| `--max-decomposition-depth` | none: decomposition was removed |
 | `--workspace` | `workspace` |
 | `--model` | `harnesses.<harness>.model` or `roles.<role>.model` |
 | `--thinking` | `harnesses.<harness>.effort` or `roles.<role>.effort` |
