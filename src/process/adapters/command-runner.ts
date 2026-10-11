@@ -99,25 +99,43 @@ const spawnChild = (
     options: CommandRunOptions | undefined,
 ): Subprocess => {
     try {
-        return Bun.spawn([command, ...args], {
-            cwd: options?.cwd,
-            env:
-                options?.env === undefined
-                    ? undefined
-                    : { ...process.env, ...options.env },
-            ...(options?.stdin === undefined
-                ? {}
-                : { stdin: new TextEncoder().encode(options.stdin) }),
-            stdout: "pipe",
-            stderr: "pipe",
-            ...(options?.processGroup === true ? { detached: true } : {}),
-        });
+        return Bun.spawn<Bun.SpawnOptions.Writable, "pipe", "pipe">(
+            [command, ...args],
+            {
+                cwd: options?.cwd,
+                env:
+                    options?.env === undefined
+                        ? undefined
+                        : { ...process.env, ...options.env },
+                ...(options?.onStdinReady !== undefined
+                    ? { stdin: "pipe" as const }
+                    : options?.stdin === undefined
+                      ? {}
+                      : { stdin: new TextEncoder().encode(options.stdin) }),
+                stdout: "pipe",
+                stderr: "pipe",
+                ...(options?.processGroup === true ? { detached: true } : {}),
+            },
+        );
     } catch (cause) {
         throw new RalphieError({
             message: `Could not execute ${command}. Is it installed and available on PATH?`,
             cause,
         });
     }
+};
+
+const openCommandInput = (
+    child: Subprocess,
+    onReady: CommandRunOptions["onStdinReady"],
+): void => {
+    const stdin = child.stdin;
+    if (onReady === undefined || typeof stdin !== "object" || stdin === null)
+        return;
+    onReady((text) => {
+        stdin.write(text);
+        stdin.flush();
+    });
 };
 
 export const CommandRunnerLive: CommandRunnerService = {
@@ -176,6 +194,7 @@ export const CommandRunnerLive: CommandRunnerService = {
         );
         const capturedStderr = readCaptured(child.stderr);
         try {
+            openCommandInput(child, options?.onStdinReady);
             const exitCode = await child.exited;
             const stdout = await capturedStdout;
             const stderr = await capturedStderr;
@@ -192,6 +211,8 @@ export const CommandRunnerLive: CommandRunnerService = {
         } catch (cause) {
             if (cause instanceof CommandAbortedError) throw cause;
             if (cause instanceof CommandTimeoutError) throw cause;
+            terminateAndEscalate();
+            await child.exited;
             throw new RalphieError({
                 message: `Could not execute ${command}. Is it installed and available on PATH?`,
                 cause,

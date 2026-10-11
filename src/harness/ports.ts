@@ -299,9 +299,33 @@ export type HarnessProbe = {
     /** What the named harness's adapter supports, if it is known. */
     readonly capabilities: (name: string) => HarnessCapabilities | undefined;
     /** The harness's executable starts. */
-    readonly installed: (name: string) => Promise<ProbeResult>;
+    readonly installed: (
+        name: string,
+        signal?: AbortSignal,
+    ) => Promise<ProbeResult>;
     /** The harness grants its `safe` editing access mode. */
     readonly safeAccess: (name: string) => Promise<ProbeResult>;
+};
+
+/** A model identifier accepted by the harness's model option. */
+export type HarnessModel = {
+    readonly id: string;
+    readonly name?: string;
+};
+
+/** Metadata only: listing models must never submit a prompt or start a turn. */
+export type HarnessModelCatalog = {
+    readonly list: (
+        name: HarnessName,
+        signal?: AbortSignal,
+    ) => Promise<ReadonlyArray<HarnessModel>>;
+};
+
+export type HarnessModelListing = {
+    readonly harness: HarnessName;
+    readonly status: "available" | "unavailable" | "error";
+    readonly models: ReadonlyArray<HarnessModel>;
+    readonly message?: string;
 };
 
 /** A digest of the tracked, staged and untracked state of a checkout. */

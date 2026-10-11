@@ -60,7 +60,7 @@ describe("source reachability audit", () => {
         expect(command.imports).toContainEqual({
             to: "src/harness/ports.ts",
             kind: "type",
-            names: ["SessionEventListener"],
+            names: ["HarnessModelCatalog", "SessionEventListener"],
             reexport: false,
         });
         expect(

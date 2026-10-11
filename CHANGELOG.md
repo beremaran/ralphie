@@ -5,6 +5,14 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+### Added
+
+- `ralphie models` lists model IDs from every supported installed harness
+  without a repository or Ralphie config. `--output json` returns one
+  document with per-harness models, availability, and discovery errors.
+  Discovery uses metadata only and preserves results when another harness
+  is unavailable or fails.
+
 ### Fixed
 
 - Unknown or unavailable model names stop the run with exit code `1` instead
