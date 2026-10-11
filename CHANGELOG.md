@@ -5,6 +5,13 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Unknown or unavailable model names stop the run with exit code `1` instead
+  of handing issues off to humans. The affected ticket keeps its labels and
+  comments; implementation restores the checkout and records a local
+  `deferred` outcome with cause `model`. AFK triage also stops immediately.
+
 ## [0.3.0] - 2026-10-11
 
 ### Changed

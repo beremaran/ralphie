@@ -4,7 +4,8 @@ import type { HarnessFailure, HarnessFailureKind } from "./ports.ts";
  * The one place that decides whether a harness failure says something about
  * the issue or about the environment. Limits, overload and network trouble
  * (`transient`) clear by themselves, expired credentials (`auth`) need the
- * operator; neither says anything about the issue, so neither hands it off.
+ * operator. Unknown or unavailable models (`model`) need a configuration fix.
+ * None says anything about the issue, so none hands it off.
  */
 
 const TRANSIENT_TEXT: ReadonlyArray<RegExp> = [
@@ -18,11 +19,15 @@ const AUTH_TEXT: ReadonlyArray<RegExp> = [
     /not logged in|please run \/?login|login required|invalid api key|authentication[ _](?:failed|error|required)|unauthori[sz]ed|token (?:has )?expired|expired (?:token|credentials)|subscription is required|\b401\b/i,
 ];
 
+const MODEL_TEXT: ReadonlyArray<RegExp> = [
+    /\bmodel_not_found\b|\bunknown model\b|\bmodel[^\n]*(?:not found|does not exist|not supported|may not exist)/i,
+];
+
 /** Kinds a harness reports without a cause; their text may still name one. */
 const UNCLASSIFIED: ReadonlyArray<HarnessFailureKind> = ["harness", "exit"];
 
 /** Failure kinds that end the whole run instead of handing the issue off. */
-const HALTING_KINDS: ReadonlyArray<string> = ["transient", "auth"];
+const HALTING_KINDS: ReadonlyArray<string> = ["transient", "auth", "model"];
 
 export const isHaltingFailure = (failure: { readonly kind: string }): boolean =>
     HALTING_KINDS.includes(failure.kind);
@@ -47,12 +52,13 @@ export const kindForText = (
     message: string,
 ): HarnessFailureKind | undefined => {
     if (AUTH_TEXT.some((pattern) => pattern.test(message))) return "auth";
+    if (MODEL_TEXT.some((pattern) => pattern.test(message))) return "model";
     return TRANSIENT_TEXT.some((pattern) => pattern.test(message))
         ? "transient"
         : undefined;
 };
 
-/** Upgrade an unexplained failure whose text names a transient or auth cause. */
+/** Upgrade an unexplained failure whose text names an environmental cause. */
 export const classifyFailure = (failure: HarnessFailure): HarnessFailure => {
     const kind = UNCLASSIFIED.includes(failure.kind)
         ? kindForText(failure.message)

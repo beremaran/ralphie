@@ -15,7 +15,11 @@ So a failure the harness classifies as `transient` or `auth`
 (`HALTING_KINDS` in `src/harness/failure-classification.ts`) halts the run
 instead. The issue's checkout is restored, the issue is recorded as `deferred`,
 nothing on GitHub changes, no later issue starts, and the process exits `75`
-(`EX_TEMPFAIL`). Every other failure still ends in a hand-off.
+(`EX_TEMPFAIL`). A `model` failure also halts without changing GitHub, but
+exits `1`: an unknown or unavailable model needs a configuration correction,
+not a later retry with the same settings. Model errors during AFK triage
+propagate immediately before any decision is applied to the affected issue.
+Every other failure still ends in a hand-off.
 
 This adds a third way a run can end, beyond success and hand-off, so anything
 that reads the exit code must treat `75` as "retry later" rather than as a

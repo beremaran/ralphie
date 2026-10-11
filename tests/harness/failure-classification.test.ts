@@ -53,12 +53,20 @@ describe("failure classification", () => {
         });
     }
 
+    test.each([
+        "Unknown model no-such-model",
+        "404 model_not_found",
+        "There's an issue with the selected model (x). It may not exist.",
+        "The 'no-such-model' model is not supported when using Codex with a ChatGPT account.",
+    ])("model configuration failure: %s", (message) => {
+        expect(classify(message)).toBe("model");
+        expect(classify(message, "exit")).toBe("model");
+    });
+
     const definite = [
         "schema never validated",
-        "There's an issue with the selected model (x). It may not exist.",
         "Codex reported a failure.",
         "tool call was refused",
-        "404 model_not_found",
     ];
     for (const message of definite) {
         test(`definite: ${message}`, () => {
@@ -72,9 +80,10 @@ describe("failure classification", () => {
         expect(classify("401 Unauthorized", "model")).toBe("model");
     });
 
-    test("only transient and auth halt the run", () => {
+    test("transient, auth and model failures halt the run", () => {
         expect(isHaltingFailure({ kind: "transient" })).toBe(true);
         expect(isHaltingFailure({ kind: "auth" })).toBe(true);
+        expect(isHaltingFailure({ kind: "model" })).toBe(true);
         expect(isHaltingFailure({ kind: "harness" })).toBe(false);
         expect(isHaltingFailure({ kind: "timeout" })).toBe(false);
     });

@@ -204,6 +204,12 @@ stateDiagram-v2
   and artifacts are kept and cleanup is skipped. Rerun after the limit clears
   or you sign in again. Why this halts instead of handing off is recorded in
   [ADR-0004](adr/0004-environmental-failures-halt-instead-of-handing-off.md).
+- An unknown or unavailable model stops the run with exit code `1`. During
+  implementation, the checkout is restored and the local outcome is `deferred`
+  with cause `model`; labels and comments stay unchanged, later issues do not
+  start, and state and artifacts are retained. During AFK triage, the run stops
+  before applying a decision to the affected issue. Correct the model
+  configuration and rerun.
 - Cancellation is checked before long-running boundaries and passed to the running session, which is killed.
   Ralphie attempts to restore the clean issue checkpoint, saves state with the
   active issue, skips cleanup, and exits `130`.

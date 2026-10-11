@@ -106,8 +106,8 @@ export const isSessionFailure = (error: unknown): boolean => {
 };
 
 /**
- * The environmental failure (limit, outage, expired login) behind an error,
- * if that is what it is. Such a failure ends the run; it never hands off.
+ * The environmental failure (limit, outage, expired login, rejected model)
+ * behind an error, if that is what it is. Such a failure ends the run; it never hands off.
  */
 export const haltingFailure = (error: unknown): HarnessFailure | undefined => {
     if (!isSessionFailure(error)) return undefined;

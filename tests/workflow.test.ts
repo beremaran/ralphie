@@ -2,6 +2,7 @@ import {
     exitCodeForError,
     RalphieExitCode,
 } from "../src/workflow/exit-code.ts";
+import { sessionFailure } from "../src/agent/sessions.ts";
 import { RunHaltedError } from "../src/shared/error.ts";
 import { describe, expect, test } from "bun:test";
 
@@ -1210,6 +1211,47 @@ describe("workflow", () => {
         });
     });
 
+    test("a rejected model restores the checkout and stops the queue with exit 1", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        let error: unknown;
+        try {
+            await workflow(
+                baseOptions,
+                testRuntime(calls, states, {
+                    issueLists: [[firstIssue, secondIssue]],
+                    outcomes: [
+                        {
+                            kind: IssueExecutionOutcomeKind.Deferred,
+                            cause: "model",
+                            reason: "Unknown model no-such-model",
+                        },
+                    ],
+                }),
+            );
+        } catch (failure) {
+            error = failure;
+        }
+        expect(error).toBeInstanceOf(RalphieError);
+        expect(exitCodeForError(error, new AbortController().signal)).toBe(
+            RalphieExitCode.Failure,
+        );
+        expect((error as RalphieError).message).toContain(
+            "correct the model configuration",
+        );
+        expect(
+            calls.filter((call) => call.startsWith("executeIssue:")),
+        ).toHaveLength(1);
+        expect(calls).toContain("restoreCheckout");
+        expect(calls.some((call) => /handOff|close|label/i.test(call))).toBe(
+            false,
+        );
+        expect(states.at(-1)?.outcomes[0]).toMatchObject({
+            outcome: { kind: "deferred", cause: "model" },
+        });
+        expect(runStateSchema.safeParse(states.at(-1)).success).toBe(true);
+    });
+
     test("persists a recoverable closure stage when GitHub closure fails", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
@@ -2409,6 +2451,38 @@ describe("workflow AFK triage", () => {
         expect(summary.outcomes[0]?.outcome).toMatchObject({
             completion: "already-resolved",
         });
+    });
+
+    test("an invalid triage model stops before promoting or executing issues", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        let sessions = 0;
+        await expect(
+            workflow(
+                { ...baseOptions, triage: triageOptions },
+                testRuntime(calls, states, {
+                    issueLists: [
+                        [readyIssue],
+                        [candidate(50, []), candidate(51, [])],
+                    ],
+                    triageService: {
+                        triage: async () => {
+                            sessions += 1;
+                            throw sessionFailure("triager", {
+                                kind: "model",
+                                message: "Unknown model no-such-model",
+                            });
+                        },
+                    },
+                }),
+            ),
+        ).rejects.toThrow("Unknown model no-such-model");
+        expect(sessions).toBe(1);
+        expect(
+            calls.some((call) =>
+                /executeIssue:|handOff|close|label/i.test(call),
+            ),
+        ).toBe(false);
     });
 
     test("a failed triage session fails that issue and the run continues", async () => {
