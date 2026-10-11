@@ -5,6 +5,8 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-10-12
+
 ### Added
 
 - `ralphie models` lists model IDs from every supported installed harness
@@ -910,7 +912,10 @@ describe history, not the current tool.
 - Prevent no-change agent runs from being silently skipped without proving
   whether the issue is already resolved.
 
-[Unreleased]: https://github.com/beremaran/ralphie/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/beremaran/ralphie/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/beremaran/ralphie/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/beremaran/ralphie/compare/v0.2.3...v0.3.0
+[0.2.3]: https://github.com/beremaran/ralphie/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/beremaran/ralphie/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/beremaran/ralphie/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/beremaran/ralphie/compare/v0.1.2...v0.2.0
