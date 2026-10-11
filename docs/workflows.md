@@ -184,15 +184,17 @@ whose verifier session failed stays pending and is resumed by the next run.
 A session failure that is environmental is not a hand-off either. A rate,
 usage, session or quota limit (for example Claude's "You've hit your session
 limit"), an overloaded or unavailable provider (429, 5xx), a network error,
-exhausted credits, or an expired login says nothing about the issue, and every
+exhausted credits, an expired login, or an unknown or unavailable model says nothing about the issue, and every
 further session would fail the same way. Ralphie restores the checkout,
 leaves the issue's labels and comments untouched, records a `deferred`
 outcome and stops the rest of the queue (exit status in
 [Operations and recovery](operations-and-recovery.md#failure-cancellation-and-exit-status)),
 with a message naming the failure and, when the harness reports it, the reset
 time. Rerun once the limit
-clears or the login is renewed. Definite failures (an invalid or never
-validating result, an unknown model, refused access, a session timeout, real
+clears, the login is renewed, or the model configuration is corrected. Model
+configuration failures during AFK triage also stop the run immediately without
+promoting or handing off the affected issue. Definite failures (an invalid or never
+validating result, refused access, a session timeout, real
 work that did not succeed) still hand off.
 
 ### Fix sessions

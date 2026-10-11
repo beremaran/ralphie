@@ -93,7 +93,7 @@ const currentOutcomeSchema = z.union([
     z.object({
         kind: z.literal(IssueExecutionOutcomeKind.Deferred),
         reason: z.string().min(1),
-        cause: z.enum(["transient", "auth"]),
+        cause: z.enum(["transient", "auth", "model"]),
         resetHint: z.string().min(1).optional(),
     }),
     z.object({

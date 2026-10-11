@@ -471,7 +471,7 @@ export const makeImplementationExecutorService = (
     };
 
     /** Session and git failures become a Failed result; aborts and halting
-     * (limit, outage, login) failures still throw. */
+     * (limit, outage, login, model) failures still throw. */
     const runAttemptsOrFail = async (
         input: WorkflowExecutorInput,
         checkpoint: IssueCheckpoint,

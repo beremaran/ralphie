@@ -1,3 +1,4 @@
+import { sessionFailureKind } from "../agent/sessions.ts";
 import type { GitHubIssue, IssueFilters } from "../github/domain.ts";
 import type {
     GitHubIssueMutationService,
@@ -172,7 +173,11 @@ const triageOne = async (
         });
         return await apply(dependencies, issue, result);
     } catch (error) {
-        if (dependencies.signal?.aborted === true) throw error;
+        if (
+            dependencies.signal?.aborted === true ||
+            sessionFailureKind(error) === "model"
+        )
+            throw error;
         if (!(error instanceof RalphieError)) throw error;
         dependencies.record(issue.number, {
             kind: IssueExecutionOutcomeKind.Failed,

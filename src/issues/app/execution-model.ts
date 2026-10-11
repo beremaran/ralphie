@@ -19,7 +19,7 @@ export enum IssueExecutionOutcomeKind {
     Completed = "completed",
     HandOff = "hand-off",
     Skipped = "skipped",
-    /** The environment (limit, outage, expired login) stopped the issue. */
+    /** The environment (limit, outage, expired login, rejected model) stopped the issue. */
     Deferred = "deferred",
     Failed = "failed",
 }
@@ -73,7 +73,7 @@ export type IssueExecutionOutcome =
           readonly kind: IssueExecutionOutcomeKind.Deferred;
           /** Why the run halted, naming the failure and any reset time. */
           readonly reason: string;
-          readonly cause: "transient" | "auth";
+          readonly cause: "transient" | "auth" | "model";
           readonly resetHint?: string;
       }
     | {

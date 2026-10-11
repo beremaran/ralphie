@@ -925,6 +925,57 @@ describe("issue executor hand-off routing", () => {
         expect(harness.recoveryInputs).toHaveLength(0);
     });
 
+    test.each([
+        "resolution-verifier",
+        "implementer",
+        "standards-reviewer",
+        "spec-reviewer",
+        "fixer",
+        "hand-off-verifier",
+    ] as const)(
+        "a rejected model in the %s stops implementation without recovery hand-off",
+        async (role) => {
+            const implementation = await makeImplementationHarness({
+                hasStaged: () => role !== "resolution-verifier",
+                scripts: [
+                    {
+                        titlePrefix: "Implement issue #42",
+                        result:
+                            role === "hand-off-verifier"
+                                ? {
+                                      structured: implementationChanged,
+                                      handOff: attentionRequest,
+                                  }
+                                : { structured: implementationChanged },
+                    },
+                    ...reviewScripts({
+                        structured: changesRequestedReview("Missing behavior"),
+                    }),
+                ],
+                beforeRun: async (request) => {
+                    if (request.role === role)
+                        throw sessionFailure(role, {
+                            kind: "model",
+                            message: "Unknown model no-such-model",
+                        });
+                },
+            });
+            const harness = await makeExecutorHarness({
+                implementation: implementation.executor,
+            });
+            const outcome = await harness.executor.execute(
+                implementation.context,
+            );
+            expect(outcome).toMatchObject({
+                kind: IssueExecutionOutcomeKind.Deferred,
+                cause: "model",
+            });
+            expect(harness.recoveryInputs).toHaveLength(0);
+            expect(implementation.recoveryInputs).toHaveLength(0);
+            expect(implementation.pushedShas).toHaveLength(0);
+        },
+    );
+
     test("reuses a recorded hand-off before opening any session", async () => {
         const harness = await makeExecutorHarness();
         await harness.store.write(IssueArtifactKind.HandOffDecision, {
@@ -978,6 +1029,27 @@ describe("issue executor hand-off routing", () => {
                 resetHint: "3:10pm",
             });
             expect(harness.recoveryInputs).toHaveLength(0);
+        });
+
+        test("an unknown model stops the issue without handing it off", async () => {
+            const harness = await makeExecutorHarness({
+                implementation: implementationFailing(
+                    sessionFailure("implementer", {
+                        kind: "model",
+                        message: "Unknown model no-such-model",
+                    }),
+                ),
+            });
+            const outcome = await harness.executor.execute(harness.context);
+            expect(outcome).toMatchObject({
+                kind: IssueExecutionOutcomeKind.Deferred,
+                cause: "model",
+            });
+            expect(harness.recoveryInputs).toHaveLength(0);
+            expect(harness.creates).toHaveLength(0);
+            expect(harness.store.has(IssueArtifactKind.HandOffDecision)).toBe(
+                false,
+            );
         });
 
         test("expired credentials defer the issue as an auth halt", async () => {

@@ -92,8 +92,8 @@ export const makeIssueExecutorService = (
     };
 
     /**
-     * A limit, outage or expired login says nothing about the issue: it is
-     * deferred untouched and the run halts, so no label or comment changes.
+     * A limit, outage, expired login or rejected model says nothing about the
+     * issue: it is deferred untouched and the run halts, so no label or comment changes.
      */
     const deferredOutcome = (
         context: IssueExecutionContext,
@@ -106,7 +106,12 @@ export const makeIssueExecutorService = (
         return {
             kind: IssueExecutionOutcomeKind.Deferred,
             reason: error.message,
-            cause: failure.kind === "auth" ? "auth" : "transient",
+            cause:
+                failure.kind === "model"
+                    ? "model"
+                    : failure.kind === "auth"
+                      ? "auth"
+                      : "transient",
             ...(failure.resetHint === undefined
                 ? {}
                 : { resetHint: failure.resetHint }),
