@@ -79,6 +79,31 @@ describe("requireSuccess", () => {
 });
 
 describe("CommandRunnerLive abortable subprocess", () => {
+    test("keeps stdin open for a metadata handshake and follow-up request", async () => {
+        let write: (text: string) => void = () => {};
+        const lines: string[] = [];
+        const result = await CommandRunnerLive.run(
+            process.execPath,
+            [
+                "-e",
+                "let count = 0; for await (const chunk of Bun.stdin.stream()) { console.log(new TextDecoder().decode(chunk).trim()); if (++count === 2) break; }",
+            ],
+            {
+                timeoutMs: 5_000,
+                onStdinReady: (ready) => {
+                    write = ready;
+                    write("initialize\n");
+                },
+                onStdoutLine: (line) => {
+                    lines.push(line);
+                    if (line === "initialize") write("models\n");
+                },
+            },
+        );
+        expect(result.exitCode).toBe(0);
+        expect(lines).toEqual(["initialize", "models"]);
+    });
+
     test("runs a command normally and returns its captured output", async () => {
         const result = await CommandRunnerLive.run("printf", ["ok"], {
             trimStdout: false,

@@ -31,8 +31,17 @@ import {
     type IssueWorkflowRuntime,
     type SkillInjectionSettings,
 } from "./runtime.ts";
-import { HARNESS_NAMES, type SessionEventListener } from "./harness/ports.ts";
+import {
+    HARNESS_NAMES,
+    type HarnessModelCatalog,
+    type SessionEventListener,
+} from "./harness/ports.ts";
 import { makeHarnessProbe } from "./harness/adapters/probe.ts";
+import { makeHarnessModelCatalog } from "./harness/adapters/models.ts";
+import {
+    listHarnessModels,
+    renderHarnessModels,
+} from "./harness/app/models.ts";
 import {
     makeHarnessStartupChecker,
     type HarnessStartupChecker,
@@ -81,6 +90,7 @@ const REMOVED_FLAG_MESSAGES: Readonly<Record<string, string>> = {
 
 type ParsedCli = {
     readonly init: boolean;
+    readonly models: boolean;
     readonly help: boolean;
     readonly version: boolean;
     readonly options: RalphieCliOptions;
@@ -182,13 +192,20 @@ export const parseCliArgs = (args: ReadonlyArray<string>): ParsedCli => {
 
     const values = parsed.values as Record<string, unknown>;
     const init = parsed.positionals[0] === "init";
+    const models = parsed.positionals[0] === "models";
+    if (models && (values.config !== undefined || values.set !== undefined)) {
+        throw new Error(
+            "ralphie models does not accept --config or --set; it queries every supported harness on PATH.",
+        );
+    }
     return {
         init,
+        models,
         help: asBoolean(values, "help"),
         version: asBoolean(values, "version"),
         options: parseCliOptions(
             values,
-            init ? undefined : parsed.positionals[0],
+            init || models ? undefined : parsed.positionals[0],
         ),
     };
 };
@@ -219,6 +236,7 @@ const resolveProgressMode = (
 
 export const HELP_TEXT = `Usage: ralphie [owner/]repository [options]
        ralphie init [--config <path>]
+       ralphie models [--output json]
 
 Turn open GitHub issues into reviewed commits through coding-agent harnesses.
 
@@ -226,6 +244,8 @@ The repository is owner/name or a GitHub HTTPS or SSH clone URL. A bare name
 takes its owner from defaultOwner in the config file, else the gh login.
 Every other setting comes from the config file. \`ralphie init\` finds the
 harnesses on PATH and writes a starter config file, never overwriting one.
+\`ralphie models\` lists models from every supported harness on PATH, without
+a repository or config file. Unavailable harnesses are reported separately.
 
 Options:
       --config <path>          Config file (default $XDG_CONFIG_HOME/ralphie/config.yaml,
@@ -266,6 +286,8 @@ export type CommandFactories = {
     readonly checkHarnesses?: HarnessStartupChecker;
     /** Detects installed harnesses for `ralphie init`. */
     readonly harnessProbe?: InitDependencies["probe"];
+    /** Queries harness metadata without beginning a model turn. */
+    readonly modelCatalog?: HarnessModelCatalog;
     /** Creates the config file for `ralphie init`. */
     readonly configWriter?: ConfigDocumentWriter;
     /** The authenticated gh login, read only to complete a bare repository name. */
@@ -315,6 +337,8 @@ const resolveCommandFactories = (
             adapters: makeHarnessAdapters(CommandRunnerLive),
         }),
     configWriter: factories.configWriter ?? fileConfigDocumentWriter,
+    modelCatalog:
+        factories.modelCatalog ?? makeHarnessModelCatalog(CommandRunnerLive),
     githubLogin:
         factories.githubLogin ??
         makeGitHubViewerService(CommandRunnerLive).login,
@@ -481,6 +505,49 @@ const disposeCommandResources = async (
     }
 };
 
+const runModelsCommand = async (
+    factories: Required<CommandFactories>,
+    output: CommandOutput,
+    json: boolean,
+    signal?: AbortSignal,
+): Promise<void> => {
+    const listings = await listHarnessModels(
+        factories.harnessProbe,
+        factories.modelCatalog,
+        signal,
+    );
+    output.stdout(
+        json
+            ? `${JSON.stringify({ harnesses: listings })}\n`
+            : renderHarnessModels(listings),
+    );
+    if (!listings.some((listing) => listing.status === "available")) {
+        throw new RalphieError({
+            message:
+                "No harness could list models. Install or authenticate a supported harness and retry.",
+        });
+    }
+};
+
+const runInitCommand = async (
+    factories: Required<CommandFactories>,
+    output: CommandOutput,
+    options: RalphieCliOptions,
+    input: RunCommandInput,
+): Promise<void> => {
+    const result = await initializeConfig(
+        { probe: factories.harnessProbe, writer: factories.configWriter },
+        options.configPath ??
+            defaultConfigPath(
+                input.environment ?? process.env,
+                input.homeDirectory ?? homedir(),
+            ),
+    );
+    output.stdout(
+        `Wrote ${result.path}\nHarnesses found: ${result.detected.join(", ")}\nEdit it, then run: ralphie owner/repository\n`,
+    );
+};
+
 export const runCommand = async (
     args: ReadonlyArray<string> = Bun.argv.slice(2),
     input: RunCommandInput = {},
@@ -501,18 +568,17 @@ export const runCommand = async (
     }
 
     const factories = resolveCommandFactories(input.factories);
+    if (parsed.models) {
+        await runModelsCommand(
+            factories,
+            output,
+            parsed.options.json ?? false,
+            input.signal,
+        );
+        return;
+    }
     if (parsed.init) {
-        const result = await initializeConfig(
-            { probe: factories.harnessProbe, writer: factories.configWriter },
-            parsed.options.configPath ??
-                defaultConfigPath(
-                    input.environment ?? process.env,
-                    input.homeDirectory ?? homedir(),
-                ),
-        );
-        output.stdout(
-            `Wrote ${result.path}\nHarnesses found: ${result.detected.join(", ")}\nEdit it, then run: ralphie owner/repository\n`,
-        );
+        await runInitCommand(factories, output, parsed.options, input);
         return;
     }
     const config = await resolveRalphieConfig(

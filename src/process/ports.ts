@@ -32,6 +32,8 @@ export type CommandRunOptions = {
     readonly signal?: AbortSignal;
     /** Text written to the child's standard input, which is then closed. */
     readonly stdin?: string;
+    /** Keep stdin open for metadata protocols; the callback can send follow-up requests. */
+    readonly onStdinReady?: (write: (text: string) => void) => void;
     /**
      * Called with each complete line the child writes to standard output as
      * it arrives, without the line terminator. Lines split only on `\n`

@@ -64,11 +64,13 @@ const versionResult = (executable: string, output: string): ProbeResult => {
 const installed = async (
     runner: CommandRunnerService,
     executable: string,
+    signal?: AbortSignal,
 ): Promise<ProbeResult> => {
     try {
         const result = await runner.run(executable, ["--version"], {
             timeoutMs: PROBE_TIMEOUT_MS,
             processGroup: true,
+            ...(signal === undefined ? {} : { signal }),
         });
         return result.exitCode === 0
             ? versionResult(executable, `${result.stdout}\n${result.stderr}`)
@@ -77,6 +79,7 @@ const installed = async (
                   message: `${executable} --version exited with code ${result.exitCode}`,
               };
     } catch (error) {
+        signal?.throwIfAborted();
         return { ok: false, message: errorMessage(error) };
     }
 };
@@ -159,7 +162,7 @@ export const makeHarnessProbe = ({
     adapters,
 }: Dependencies): HarnessProbe => ({
     capabilities: (name) => adapters[name]?.capabilities,
-    installed: (name) => installed(runner, name),
+    installed: (name, signal) => installed(runner, name, signal),
     safeAccess: async (name) =>
         name === "claude" ? await claudeSafeAccess(runner) : { ok: true },
 });

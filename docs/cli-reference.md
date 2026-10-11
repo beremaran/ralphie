@@ -38,6 +38,39 @@ Detects the harnesses on PATH and writes a commented starter config at
 fails when no supported harness is found. See
 [Getting started](getting-started.md#create-the-config-file).
 
+## `models`
+
+```text
+bunx @beremaran/ralphie@latest models
+bunx @beremaran/ralphie@latest models --output json
+```
+
+Lists the models reported by every supported harness on PATH: Claude Code,
+Codex, pi, and OpenCode. No repository, Ralphie config, or GitHub login is
+required. `--config`, `--set`, and extra positional arguments are rejected.
+Discovery uses each harness's own credentials and configuration and may
+contact its provider for metadata. It never submits a prompt or starts a
+model turn. A reported model is a catalog entry, not a guarantee that your
+account can run it.
+
+The default output groups model IDs by harness, with display names where
+provided. Use an ID as `harnesses.<harness>.model` or `roles.<role>.model` in
+your config; pi and OpenCode IDs include the provider prefix.
+
+`--output json` writes one JSON document (not JSON Lines):
+
+```json
+{"harnesses":[{"harness":"claude","status":"available","models":[{"id":"opus","name":"Opus"}]},{"harness":"codex","status":"unavailable","models":[],"message":"..."},{"harness":"pi","status":"error","models":[],"message":"..."},{"harness":"opencode","status":"available","models":[]}]}
+```
+
+Every harness has `harness`, `status`, and `models`; models have `id` and an
+optional `name`. Unavailable harnesses (including unsupported installed
+versions) and discovery errors include a `message`. Discovery failures do
+not suppress another harness's results. The command succeeds if at least
+one harness lists models successfully, including an empty catalog, and
+fails with exit code `1` if none can. Each installation check and model
+listing has a 15-second deadline. Ctrl+C cancels discovery.
+
 ## Options
 
 All behavior settings live in the [configuration file](configuration.md).
