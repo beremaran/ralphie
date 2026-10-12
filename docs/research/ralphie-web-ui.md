@@ -263,15 +263,20 @@ The companion doc `docs/research/ralphie-web-ui-shell.md` recommends Vite 8 with
 6. **Ralphie tracks repositories and can run several in parallel.** It stores repositories, their config and similar details from now on. Today it has no persistent store besides the config file and run history, and one process runs one queue. Parallel runs need per-repository workspaces, run histories and controls.
 7. **Output.** The event log and transcripts are still written to run history on disk as today. A CLI flag makes Ralphie also print JSON Lines to stdout, for scripts and CI. The plain-text adapter is dropped with the TUI.
 
+8. **Where repositories and settings live.** The config file keeps the general settings. A new `repos/` folder under the config directory holds one YAML file per configured repository. Each file contains that repository's settings, including its harness, model, effort and safety (approval) settings. This replaces the `repos` key in the main config file. The config editor (`ralphie-config-editor.md`) edits both kinds of file.
+9. **Parallel runs.** Runs don't share a workspace folder. The user sets concurrency globally and per repository.
+10. **Run-history retention.** Ralphie no longer always prunes run history to the last 20 runs. The user can clean up past runs by hand, or turn on an auto-cleanup mode that works per repository. Auto-cleanup keeps `<concurrency> + <last N>` runs per repository, with N defaulting to 20, so runs still in progress are never pruned.
+
 ### 9.2 Open questions
 
-1. **Persistent store.** Where repositories and their settings live: the YAML config file (keeps the editor and the file as one source of truth), or a separate state store under `$XDG_STATE_HOME/ralphie/`. How does that relate to the existing `repos` key?
-2. **Parallel runs.** The concurrency limit, whether one workspace root is shared, and how pruning to the last 20 runs works with concurrent runs.
-3. **Starting paused.** The TUI starts paused (`src/progress/adapters/tui.ts:199`). Should the web view start paused too?
-4. **Token streaming.** Should Claude Code partial messages be enabled to get real deltas? It is a harness adapter change with a contract test.
-5. **Copy-in policy.** Accept copied AI Elements components (pinned, owned in repo) or write a hand-rolled transcript renderer on shadcn primitives (zero dependency, more code)?
-6. **Where the UI code lives.** `web/` at the repo root (recommended) or `src/web/` with `.tsx` added to the architecture scan?
-7. **Verify before committing to the stack:** a spike that compiles the chosen AI Elements components against React 19.3 and `ai` 7, and that wires Tailwind into `Bun.build`. Both are unverified here.
+1. **Per-repository concurrency.** Does it mean several issues of one repository in flight at once? Ralphie pushes directly to the configured branch, so parallel issues in one repository would race on push and need a rebase-or-retry rule.
+2. **Migration.** How existing `repos` entries in the main config file move into `repos/*.yaml`: automatic migration, a removed-key error with a hint, or both.
+3. **Auto-cleanup default.** Is auto-cleanup on by default for a newly added repository, given the old behavior always pruned?
+4. **Starting paused.** The TUI starts paused (`src/progress/adapters/tui.ts:199`). Should the web view start paused too?
+5. **Token streaming.** Should Claude Code partial messages be enabled to get real deltas? It is a harness adapter change with a contract test.
+6. **Copy-in policy.** Accept copied AI Elements components (pinned, owned in repo) or write a hand-rolled transcript renderer on shadcn primitives (zero dependency, more code)?
+7. **Where the UI code lives.** `web/` at the repo root (recommended) or `src/web/` with `.tsx` added to the architecture scan?
+8. **Verify before committing to the stack (later, during planning):** a spike that compiles the chosen AI Elements components against React 19.3 and `ai` 7, and that wires Tailwind into `Bun.build`. Both are unverified here.
 
 ## 10. Sources and method
 
