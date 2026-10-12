@@ -45,7 +45,7 @@ import type {
 } from "../src/progress/ports.ts";
 import { makeTestProgressRecorder } from "./shared/progress-recorder.ts";
 import { countingIds, fixedClock, testLayout } from "./shared/test-values.ts";
-import { type RunControl, type RunEventLog } from "../src/run/ports.ts";
+import { type RunControl } from "../src/run/ports.ts";
 import { type RunStateStoreService } from "../src/run/ports.ts";
 import {
     type RunState,
@@ -103,7 +103,6 @@ type TestRuntimeOptions = {
     readonly triageService?: TriageService;
     readonly githubTriage?: GitHubTriageService;
     readonly onStateSave?: (state: RunState) => void;
-    readonly eventLog?: RunEventLog;
     /** Native sub-issues exposed by the tracker. */
     readonly parentSubIssues?: ReadonlyArray<GitHubIssue>;
     readonly blockers?: Readonly<Record<number, ReadonlyArray<GitHubIssue>>>;
@@ -252,12 +251,6 @@ const testRuntime = (
             return result;
         },
     };
-    const eventLog: RunEventLog = options.eventLog ?? {
-        append: () => {},
-        close: () => {
-            calls.push("closeEventLog");
-        },
-    };
     const stateStore: RunStateStoreService = {
         save: async (_path, state) => {
             const saved = structuredClone(state);
@@ -314,7 +307,6 @@ const testRuntime = (
         issueExecutor,
         harness: makeFakeHarness().service,
         progress,
-        runEventLog: eventLog,
         runStateStore: stateStore,
         layout: testLayout(),
         clock: fixedClock(),
@@ -512,7 +504,6 @@ describe("workflow", () => {
             "executeIssue:42:/tmp/ralphie/repo:develop:codex",
             "closeIssue:42",
             "removeWorkspace:/tmp/ralphie",
-            "closeEventLog",
         ]);
         expect(events.some(({ stage }) => stage === "issue-execution")).toBe(
             true,

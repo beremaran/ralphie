@@ -115,12 +115,13 @@ testable without a framework-specific execution model.
 
 The `GitRepositoryFactsService` port in `src/git/ports.ts` reads HEAD, branch, status, recent log, and tracked files so read-only prompts, whose sessions may not be able to run Git, receive them as a `<repository-facts>` block.
 
-Agent configuration is separate from persistent workspace state: the
+Agent configuration is separate from run state: the
 `harnesses` and `roles` configuration keys choose the harness, model, and
 effort per role, and each harness CLI keeps its own login and credentials.
 Ralphie never stores agent configuration under the
-workspace; run state and recovery artifacts belong under the workspace's
-`.ralphie` directory.
+workspace or run history. Run state, the event log and recovery artifacts
+belong in run history (`$XDG_STATE_HOME/ralphie/runs/`), which only
+`src/run/adapters/layout.ts` knows the location of.
 
 For workflow behavior and the agent/deterministic boundary, see [Workflows](workflows.md)
 and [Safety](safety.md). For state transitions and retained diagnostics, see

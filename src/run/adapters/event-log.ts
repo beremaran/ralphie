@@ -8,12 +8,14 @@ export const makeRunEventLog = (input: {
     readonly path: string;
 }): RunEventLog => {
     let closed = false;
+    const write = (record: unknown): void => {
+        if (closed) return;
+        mkdirSync(dirname(input.path), { recursive: true });
+        appendFileSync(input.path, `${JSON.stringify(record)}\n`, "utf8");
+    };
     return {
-        append: (event) => {
-            if (closed) return;
-            mkdirSync(dirname(input.path), { recursive: true });
-            appendFileSync(input.path, `${JSON.stringify(event)}\n`, "utf8");
-        },
+        append: write,
+        appendSessionEvent: write,
         close: () => {
             closed = true;
         },

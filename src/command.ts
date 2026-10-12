@@ -53,7 +53,8 @@ import type { IssueWorkflow, WorkflowOptions } from "./workflow/ports.ts";
 import { BUILD_INFO } from "./build-info.ts";
 import { makeRunEventLog } from "./run/adapters/event-log.ts";
 import type { RunControl, RunEventLog, RunLayout } from "./run/ports.ts";
-import { makeRunLayout } from "./run/adapters/layout.ts";
+import { makeRunLayout, runHistoryDirectory } from "./run/adapters/layout.ts";
+import { pruneRunHistory } from "./run/adapters/run-history.ts";
 import { RalphieError, errorMessage } from "./shared/error.ts";
 
 const cliOptions = {
@@ -276,7 +277,6 @@ export type CommandFactories = {
     ) => ProgressCoordinator;
     readonly makeRuntime?: (input: {
         readonly progress: ProgressCoordinator["progress"];
-        readonly runEventLog: RunEventLog;
         readonly layout: RunLayout;
         readonly sessionListener: SessionEventListener;
         readonly skills: SkillInjectionSettings;
@@ -354,6 +354,27 @@ const configSourcesFor = (
     githubLogin,
 });
 
+/** Lay out this run in run history and prune runs beyond the history limit. */
+const prepareRunHistory = async (
+    config: ResolvedRalphieConfig,
+    input: RunCommandInput,
+    runId: string,
+): Promise<RunLayout> => {
+    const layout = makeRunLayout(
+        config.settings.workspace,
+        runId,
+        runHistoryDirectory(
+            input.environment ?? process.env,
+            input.homeDirectory ?? homedir(),
+        ),
+    );
+    await pruneRunHistory({
+        directory: layout.runsDirectory,
+        currentRunId: runId,
+    });
+    return layout;
+};
+
 const eventLogFor = (layout: RunLayout): RunEventLog =>
     makeRunEventLog({ path: layout.eventLogPath });
 
@@ -364,6 +385,7 @@ const makeCommandCoordinator = (
     factory: NonNullable<CommandFactories["makeCoordinator"]>,
     output: CommandOutput,
     eventLog: RunEventLog,
+    eventLogPath: string,
 ): ProgressCoordinator =>
     factory({
         mode: resolveProgressMode(config, terminal),
@@ -372,6 +394,7 @@ const makeCommandCoordinator = (
         colors: terminal.isInteractive && !terminal.isCI,
         runId,
         eventLog,
+        eventLogPath,
     });
 
 /**
@@ -588,7 +611,7 @@ export const runCommand = async (
 
     const terminal = input.terminal ?? terminalInfo();
     const runId = crypto.randomUUID();
-    const layout = makeRunLayout(config.settings.workspace, runId);
+    const layout = await prepareRunHistory(config, input, runId);
     const runEventLog = eventLogFor(layout);
     let coordinator: ProgressCoordinator | undefined;
     let runtime: CommandRuntime | undefined;
@@ -602,6 +625,7 @@ export const runCommand = async (
             factories.makeCoordinator,
             output,
             runEventLog,
+            layout.eventLogPath,
         );
         await runStartupChecks(
             config,
@@ -610,7 +634,6 @@ export const runCommand = async (
         );
         runtime = factories.makeRuntime({
             progress: coordinator.progress,
-            runEventLog,
             layout,
             sessionListener: coordinator.sessionListener,
             skills: skillSettingsFor(config),
@@ -628,5 +651,6 @@ export const runCommand = async (
         throw commandError;
     } finally {
         await disposeCommandResources(runtime, coordinator, commandError);
+        runEventLog.close();
     }
 };

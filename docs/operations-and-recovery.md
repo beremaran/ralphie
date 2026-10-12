@@ -70,6 +70,10 @@ progress-event values are preserved as-is; session transcripts are never
 redacted, and terminal control sequences are stripped at the
 reporting boundary.
 
+When the interactive view closes, it leaves a short summary on stderr: the
+run's final message, one line for every issue that was handed off or failed,
+and the path of the run's `events.jsonl`.
+
 ### Session events
 
 Each `session_event` record wraps one session event with the session it
@@ -113,28 +117,33 @@ on `harness` as well as `name`.
 
 ## State and artifacts
 
-The workspace's `.ralphie` directory contains only repository checkouts and
-Ralphie's run state, events, and recovery artifacts. Harness credentials and
-settings belong to each harness CLI and are never written under this path.
-
-Run artifacts live under:
+The workspace contains only repository checkouts. Run history (state, events
+and recovery artifacts) lives outside it, so removing the workspace never
+deletes an earlier run's log or diagnostics:
 
 ```text
-<workspace>/.ralphie/runs/<run-id>/
+$XDG_STATE_HOME/ralphie/runs/<run-id>/
 ├── state.json
 ├── events.jsonl
 └── issues/
 ```
 
-New runs write the durable event log to
-`<workspace>/.ralphie/runs/<run-id>/events.jsonl`. The run closes the log
-immediately before removing the workspace, so post-cleanup progress still
-renders but is not persisted.
+`$XDG_STATE_HOME` defaults to `~/.local/state` when it is unset or not an
+absolute path. Harness credentials and settings belong to each harness CLI and
+are never written under this path. Ralphie keeps the 20 most recent runs,
+including the one starting, and deletes older run directories when a run
+starts.
+
+`events.jsonl` is the run's complete record in the order it happened, in
+every output mode: every progress event and, as `session_event` records (see
+[Session events](#session-events)), the transcript of every session. It is
+written until the process exits, so it also holds the cleanup and final run
+events.
 
 A normal issue execution obtains a durable per-issue artifact store at:
 
 ```text
-<workspace>/.ralphie/runs/<run-id>/issues/<issue-number>/artifacts.json
+$XDG_STATE_HOME/ralphie/runs/<run-id>/issues/<issue-number>/artifacts.json
 ```
 
 The store prevents accidental overwrites and records checkpoints, review attempts, commit messages, created
@@ -150,7 +159,7 @@ A successful or interrupted run uses this more detailed layout (harness
 configuration is not stored in this tree):
 
 ```text
-<workspace>/.ralphie/runs/<run-id>/
+$XDG_STATE_HOME/ralphie/runs/<run-id>/
 ├── state.json
 ├── events.jsonl
 └── issues/
@@ -294,8 +303,8 @@ There is no resume command. When a run fails or is interrupted:
 
 1. the process exits non-zero (see
    [exit status](#failure-cancellation-and-exit-status));
-2. the workspace retains `state.json`, `events.jsonl`, and per-issue artifacts
-   for diagnosis;
+2. run history keeps `state.json`, `events.jsonl`, and per-issue artifacts
+   for diagnosis, and the workspace keeps the checkout;
 3. issues that were not closed remain open and are selected again on the next
    run; and
 4. the next run removes the workspace, prepares a fresh checkout, and
@@ -336,8 +345,9 @@ is skipped.
 ## Cleanup
 
 Ralphie removes the entire workspace before preparing a run, after
-protected-path checks, and again after a successful run. This deletes completed
-state, events, diagnostics, and the repository checkout. Cleanup is skipped
-when the run drains with issue failures, fails, or is cancelled, so state and
-diagnostics remain available. Use a path dedicated to Ralphie; see
+protected-path checks, and again after a successful run. This deletes the
+repository checkout; run history is outside the workspace and is not touched.
+Cleanup is skipped when the run drains with issue failures, fails, or is
+cancelled, so the checkout remains available. Run history is pruned
+separately, to the 20 most recent runs. Use a path dedicated to Ralphie; see
 [Safety](safety.md) for the destructive workspace contract.

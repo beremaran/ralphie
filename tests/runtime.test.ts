@@ -18,7 +18,6 @@ describe("runtime factory", () => {
     test("assembles the issue-mode services without starting a session", () => {
         const runtime = makeLiveRuntime({
             progress: makeTestProgressRecorder([]),
-            runEventLog: { append: () => {}, close: () => {} },
             layout: testLayout(),
         });
 
@@ -40,7 +39,6 @@ describe("runtime factory", () => {
         const spawned: string[] = [];
         const runtime = makeLiveRuntime({
             progress: makeTestProgressRecorder([]),
-            runEventLog: { append: () => {}, close: () => {} },
             layout: testLayout(),
             commandRunner: {
                 run: async (command) => {
@@ -84,7 +82,6 @@ describe("runtime factory", () => {
         };
         const runtime = makeLiveRuntime({
             progress: makeTestProgressRecorder([]),
-            runEventLog: { append: () => {}, close: () => {} },
             layout: testLayout(),
             commandRunner: {
                 run: async (command, args, options) => {

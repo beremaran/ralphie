@@ -23,7 +23,11 @@ issueArtifactStoreContract({
     name: "durable",
     loadSaved: async (state) => {
         const workspace = await mkdtemp(join(tmpdir(), "ralphie-artifacts-"));
-        const layout = makeRunLayout(workspace, "contract-run");
+        const layout = makeRunLayout(
+            workspace,
+            "contract-run",
+            join(workspace, "runs"),
+        );
         const path = layout.issueArtifactsPath(42);
         await mkdir(join(path, ".."), { recursive: true });
         await writeFile(path, JSON.stringify(state));
@@ -51,7 +55,11 @@ issueArtifactStoreContract({
             { repository: "owner/repo" },
             {
                 fileSystem: nodeIssueArtifactFileSystem,
-                layout: makeRunLayout(workspace, "contract-run"),
+                layout: makeRunLayout(
+                    workspace,
+                    "contract-run",
+                    join(workspace, "runs"),
+                ),
                 ids: countingIds("temp"),
             },
         );

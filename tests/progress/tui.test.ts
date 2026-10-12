@@ -24,6 +24,52 @@ const textFragment = (text: string, done = false): SessionEvent => ({
 const FIXED_NOW = () => new Date("2026-09-11T00:00:00.000Z");
 
 describe("OpenTUI progress coordinator", () => {
+    test("logs session events and leaves a summary with the log path on exit", async () => {
+        const setup = await createTestRenderer({ width: 80, height: 20 });
+        const logged: unknown[] = [];
+        let written = "";
+        const coordinator = makeProgressCoordinator({
+            mode: "interactive",
+            colors: false,
+            runId: "tui-run",
+            now: FIXED_NOW,
+            createRenderer: async () => setup.renderer,
+            write: (text) => {
+                written += text;
+            },
+            eventLog: {
+                append: (event) => logged.push(event),
+                appendSessionEvent: (record) => logged.push(record),
+                close: () => {},
+            },
+            eventLogPath: "/state/ralphie/runs/tui-run/events.jsonl",
+        });
+        await coordinator.ready;
+        coordinator.sessionListener(textFragment("Reading.", true), context);
+        await coordinator.progress.emit({
+            stage: "run",
+            status: "succeeded",
+            message: "Run completed: 1 completed.",
+        });
+        expect(written).toBe("");
+        await coordinator.dispose();
+
+        expect(logged).toContainEqual({
+            type: "session_event",
+            sessionID: "tui-session",
+            directory: "/workspace/owner/repository",
+            harness: "pi",
+            title: "Implement login",
+            event: textFragment("Reading.", true),
+        });
+        expect(written).toContain(
+            "Ralphie run tui-run: Run completed: 1 completed.",
+        );
+        expect(written).toContain(
+            "Run log: /state/ralphie/runs/tui-run/events.jsonl",
+        );
+    });
+
     test("renders the transcript, tool activity, and status in one frame", async () => {
         const setup = await createTestRenderer({ width: 80, height: 20 });
         const coordinator = makeProgressCoordinator({

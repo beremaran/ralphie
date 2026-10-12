@@ -5,6 +5,23 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+### Changed
+
+- Run history moved out of the workspace to
+  `$XDG_STATE_HOME/ralphie/runs/<run-id>/` (default `~/.local/state`), so
+  removing the workspace no longer deletes earlier runs' state, event logs
+  and hand-off patches. Ralphie keeps the 20 most recent runs and prunes older
+  ones when a run starts.
+- `events.jsonl` now records every session event as a `session_event` record
+  in every output mode, and keeps logging until the process exits instead of
+  stopping before workspace cleanup.
+
+### Added
+
+- When the interactive view closes, Ralphie prints a summary to stderr: the
+  run outcome, each handed-off or failed issue with its message, and the path
+  of the run log.
+
 ### Fixed
 
 - Read-only sessions (reviewers, verifiers, triage) no longer claim there is

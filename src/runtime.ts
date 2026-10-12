@@ -75,12 +75,7 @@ import {
     type SessionEventListener,
 } from "./harness/ports.ts";
 import { type ProgressReporterService } from "./progress/ports.ts";
-import {
-    type Clock,
-    type IdGenerator,
-    type RunEventLog,
-    type RunLayout,
-} from "./run/ports.ts";
+import { type Clock, type IdGenerator, type RunLayout } from "./run/ports.ts";
 import { RunStateStoreLive } from "./run/adapters/state.ts";
 import { type RunStateStoreService } from "./run/ports.ts";
 import { makeIdGenerator, systemClock } from "./run/adapters/env.ts";
@@ -118,7 +113,6 @@ export type RalphieRuntime = {
     /** Runs every agent session through the configured harness CLIs. */
     readonly harness: HarnessService;
     readonly progress: ProgressReporterService;
-    readonly runEventLog: RunEventLog;
     readonly runStateStore: RunStateStoreService;
     readonly layout: RunLayout;
     readonly clock: Clock;
@@ -134,7 +128,6 @@ export type SkillInjectionSettings = {
 
 export type RuntimeOverrides = {
     readonly progress: ProgressReporterService;
-    readonly runEventLog: RunEventLog;
     readonly layout: RunLayout;
     /** Receives the events of harness sessions; defaults to discarding them. */
     readonly sessionListener?: SessionEventListener;
@@ -164,7 +157,6 @@ export const makeHarnessAdapters = (
 /** Assemble the small object graph for one run. */
 export const makeLiveRuntime = ({
     progress,
-    runEventLog,
     layout,
     sessionListener = () => {},
     skills,
@@ -275,7 +267,6 @@ export const makeLiveRuntime = ({
         handOffRouter,
         harness,
         progress,
-        runEventLog,
         runStateStore,
         layout,
         clock,

@@ -33,6 +33,19 @@ Ralphie's own instructions layered on top of an unmodified vendored skill,
 where Ralphie's contract departs from the skill's literal text.
 _Avoid_: Patch, fork
 
+### Runs
+
+**Workspace**:
+The disposable directory holding the repository checkouts a run works in.
+Ralphie deletes it before a run and after a successful one.
+_Avoid_: Run directory, state directory
+
+**Run history**:
+The record Ralphie keeps of its recent runs outside the workspace: each run's
+state, its event log with every session's transcript, and its hand-off
+diagnostics. Deleting the workspace never touches it.
+_Avoid_: Run artifacts, logs
+
 ### Issues
 
 **Agent-ready issue**:
