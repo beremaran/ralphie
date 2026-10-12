@@ -199,7 +199,13 @@ export type HarnessFailureKind =
     /** The harness itself reported an error. */
     | "harness"
     /** The structured result stayed invalid after every correction. */
-    | "invalid_result";
+    | "invalid_result"
+    /**
+     * The session reported that it could not read the checkout at all, so
+     * any decision it made would be blind. The harness or its configuration
+     * needs fixing; it says nothing about the issue.
+     */
+    | "checkout_unreadable";
 
 export type HarnessFailure = {
     readonly kind: HarnessFailureKind;

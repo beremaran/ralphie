@@ -19,10 +19,27 @@ export enum IssueExecutionOutcomeKind {
     Completed = "completed",
     HandOff = "hand-off",
     Skipped = "skipped",
-    /** The environment (limit, outage, expired login, rejected model) stopped the issue. */
+    /**
+     * The environment (limit, outage, expired login, rejected model, a session
+     * that could not read the checkout) stopped the issue.
+     */
     Deferred = "deferred",
     Failed = "failed",
 }
+
+/** What halted a run; every one is a halting harness failure kind. */
+export const HALT_CAUSES = [
+    "transient",
+    "auth",
+    "model",
+    "checkout_unreadable",
+] as const;
+
+export type HaltCause = (typeof HALT_CAUSES)[number];
+
+/** The halt cause of a halting failure kind; limits and outages are `transient`. */
+export const haltCauseFor = (kind: string): HaltCause =>
+    HALT_CAUSES.find((cause) => cause === kind) ?? "transient";
 
 export type IssueExecutionOutcome =
     | {
@@ -73,7 +90,7 @@ export type IssueExecutionOutcome =
           readonly kind: IssueExecutionOutcomeKind.Deferred;
           /** Why the run halted, naming the failure and any reset time. */
           readonly reason: string;
-          readonly cause: "transient" | "auth" | "model";
+          readonly cause: HaltCause;
           readonly resetHint?: string;
       }
     | {

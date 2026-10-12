@@ -69,6 +69,13 @@ harnessAdapterContract({
                 absent: ["--sandbox"],
             },
         },
+        readOnlyReading: {
+            via: "its shell, inside the read-only sandbox",
+            check: {
+                present: [["--sandbox", "read-only"]],
+                absent: ["--disable", "shell_tool"],
+            },
+        },
         model: (model) => ({ present: [["--model", model]] }),
         effort: (effort) => ({
             present: [["-c", `model_reasoning_effort="${effort}"`]],

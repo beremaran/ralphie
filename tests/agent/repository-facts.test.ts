@@ -4,6 +4,8 @@ import { provideRepositoryFacts } from "../../src/agent/repository-facts.ts";
 import {
     buildHandOffVerificationPrompt,
     buildResolutionVerificationPrompt,
+    buildSpecReviewPrompt,
+    buildStandardsReviewPrompt,
     buildTriagePrompt,
 } from "../../src/agent/prompts.ts";
 import { makeGitRepositoryFactsService } from "../../src/git/adapters/repository-facts.ts";
@@ -12,6 +14,13 @@ import type {
     SessionRequest,
 } from "../../src/harness/ports.ts";
 import { makeGitFixture } from "../shared/git-fixture.ts";
+
+/**
+ * What a read-only session can inspect with differs by harness (Claude Code
+ * has file tools, Codex only a sandboxed shell), so no read-only prompt may
+ * name either or deny the session one.
+ */
+const NAMES_TOOLS = /no shell|file tools|cannot run|have no shell/i;
 
 const request = (overrides: Partial<SessionRequest>): SessionRequest => ({
     role: "resolution-verifier",
@@ -47,7 +56,7 @@ describe("provideRepositoryFacts", () => {
         await wrapped.run(request({ resumeSessionID: "earlier" }));
         expect(prompts[0]).toContain("<repository-facts>");
         expect(prompts[0]).toContain("FACTS-HERE");
-        expect(prompts[0]).toContain("You have no shell");
+        expect(prompts[0]).not.toMatch(NAMES_TOOLS);
         expect(prompts[1]).toBe("PROMPT");
         expect(prompts[2]).toBe("PROMPT");
     });
@@ -71,7 +80,7 @@ describe("git repository facts adapter", () => {
     });
 });
 
-describe("read-only prompts state that there is no shell", () => {
+describe("read-only prompts say read-only without naming tools", () => {
     const base = {
         issue: {
             number: 7,
@@ -83,7 +92,16 @@ describe("read-only prompts state that there is no shell", () => {
         repositoryPath: "/work/repo",
         targetBranch: "main",
     };
+    const review = {
+        ...base,
+        fixedPoint: "a".repeat(40),
+        candidateSha: "b".repeat(40),
+        rangeDiff: "diff",
+        commitSubjects: ["Change"],
+    };
     const prompts: ReadonlyArray<readonly [string, string]> = [
+        ["standards reviewer", buildStandardsReviewPrompt(review)],
+        ["spec reviewer", buildSpecReviewPrompt(review)],
         ["hand-off verifier", buildHandOffVerificationPrompt(base)],
         ["resolution verifier", buildResolutionVerificationPrompt(base)],
         [
@@ -104,8 +122,8 @@ describe("read-only prompts state that there is no shell", () => {
     ];
     for (const [name, prompt] of prompts) {
         test(name, () => {
-            expect(prompt).toContain("NO SHELL");
-            expect(prompt).toContain("<repository-facts>");
+            expect(prompt).toMatch(/read-only/i);
+            expect(prompt).not.toMatch(NAMES_TOOLS);
             expect(prompt).not.toContain("git ls-files when");
         });
     }

@@ -69,10 +69,14 @@ bunx @beremaran/ralphie owner/repository \
 ## Agent and mutation boundaries
 
 Agent sessions run as headless harness CLI invocations rooted at the
-repository checkout. Read-only roles run in the harness's read-only mode
-(Claude Code plan mode limited to the Read, Glob and Grep tools, so there is
-no shell: reviewers cannot run `git diff`, and Ralphie puts the diff in their
-prompt instead); the `implementer` and `fixer` run under their
+repository checkout. Read-only roles run in the harness's read-only mode, which
+always lets them read the whole checkout but not change it: Claude Code plan
+mode limited to the Read, Glob and Grep tools, Codex's shell inside its
+read-only sandbox, pi limited to its read, grep, find and ls tools, and
+OpenCode's `plan` agent. Their prompts say only that the session is read-only
+and name no tools, since what a session reads with differs by harness. Not
+every read-only mode can run Git, so Ralphie puts the diff and the repository
+facts in the prompt. The `implementer` and `fixer` run under their
 [approval mode](#approval-modes) and may edit the checkout. Post-task
 verification fails the task when the checkout's branch or head moved anyway.
 Structured decisions are returned as a result validated against the canonical

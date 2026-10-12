@@ -5,6 +5,18 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Read-only sessions (reviewers, verifiers, triage) no longer claim there is
+  no shell or tell the model to use "file tools". On Codex, whose only way to
+  read files is its sandboxed shell, that left reviews and verifications blind,
+  and they handed issues off to `needs-info` asking for file access. Prompts
+  now say only that the session is read-only.
+- A session that cannot read the checkout now reports `checkoutUnreadable` in
+  its structured result, and the run halts with exit code `1` and a `deferred`
+  outcome with cause `checkout_unreadable` instead of handing the issue off.
+  Labels and comments stay unchanged.
+
 ## [0.4.0] - 2026-10-12
 
 ### Added

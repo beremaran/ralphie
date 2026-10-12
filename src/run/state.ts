@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 import { HARNESS_ROLES } from "../harness/ports.ts";
-import { IssueExecutionOutcomeKind } from "../issues/app/execution-model.ts";
+import {
+    HALT_CAUSES,
+    IssueExecutionOutcomeKind,
+} from "../issues/app/execution-model.ts";
 import {
     HandOffReason,
     nonBlankStringSchema,
@@ -93,7 +96,7 @@ const currentOutcomeSchema = z.union([
     z.object({
         kind: z.literal(IssueExecutionOutcomeKind.Deferred),
         reason: z.string().min(1),
-        cause: z.enum(["transient", "auth", "model"]),
+        cause: z.enum(HALT_CAUSES),
         resetHint: z.string().min(1).optional(),
     }),
     z.object({

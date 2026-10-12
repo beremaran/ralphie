@@ -19,6 +19,10 @@ nothing on GitHub changes, no later issue starts, and the process exits `75`
 exits `1`: an unknown or unavailable model needs a configuration correction,
 not a later retry with the same settings. Model errors during AFK triage
 propagate immediately before any decision is applied to the affected issue.
+A session that reports it cannot read the checkout (`checkout_unreadable`)
+halts the same way and also exits `1`. Before this, a blind review or
+verification handed issues off as `missing_information`, asking the reporter
+for file access only the operator could fix.
 Every other failure still ends in a hand-off.
 
 This adds a third way a run can end, beyond success and hand-off, so anything

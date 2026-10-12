@@ -175,7 +175,8 @@ const triageOne = async (
     } catch (error) {
         if (
             dependencies.signal?.aborted === true ||
-            sessionFailureKind(error) === "model"
+            sessionFailureKind(error) === "model" ||
+            sessionFailureKind(error) === "checkout_unreadable"
         )
             throw error;
         if (!(error instanceof RalphieError)) throw error;

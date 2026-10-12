@@ -42,6 +42,10 @@ harnessAdapterContract({
         },
         // The contract passes model and effort together, and effort is the
         // model variant suffix (`model#effort`), so both checks see one flag.
+        readOnlyReading: {
+            via: "the plan agent's read and search tools",
+            check: { present: [["--agent", "plan"]] },
+        },
         model: (model) => ({ present: [["--model", `${model}#high`]] }),
         effort: (effort) => ({
             present: [["--model", `some-model#${effort}`]],

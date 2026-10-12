@@ -22,6 +22,12 @@ The purpose a session serves in the workflow, such as implementer or reviewer.
 Each role is assigned a harness.
 _Avoid_: Agent, profile, stage
 
+**Read-only session**:
+A session whose role only inspects the checkout, such as a review or a
+verification, and makes no changes to it. It can always read the whole
+checkout; what it cannot do is change it.
+_Avoid_: No-shell session, sandboxed session
+
 **Skill overlay**:
 Ralphie's own instructions layered on top of an unmodified vendored skill,
 where Ralphie's contract departs from the skill's literal text.
