@@ -159,7 +159,9 @@ export const makeGitIssueOperationsService = (
             ["write-tree"],
             "Failed to capture the staged issue tree",
         );
-        const commitArgs = ["commit", "-m", message.subject];
+        // The verification gate already ran the pre-commit hook on this
+        // exact tree, where a failure can still be repaired.
+        const commitArgs = ["commit", "--no-verify", "-m", message.subject];
         if (message.body !== undefined) commitArgs.push("-m", message.body);
         await git(commitArgs, "Failed to commit the staged issue changes");
         const sha = await git(

@@ -114,16 +114,21 @@ flowchart TD
    from comment trimming, with the body and other comments as background.
    Without a brief the issue body is the contract.
 3. Stage every change deterministically and capture the exact staged diff.
-4. Run the configured deterministic verification commands, when any. If a
+4. Run deterministic verification: the checkout's pre-commit hook, when it
+   has an executable one (honouring `core.hooksPath`), then the configured
+   `verify` commands, when any. A hook that reformats and restages files
+   changes the tree the rest of the gate verifies. If the hook or a
    command exits non-zero, resume the implementer's session with
    `/diagnosing-bugs` and the bounded output, then restage and retry up to
    `limits.verificationFixes` times (default five). See
    [Fix sessions](#fix-sessions). If the commands still fail after the last
    repair, the issue is not retried: it ends in a `ready-for-human` hand-off
    with reason `implementation_exhausted` (see [Hand-offs](#hand-offs)).
-5. After verification passes or is skipped (no `verify` commands configured),
-   create a local candidate commit on top of the checkpoint. Candidate commits
-   are never pushed.
+5. After verification passes or is skipped (no pre-commit hook and no `verify`
+   commands), create a local candidate commit on top of the checkpoint.
+   Candidate commits are never pushed. Ralphie's commits skip the
+   repository's commit hooks, because the gate already ran the pre-commit
+   hook on the same tree.
 6. Run the review gate: a standards reviewer and a spec reviewer start in
    parallel as read-only sessions on the checkpoint-to-candidate range, using
    the vendored `/code-review` axes. Reviewers cannot run Git (see
@@ -243,7 +248,7 @@ sequenceDiagram
 
     alt Changes present
         loop Until approved or review rounds exhausted
-            R->>G: Run configured verification commands (when any)
+            R->>G: Run pre-commit hook and verify commands (when any)
             opt Verification command fails and repair budget remains
                 R->>P: Resume implementer with /diagnosing-bugs
                 P-->>R: Update the checkout
