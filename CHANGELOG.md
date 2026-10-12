@@ -5,6 +5,8 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-10-12
+
 ### Changed
 
 - Run history moved out of the workspace to
@@ -941,7 +943,8 @@ describe history, not the current tool.
 - Prevent no-change agent runs from being silently skipped without proving
   whether the issue is already resolved.
 
-[Unreleased]: https://github.com/beremaran/ralphie/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/beremaran/ralphie/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/beremaran/ralphie/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/beremaran/ralphie/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/beremaran/ralphie/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/beremaran/ralphie/compare/v0.2.2...v0.2.3
