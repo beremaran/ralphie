@@ -148,13 +148,12 @@ export const makeCandidateReview = ({
             progress,
             input,
             "verification",
-            commands.length === 0
-                ? "Skipping deterministic verification (no verify commands configured)..."
-                : "Running deterministic verification...",
+            "Running deterministic verification...",
             () => verification.verify(input.context.repositoryPath, commands),
-            commands.length === 0
-                ? "Deterministic verification skipped."
-                : "Deterministic verification passed.",
+            (evidence) =>
+                evidence.commands.length === 0
+                    ? "Deterministic verification skipped (no pre-commit hook or verify commands)."
+                    : "Deterministic verification passed.",
         );
     };
 

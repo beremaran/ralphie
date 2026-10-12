@@ -5,6 +5,16 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A repository's pre-commit hook (for example husky with lint-staged, a
+  typecheck and tests) no longer rejects Ralphie's commit and hands the issue
+  off with no repair attempt. Deterministic verification now runs the hook
+  first, so its failure goes to the fixer like a failing `verify` command,
+  and the files it formats are verified as restaged. Ralphie's commits then
+  skip the hooks with `--no-verify`, because the hook already passed on that
+  exact tree.
+
 ## [0.5.0] - 2026-10-12
 
 ### Changed

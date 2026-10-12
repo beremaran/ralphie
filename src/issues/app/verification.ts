@@ -88,6 +88,16 @@ export class VerificationCommandError extends RalphieError {
     }
 }
 
+/** How the repository's own pre-commit hook appears in verification evidence. */
+export const PRE_COMMIT_HOOK_COMMAND = "git hook run pre-commit";
+
+/**
+ * Exit 0 when the checkout has an executable pre-commit hook, honouring
+ * `core.hooksPath`; Git itself skips a non-executable hook.
+ */
+const PRE_COMMIT_HOOK_PRESENT =
+    'test -x "$(git rev-parse --git-path hooks/pre-commit)"';
+
 export type IssueVerificationService = {
     readonly verify: (
         repositoryPath: string,
@@ -122,27 +132,78 @@ export const makeIssueVerificationService = (
         return result.stdout;
     };
 
+    const runCommand = async (
+        repositoryPath: string,
+        command: string,
+        args: ReadonlyArray<string>,
+        label: string,
+        signal?: AbortSignal,
+    ) => {
+        signal?.throwIfAborted();
+        const result = await runner.run(command, [...args], {
+            cwd: repositoryPath,
+            trimStdout: false,
+            timeoutMs: VERIFICATION_COMMAND_TIMEOUT_MS,
+            ...(signal === undefined ? {} : { signal }),
+        });
+        return {
+            command: label,
+            exitCode: result.exitCode,
+            stdout: bounded(result.stdout),
+            stderr: bounded(result.stderr),
+        };
+    };
+
+    /**
+     * Run the repository's pre-commit hook as the first gate command, since
+     * Ralphie's commits skip it. A hook may restage what it formats, so the
+     * tree it leaves behind is the tree the rest of the gate verifies; a
+     * failing hook goes to the fixer like any failing command.
+     */
+    const runPreCommitHook = async (
+        repositoryPath: string,
+        signal?: AbortSignal,
+    ): Promise<VerificationEvidence | undefined> => {
+        const present = await runner.run(
+            "/bin/sh",
+            ["-c", PRE_COMMIT_HOOK_PRESENT],
+            {
+                cwd: repositoryPath,
+                ...(signal === undefined ? {} : { signal }),
+            },
+        );
+        if (present.exitCode !== 0) return undefined;
+        const evidence = await runCommand(
+            repositoryPath,
+            "git",
+            ["hook", "run", "pre-commit"],
+            PRE_COMMIT_HOOK_COMMAND,
+            signal,
+        );
+        const tree = await stagedTreeSha(repositoryPath, signal);
+        const result = { stagedTreeSha: tree, commands: [evidence] };
+        if (evidence.exitCode !== 0) throw new VerificationCommandError(result);
+        return result;
+    };
+
     return {
         stagedTreeSha,
         verify: async (repositoryPath, commands, signal) => {
-            const tree = await stagedTreeSha(repositoryPath, signal);
-            const results = [];
+            const hook = await runPreCommitHook(repositoryPath, signal);
+            const tree =
+                hook?.stagedTreeSha ??
+                (await stagedTreeSha(repositoryPath, signal));
+            const results = [...(hook?.commands ?? [])];
             for (const command of commands) {
-                signal?.throwIfAborted();
-                const result = await runner.run("/bin/sh", ["-c", command], {
-                    cwd: repositoryPath,
-                    trimStdout: false,
-                    timeoutMs: VERIFICATION_COMMAND_TIMEOUT_MS,
-                    ...(signal === undefined ? {} : { signal }),
-                });
-                const evidence = {
+                const evidence = await runCommand(
+                    repositoryPath,
+                    "/bin/sh",
+                    ["-c", command],
                     command,
-                    exitCode: result.exitCode,
-                    stdout: bounded(result.stdout),
-                    stderr: bounded(result.stderr),
-                };
+                    signal,
+                );
                 results.push(evidence);
-                if (result.exitCode !== 0) {
+                if (evidence.exitCode !== 0) {
                     await failVerificationWithoutTreeDrift(
                         stagedTreeSha,
                         repositoryPath,

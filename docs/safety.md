@@ -101,14 +101,18 @@ change that selects a project license fails closed unless that exact license
 is authorized by the issue text, deferring to a maintainer decision instead of
 silently establishing policy.
 
-Verification is opt-in: Ralphie runs only the commands listed under
-`repos."owner/repo".verify`, and when none are listed the gate is skipped and review
-proceeds on the staged diff. Configured commands run against the staged tree
+Verification runs the checkout's executable pre-commit hook, if any, then the
+commands listed under `repos."owner/repo".verify`; with neither, the gate is
+skipped and review proceeds on the staged diff. A passing hook may restage
+the files it formats, and the gate verifies the tree it leaves. Ralphie's own
+commits use `--no-verify`, so the pre-commit hook runs once, in the gate,
+where its failure can be repaired; `commit-msg` hooks do not run. Configured
+commands run against the staged tree
 and their evidence is
-bound to that tree before review or commit. A non-zero command exit is treated
+bound to that tree before review or commit. A non-zero hook or command exit is treated
 as actionable implementation feedback: the fix session (the implementer's, resumed) receives bounded
 failure evidence, and Ralphie restages and retries up to `limits.verificationFixes` times.
-Staged-tree mutation and exhausted repair remain
+A `verify` command changing the staged tree and exhausted repair remain
 hard safety stops. The direct-push path never uses force. See
 [Workflows](workflows.md) for the complete implementation and delivery sequence,
 and [Operations and recovery](operations-and-recovery.md) for what remains
@@ -181,10 +185,10 @@ deadline so a hung process fails loudly instead of stalling an issue run:
 - **Sessions** are bounded by `limits.sessionTimeoutMinutes`, described above.
 - **Ralphie-owned commands** (git and `gh` operations against the repository,
   workspace preparation, authentication checks) default to a 10-minute timeout.
-- **Verification commands** (`verify`) run under a 30-minute timeout
-  because they execute the repository's full gate; they are the deliberate
-  exception to the shorter defaults. When no command is configured, no
-  verification process runs.
+- **Verification commands** (the pre-commit hook and `verify`) each run
+  under a 30-minute timeout because they execute the repository's full gate;
+  they are the deliberate exception to the shorter defaults. With no hook and
+  no command configured, no verification process runs.
 
 A timed-out command is killed (including its process tree) and reported as
 `CommandTimeoutError` with the deadline and command in the message. These

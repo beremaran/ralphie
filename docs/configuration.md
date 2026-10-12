@@ -238,7 +238,7 @@ All limits are positive; counts are integers.
 | --- | --- | --- |
 | `limits.implementationAttempts` | `3` | Implementation attempts allowed when sessions leave an unresolved empty diff or an implementer session times out. After the last attempt the issue is handed off `ready-for-human`. |
 | `limits.reviewRounds` | `5` | Review rounds before an `implementation_exhausted` hand-off. At most `20`. |
-| `limits.verificationFixes` | `5` | Repair attempts allowed after a failing `verify` command. |
+| `limits.verificationFixes` | `5` | Repair attempts allowed after a failing pre-commit hook or `verify` command. |
 | `limits.sessionTimeoutMinutes.edit` | `60` | Wall-clock limit of one session in an editing role. Exceeding it kills the session's process group and counts as a failed attempt. |
 | `limits.sessionTimeoutMinutes.readOnly` | `15` | The same limit for read-only roles. |
 | `limits.maxBudgetUsd` | none | Spend cap in US dollars for each session. Only Claude Code enforces it; Codex, pi and OpenCode ignore it, and startup warns for every assigned harness that cannot. |
@@ -252,7 +252,7 @@ only) plus two keys that exist only here:
 | Key | Default | Description |
 | --- | --- | --- |
 | `branch` | `main`, otherwise `master` | Base branch that verified work is pushed to directly. |
-| `verify` | `[]` | Deterministic gate commands run in order after changes are staged, each under a 30-minute deadline. When empty, the gate is skipped and review proceeds on the staged diff alone. |
+| `verify` | `[]` | Deterministic gate commands run in order after changes are staged (after the checkout's pre-commit hook, if any), each under a 30-minute deadline. With no commands and no hook, the gate is skipped and review proceeds on the staged diff alone. |
 
 ## Removed flags
 

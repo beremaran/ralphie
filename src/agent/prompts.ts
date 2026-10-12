@@ -153,7 +153,7 @@ const verificationBlock = (verification?: VerificationEvidence): string => {
     }
     if (verification.commands.length === 0) {
         return (
-            "<trusted-verification-evidence>No --verify-command was configured; " +
+            "<trusted-verification-evidence>The checkout has no pre-commit hook and no verify command was configured; " +
             "the deterministic gate was skipped and the staged tree binding still applies." +
             "</trusted-verification-evidence>"
         );

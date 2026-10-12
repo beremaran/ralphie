@@ -60,7 +60,11 @@ export type GitIssueOperationsService = {
     readonly readStagedBinaryDiff: (repositoryPath: string) => Promise<string>;
     /** Check whether the index contains any staged changes. */
     readonly hasStagedChanges: (repositoryPath: string) => Promise<boolean>;
-    /** Commit the validated generated message and verify the staged tree. */
+    /**
+     * Commit the validated generated message and verify the staged tree.
+     * Repository commit hooks are skipped: verification runs the pre-commit
+     * hook beforehand, on the same tree.
+     */
     readonly commit: (
         repositoryPath: string,
         message: CommitMessageDecision,

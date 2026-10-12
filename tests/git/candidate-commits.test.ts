@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { makeGitIssueOperationsService } from "../../src/git/adapters/issue-operations.ts";
@@ -55,5 +55,26 @@ describe("candidate commits against a real repository", () => {
         expect(await git(path, "diff", "--cached", "--name-only")).toBe(
             "a.txt\nb.txt\nbase.txt",
         );
+    });
+
+    test("commits skip the pre-commit hook verification already ran", async () => {
+        fixture = await makeGitFixture();
+        const path = fixture.repositoryPath;
+        await mkdir(join(path, ".hooks"));
+        await writeFile(
+            join(path, ".hooks", "pre-commit"),
+            "#!/bin/sh\nexit 1\n",
+        );
+        await chmod(join(path, ".hooks", "pre-commit"), 0o755);
+        await git(path, "config", "core.hooksPath", ".hooks");
+        await writeFile(join(path, ".git", "info", "exclude"), ".hooks\n");
+        await git(path, "add", "--all");
+        const service = makeGitIssueOperationsService(CommandRunnerLive);
+
+        const candidate = await service.commitCandidate(path, {
+            subject: "Candidate",
+        });
+
+        expect(await git(path, "rev-parse", "HEAD")).toBe(candidate.sha);
     });
 });
