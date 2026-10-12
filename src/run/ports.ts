@@ -1,3 +1,4 @@
+import type { SessionEvent } from "../harness/ports.ts";
 import type { ProgressEvent } from "../progress/ports.ts";
 import type { RunState } from "./state.ts";
 
@@ -6,15 +7,26 @@ export type RunStateStoreService = {
     readonly save: (path: string, state: RunState) => Promise<void>;
 };
 
+/** One session event as recorded in the run log and JSON Lines output. */
+export type SessionEventRecord = {
+    readonly type: "session_event";
+    readonly sessionID: string;
+    readonly directory: string;
+    readonly harness: string;
+    readonly title?: string;
+    readonly event: SessionEvent;
+};
+
 /**
- * Append-only audit of run progress events (`events.jsonl`).
- *
- * The run that owns the workspace also owns this sink: it closes the log
- * before deleting the workspace so post-cleanup events cannot recreate it.
+ * Append-only audit of a run (`events.jsonl`): its progress events and the
+ * transcript of every session, in the order they happened. It lives in run
+ * history, outside the workspace, so it outlives workspace cleanup.
  */
 export type RunEventLog = {
-    /** Append one event; a no-op after {@link RunEventLog.close}. */
+    /** Append one progress event; a no-op after {@link RunEventLog.close}. */
     readonly append: (event: ProgressEvent) => void;
+    /** Append one session event; a no-op after {@link RunEventLog.close}. */
+    readonly appendSessionEvent: (record: SessionEventRecord) => void;
     /** Stop persisting; later appends are ignored. */
     readonly close: () => void;
 };
@@ -49,7 +61,9 @@ export type IdGenerator = {
 export type RunLayout = {
     /** Expanded workspace root. */
     readonly workspaceRoot: string;
-    /** `<workspaceRoot>/.ralphie/runs/<runId>` */
+    /** Run history, outside the workspace; one directory per run. */
+    readonly runsDirectory: string;
+    /** `<runsDirectory>/<runId>` */
     readonly runRoot: string;
     readonly statePath: string;
     readonly eventLogPath: string;

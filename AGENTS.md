@@ -47,7 +47,7 @@ Sessions run Matt Pocock's skills from the pinned, hand-edit-forbidden copy in `
 
 The progress UI (`src/progress/adapters/`) has an OpenTUI interactive adapter (`tui.ts`, with an issue sidebar, transcripts, pause/stop controls; it renders only harness-neutral session events) plus plain and JSON Lines adapters behind `progress/ports.ts`.
 
-Run state and recovery artifacts live under the workspace's `.ralphie/` directory. Agent config and credentials are never stored there; each harness CLI keeps its own login and credentials, and the `harnesses`/`roles` config keys choose the harness, model and effort per role.
+Run state, the event log (with session transcripts) and recovery artifacts live in run history at `$XDG_STATE_HOME/ralphie/runs/<run-id>/` (default `~/.local/state`), outside the workspace, pruned to the last 20 runs. Agent config and credentials are never stored there; each harness CLI keeps its own login and credentials, and the `harnesses`/`roles` config keys choose the harness, model and effort per role.
 
 ## Testing conventions
 

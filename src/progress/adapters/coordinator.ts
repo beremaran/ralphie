@@ -9,7 +9,7 @@ import {
     makeProgressReporter,
     type ProgressRendererOptions,
 } from "./progress.ts";
-import { makePlainTranscript } from "./plain-transcript.ts";
+import { makePlainTranscript, sessionEventRecord } from "./plain-transcript.ts";
 import { makeTuiProgressCoordinator } from "./tui.ts";
 
 /**
@@ -77,12 +77,31 @@ const makePlainCoordinator = (
     };
 };
 
+/** Record every session event in the run log, whatever the display mode. */
+const withSessionLog = (
+    coordinator: ProgressCoordinator,
+    options: ProgressCoordinatorOptions,
+): ProgressCoordinator => {
+    const { eventLog } = options;
+    if (eventLog === undefined) return coordinator;
+    return {
+        ...coordinator,
+        sessionListener: (event, context) => {
+            eventLog.appendSessionEvent(sessionEventRecord(event, context));
+            coordinator.sessionListener(event, context);
+        },
+    };
+};
+
 /** Construct the ordered progress and session presentation services for a run. */
 export const makeProgressCoordinator = (
     options: ProgressCoordinatorOptions,
 ): ProgressCoordinator =>
-    options.mode === "interactive"
-        ? makeTuiProgressCoordinator(options)
-        : makePlainCoordinator(options);
+    withSessionLog(
+        options.mode === "interactive"
+            ? makeTuiProgressCoordinator(options)
+            : makePlainCoordinator(options),
+        options,
+    );
 
 export type { ProgressRenderMode };

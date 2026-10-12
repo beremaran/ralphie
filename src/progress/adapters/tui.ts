@@ -27,6 +27,7 @@ import {
     type DisplayQueueStatus,
     type DisplayState,
 } from "./display-state.ts";
+import { exitSummary } from "./exit-summary.ts";
 import { toolTarget } from "./tool-line.ts";
 import type {
     ProgressCoordinator,
@@ -761,6 +762,19 @@ export const makeTuiProgressCoordinator = (
         }
     };
 
+    let runMessage: string | undefined;
+    const issueMessages = new Map<number, string>();
+
+    /** Keep what the exit summary needs once the view is gone. */
+    const rememberOutcome = (update: ProgressUpdate): void => {
+        if (update.stage === "run" && update.status !== "started") {
+            runMessage = update.message;
+        }
+        if (update.stage === "issue-execution" && update.issue !== undefined) {
+            issueMessages.set(update.issue.number, update.message);
+        }
+    };
+
     const persist = (update: ProgressUpdate): void => {
         if (eventLog === undefined) return;
         const event: ProgressEvent = {
@@ -1043,6 +1057,7 @@ export const makeTuiProgressCoordinator = (
         emit: async (update) => {
             if (disposed) return;
             persist(update);
+            rememberOutcome(update);
             handleProgress(update);
         },
     };
@@ -1062,8 +1077,21 @@ export const makeTuiProgressCoordinator = (
             disposed = true;
             if (timer !== undefined) clearInterval(timer);
             await readyPromise.catch(() => undefined);
+            const shown = ui !== undefined;
             ui?.renderer.destroy();
             ui = undefined;
+            if (!shown) return;
+            options.write?.(
+                exitSummary({
+                    runId,
+                    ...(runMessage === undefined ? {} : { runMessage }),
+                    queue: state.queue,
+                    issueMessages,
+                    ...(options.eventLogPath === undefined
+                        ? {}
+                        : { eventLogPath: options.eventLogPath }),
+                }),
+            );
         },
     };
 };

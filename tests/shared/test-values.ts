@@ -22,4 +22,4 @@ export const countingIds = (prefix = "id"): IdGenerator => {
 export const testLayout = (
     workspace = "/tmp/ralphie",
     runId = "test-run",
-): RunLayout => makeRunLayout(workspace, runId);
+): RunLayout => makeRunLayout(workspace, runId, `${workspace}/.runs`);

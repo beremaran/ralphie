@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { dirname, join } from "node:path";
 
 import { runCli } from "../src/cli.ts";
 import { HELP_TEXT, parseCliArgs, runCommand } from "../src/command.ts";
@@ -245,6 +246,9 @@ roles:
             const error = await runCommand(
                 ["owner/repository", "--config", config],
                 {
+                    environment: {
+                        XDG_STATE_HOME: join(dirname(config), "state"),
+                    },
                     factories: recordingFactories(() => {}, {
                         runWorkflow: async () => {
                             throw failure;

@@ -160,6 +160,8 @@ const runNoninteractiveCase = async (
             output: capture,
             factories,
             signal: abortController.signal,
+            environment: { XDG_STATE_HOME: join(workspace, "state") },
+            homeDirectory: workspace,
         } satisfies RunCommandInput);
     } catch (caught) {
         error = caught;

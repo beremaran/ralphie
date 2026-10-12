@@ -645,7 +645,6 @@ export const workflow = async (
         clock,
         layout,
         progress,
-        runEventLog,
         runStateStore: stateStore,
         workspace: workspaceService,
         githubConnection,
@@ -1387,10 +1386,6 @@ export const workflow = async (
             });
             throw error;
         }
-        // The audit log lives inside the workspace; close it before the
-        // post-removal event so cleanup-success and run-success cannot
-        // recreate the deleted workspace.
-        runEventLog.close();
         await progress.emit({
             stage: "workspace-cleanup",
             status: "succeeded",

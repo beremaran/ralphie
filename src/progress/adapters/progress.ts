@@ -34,6 +34,8 @@ export type ProgressRendererOptions = {
     readonly runId?: string;
     /** Optional run audit sink for already-stamped progress events. */
     readonly eventLog?: RunEventLog;
+    /** Where the run log is written, shown when the interactive view closes. */
+    readonly eventLogPath?: string;
 };
 
 const statusSymbol = (status: ProgressStatus, colors: boolean): string => {

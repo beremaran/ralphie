@@ -50,10 +50,11 @@ repository checkout that is not clean, Ralphie runs the equivalent of `git reset
 Tracked modifications and untracked, non-ignored files inside that checkout are
 discarded. Keep unrelated work outside Ralphie's workspace.
 
-The workspace's `.ralphie` directory contains only repository checkouts and
-Ralphie's run state, events, and recovery artifacts. Harness credentials and
-settings belong to each harness CLI and are never written under this path;
-keep provider configuration outside the workspace.
+The workspace contains only repository checkouts; Ralphie's run state, events
+and recovery artifacts live in run history under `$XDG_STATE_HOME/ralphie/runs`
+([Operations and recovery](operations-and-recovery.md#state-and-artifacts)).
+Harness credentials and settings belong to each harness CLI and are never
+written to either; keep provider configuration outside the workspace.
 
 Ralphie removes the entire workspace recursively before preparing a run and
 again after a successful run, after protected-path checks. The retained

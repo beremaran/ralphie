@@ -3,6 +3,7 @@ import type {
     SessionEventContext,
     SessionEventListener,
 } from "../../harness/ports.ts";
+import type { SessionEventRecord } from "../../run/ports.ts";
 import type { ProgressOutput } from "./progress.ts";
 import { toolTarget } from "./tool-line.ts";
 
@@ -15,6 +16,19 @@ const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
 
 const clip = (value: string, limit: number): string =>
     value.length <= limit ? value : `${value.slice(0, limit - 1)}…`;
+
+/** The `session_event` record of one session event. */
+export const sessionEventRecord = (
+    event: SessionEvent,
+    context: SessionEventContext,
+): SessionEventRecord => ({
+    type: "session_event",
+    sessionID: context.sessionID,
+    directory: context.directory,
+    harness: context.harness,
+    ...(context.title === undefined ? {} : { title: context.title }),
+    event,
+});
 
 /**
  * Append-only transcript for non-interactive modes.
@@ -87,16 +101,7 @@ export const makePlainTranscript = (
         context: SessionEventContext,
     ): void => {
         options.output.writeLine(
-            JSON.stringify({
-                type: "session_event",
-                sessionID: context.sessionID,
-                directory: context.directory,
-                harness: context.harness,
-                ...(context.title === undefined
-                    ? {}
-                    : { title: context.title }),
-                event,
-            }),
+            JSON.stringify(sessionEventRecord(event, context)),
         );
     };
 

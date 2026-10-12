@@ -28,7 +28,6 @@ import type {
     Clock,
     IdGenerator,
     RunControl,
-    RunEventLog,
     RunLayout,
     RunStateStoreService,
 } from "../run/ports.ts";
@@ -44,7 +43,6 @@ import type { IssueExecutorService } from "../issues/app/issue-routing.ts";
  */
 export type IssueWorkflowRuntime = {
     readonly progress: ProgressReporterService;
-    readonly runEventLog: RunEventLog;
     readonly runStateStore: RunStateStoreService;
     readonly layout: RunLayout;
     readonly clock: Clock;

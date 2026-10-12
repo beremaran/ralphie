@@ -123,7 +123,7 @@ Every key is optional. The values above are the defaults, except
 | --- | --- | --- |
 | `defaultOwner` | none | Owner added to a bare `repo` argument. Top level only. |
 | `approval` | `safe` | Approval mode of the editing roles (`implementer`, `fixer`): `safe` or `yolo`. Overridable per repository and per harness. See [Approval modes](safety.md#approval-modes). |
-| `workspace` | `~/.ralphie` | Root directory for repository checkouts and run artifacts. Ralphie deletes this directory; use a path dedicated to Ralphie (see [Workspace risk](safety.md#workspace-risk)). Overridable per repository. |
+| `workspace` | `~/.ralphie` | Root directory for repository checkouts. Run state and artifacts live in run history instead (see [Operations and recovery](operations-and-recovery.md#state-and-artifacts)). Ralphie deletes this directory; use a path dedicated to Ralphie (see [Workspace risk](safety.md#workspace-risk)). Overridable per repository. |
 | `repos` | none | Per-repository overrides, keyed by `owner/repo`. Top level only. |
 
 ### `harnesses` and `roles`
