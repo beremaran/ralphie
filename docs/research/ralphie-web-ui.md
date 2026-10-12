@@ -267,16 +267,17 @@ The companion doc `docs/research/ralphie-web-ui-shell.md` recommends Vite 8 with
 9. **Parallel runs.** Runs don't share a workspace folder. The user sets concurrency globally and per repository.
 10. **Run-history retention.** Ralphie no longer always prunes run history to the last 20 runs. The user can clean up past runs by hand, or turn on an auto-cleanup mode that works per repository. Auto-cleanup keeps `<concurrency> + <last N>` runs per repository, with N defaulting to 20, so runs still in progress are never pruned.
 
+11. **Pull request workflow.** Ralphie moves from pushing directly to the configured branch to opening pull requests. Reviews and the fixes that address them are then recorded on GitHub. Merge conflicts between issues that run in parallel in one repository are resolved in the pull request. This changes the delivery contract in `docs/workflows.md` and `docs/safety.md`, and probably needs an ADR.
+12. **Hard cut for the `repos` key.** There is no migration and no backwards compatibility. The strict config schema already rejects keys it doesn't know.
+13. **Auto-cleanup is on by default** for every repository.
+
 ### 9.2 Open questions
 
-1. **Per-repository concurrency.** Does it mean several issues of one repository in flight at once? Ralphie pushes directly to the configured branch, so parallel issues in one repository would race on push and need a rebase-or-retry rule.
-2. **Migration.** How existing `repos` entries in the main config file move into `repos/*.yaml`: automatic migration, a removed-key error with a hint, or both.
-3. **Auto-cleanup default.** Is auto-cleanup on by default for a newly added repository, given the old behavior always pruned?
-4. **Starting paused.** The TUI starts paused (`src/progress/adapters/tui.ts:199`). Should the web view start paused too?
-5. **Token streaming.** Should Claude Code partial messages be enabled to get real deltas? It is a harness adapter change with a contract test.
-6. **Copy-in policy.** Accept copied AI Elements components (pinned, owned in repo) or write a hand-rolled transcript renderer on shadcn primitives (zero dependency, more code)?
-7. **Where the UI code lives.** `web/` at the repo root (recommended) or `src/web/` with `.tsx` added to the architecture scan?
-8. **Verify before committing to the stack (later, during planning):** a spike that compiles the chosen AI Elements components against React 19.3 and `ai` 7, and that wires Tailwind into `Bun.build`. Both are unverified here.
+1. **Starting paused.** The TUI starts paused (`src/progress/adapters/tui.ts:199`). Should the web view start paused too?
+2. **Token streaming.** Should Claude Code partial messages be enabled to get real deltas? It is a harness adapter change with a contract test.
+3. **Copy-in policy.** Accept copied AI Elements components (pinned, owned in repo) or write a hand-rolled transcript renderer on shadcn primitives (zero dependency, more code)?
+4. **Where the UI code lives.** `web/` at the repo root (recommended) or `src/web/` with `.tsx` added to the architecture scan?
+5. **Verify before committing to the stack (later, during planning):** a spike that compiles the chosen AI Elements components against React 19.3 and `ai` 7, and that wires Tailwind into `Bun.build`. Both are unverified here.
 
 ## 10. Sources and method
 
