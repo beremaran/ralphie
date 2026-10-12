@@ -100,7 +100,6 @@ limits:
   implementationAttempts: 3
   reviewRounds: 5
   verificationFixes: 5
-  maxDecompositionDepth: 3
   sessionTimeoutMinutes:
     edit: 60
     readOnly: 15
@@ -114,8 +113,8 @@ repos:
       requireLabels: [bug, backend]
 ```
 
-Every key is optional. The values above are the defaults, except
-`defaultOwner`, `branch`, `verify`, `skills.dir`, and `limits.maxBudgetUsd`, which have none.
+Every key is optional. The example shows the shape of each key, not its
+default; the tables below list the defaults.
 
 ### Top level
 
