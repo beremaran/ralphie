@@ -53,6 +53,15 @@ export type HarnessAdapterFixtures = {
         readonly byAccess: Readonly<
             Record<SessionAccess, CommandLineCheck | RefusedAccess>
         >;
+        /**
+         * How a read-only session reads the checkout, and the arguments that
+         * grant it. A read-only session must always be able to read: a review
+         * or verification that cannot see the checkout decides blind.
+         */
+        readonly readOnlyReading: {
+            readonly via: string;
+            readonly check: CommandLineCheck;
+        };
         readonly model: (model: string) => CommandLineCheck;
         readonly effort: (effort: string) => CommandLineCheck;
         readonly budget: (usd: number) => CommandLineCheck;
@@ -216,6 +225,19 @@ export const harnessAdapterContract = (
                 expectCommandLine(invocation, check);
             });
         }
+
+        test(`lets a read-only session read the checkout (${fixtures.commandLine.readOnlyReading.via})`, async () => {
+            const { invocations } = await run(
+                [stream(fixtures.streams.reply)],
+                { access: "read-only" },
+            );
+            const [invocation] = invocations;
+            if (invocation === undefined) throw new Error("no invocation");
+            expectCommandLine(
+                invocation,
+                fixtures.commandLine.readOnlyReading.check,
+            );
+        });
 
         test("passes the prompt on stdin, never on the command line", async () => {
             const { invocations } = await run([stream(fixtures.streams.reply)]);

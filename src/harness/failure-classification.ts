@@ -4,7 +4,8 @@ import type { HarnessFailure, HarnessFailureKind } from "./ports.ts";
  * The one place that decides whether a harness failure says something about
  * the issue or about the environment. Limits, overload and network trouble
  * (`transient`) clear by themselves, expired credentials (`auth`) need the
- * operator. Unknown or unavailable models (`model`) need a configuration fix.
+ * operator. Unknown or unavailable models (`model`) and sessions that could
+ * not read the checkout (`checkout_unreadable`) need a configuration fix.
  * None says anything about the issue, so none hands it off.
  */
 
@@ -27,7 +28,12 @@ const MODEL_TEXT: ReadonlyArray<RegExp> = [
 const UNCLASSIFIED: ReadonlyArray<HarnessFailureKind> = ["harness", "exit"];
 
 /** Failure kinds that end the whole run instead of handing the issue off. */
-const HALTING_KINDS: ReadonlyArray<string> = ["transient", "auth", "model"];
+const HALTING_KINDS: ReadonlyArray<string> = [
+    "transient",
+    "auth",
+    "model",
+    "checkout_unreadable",
+];
 
 export const isHaltingFailure = (failure: { readonly kind: string }): boolean =>
     HALTING_KINDS.includes(failure.kind);

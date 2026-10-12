@@ -49,6 +49,10 @@ harnessAdapterContract({
             safe: { refuses: { messageIncludes: "yolo" } },
             yolo: { present: [], absent: ["--tools"] },
         },
+        readOnlyReading: {
+            via: "the read, grep, find and ls tools",
+            check: { present: [["--tools", "read,grep,find,ls"]] },
+        },
         model: (model) => ({ present: [["--model", model]] }),
         effort: (effort) => ({ present: [["--thinking", effort]] }),
         budget: () => ({ present: [], absent: ["--max-budget-usd"] }),

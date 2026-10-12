@@ -14,7 +14,7 @@ import type {
     IssueExecutionContext,
     IssueExecutionOutcome,
 } from "./execution-model.ts";
-import { IssueExecutionOutcomeKind } from "./execution-model.ts";
+import { haltCauseFor, IssueExecutionOutcomeKind } from "./execution-model.ts";
 import type { ImplementationExecutorService } from "./implementation-executor.ts";
 import { type HandOffRouterService } from "./hand-off.ts";
 
@@ -92,8 +92,8 @@ export const makeIssueExecutorService = (
     };
 
     /**
-     * A limit, outage, expired login or rejected model says nothing about the
-     * issue: it is deferred untouched and the run halts, so no label or comment changes.
+     * A limit, outage, expired login, rejected model or a session that could
+     * not read the checkout says nothing about the issue: it is deferred untouched and the run halts, so no label or comment changes.
      */
     const deferredOutcome = (
         context: IssueExecutionContext,
@@ -106,12 +106,7 @@ export const makeIssueExecutorService = (
         return {
             kind: IssueExecutionOutcomeKind.Deferred,
             reason: error.message,
-            cause:
-                failure.kind === "model"
-                    ? "model"
-                    : failure.kind === "auth"
-                      ? "auth"
-                      : "transient",
+            cause: haltCauseFor(failure.kind),
             ...(failure.resetHint === undefined
                 ? {}
                 : { resetHint: failure.resetHint }),

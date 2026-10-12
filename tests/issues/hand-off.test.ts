@@ -170,6 +170,7 @@ const reviewScripts = (
 type FakeStructuredResponse = {
     readonly structured?: unknown;
     readonly handOff?: unknown;
+    readonly checkoutUnreadable?: unknown;
     readonly error?: boolean;
     /** The failure kind of an `error` response; defaults to "harness". */
     readonly failureKind?: "timeout" | "access";
@@ -255,6 +256,9 @@ const fakePi = (
             ...(response.handOff === undefined
                 ? {}
                 : { handOff: response.handOff }),
+            ...(response.checkoutUnreadable === undefined
+                ? {}
+                : { checkoutUnreadable: response.checkoutUnreadable }),
         });
         if (parsed !== undefined && !parsed.success) {
             return {
@@ -969,6 +973,66 @@ describe("issue executor hand-off routing", () => {
             expect(outcome).toMatchObject({
                 kind: IssueExecutionOutcomeKind.Deferred,
                 cause: "model",
+            });
+            expect(harness.recoveryInputs).toHaveLength(0);
+            expect(implementation.recoveryInputs).toHaveLength(0);
+            expect(implementation.pushedShas).toHaveLength(0);
+        },
+    );
+
+    const blind = {
+        message: "No available tool can read the local checkout.",
+    };
+
+    test.each([
+        [
+            "standards reviewer",
+            [
+                {
+                    titlePrefix: "Implement issue #42",
+                    result: { structured: implementationChanged },
+                },
+                ...reviewScripts({
+                    structured: approvedReview,
+                    handOff: attentionRequest,
+                    checkoutUnreadable: blind,
+                }),
+            ],
+        ],
+        [
+            "hand-off verifier",
+            [
+                {
+                    titlePrefix: "Implement issue #42",
+                    result: {
+                        structured: implementationChanged,
+                        handOff: attentionRequest,
+                    },
+                },
+                {
+                    titlePrefix: "Verify hand-off request for issue #42",
+                    result: {
+                        structured: confirmedVerifierOutput,
+                        checkoutUnreadable: blind,
+                    },
+                },
+            ],
+        ],
+    ] as const)(
+        "a %s that cannot read the checkout halts instead of handing off",
+        async (_name, scripts) => {
+            const implementation = await makeImplementationHarness({
+                scripts: [...scripts],
+            });
+            const harness = await makeExecutorHarness({
+                implementation: implementation.executor,
+            });
+            const outcome = await harness.executor.execute(
+                implementation.context,
+            );
+            expect(outcome).toMatchObject({
+                kind: IssueExecutionOutcomeKind.Deferred,
+                cause: "checkout_unreadable",
             });
             expect(harness.recoveryInputs).toHaveLength(0);
             expect(implementation.recoveryInputs).toHaveLength(0);

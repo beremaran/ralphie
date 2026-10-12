@@ -1252,6 +1252,44 @@ describe("workflow", () => {
         expect(runStateSchema.safeParse(states.at(-1)).success).toBe(true);
     });
 
+    test("a session that cannot read the checkout stops the queue with exit 1", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        let error: unknown;
+        try {
+            await workflow(
+                baseOptions,
+                testRuntime(calls, states, {
+                    issueLists: [[firstIssue, secondIssue]],
+                    outcomes: [
+                        {
+                            kind: IssueExecutionOutcomeKind.Deferred,
+                            cause: "checkout_unreadable",
+                            reason: "The standards-reviewer session could not read the checkout.",
+                        },
+                    ],
+                }),
+            );
+        } catch (failure) {
+            error = failure;
+        }
+        expect(error).toBeInstanceOf(RalphieError);
+        expect(error).not.toBeInstanceOf(RunHaltedError);
+        expect(exitCodeForError(error, new AbortController().signal)).toBe(
+            RalphieExitCode.Failure,
+        );
+        expect((error as RalphieError).message).toContain(
+            "fix the harness's read-only access",
+        );
+        expect(
+            calls.filter((call) => call.startsWith("executeIssue:")),
+        ).toHaveLength(1);
+        expect(calls.some((call) => /handOff|close|label/i.test(call))).toBe(
+            false,
+        );
+        expect(runStateSchema.safeParse(states.at(-1)).success).toBe(true);
+    });
+
     test("persists a recoverable closure stage when GitHub closure fails", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
@@ -2478,6 +2516,36 @@ describe("workflow AFK triage", () => {
             ),
         ).rejects.toThrow("Unknown model no-such-model");
         expect(sessions).toBe(1);
+        expect(
+            calls.some((call) =>
+                /executeIssue:|handOff|close|label/i.test(call),
+            ),
+        ).toBe(false);
+    });
+
+    test("a triager that cannot read the checkout stops before promoting or executing issues", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        await expect(
+            workflow(
+                { ...baseOptions, triage: triageOptions },
+                testRuntime(calls, states, {
+                    issueLists: [
+                        [readyIssue],
+                        [candidate(50, []), candidate(51, [])],
+                    ],
+                    triageService: {
+                        triage: async () => {
+                            throw sessionFailure("triager", {
+                                kind: "checkout_unreadable",
+                                message:
+                                    "the session could not read the checkout",
+                            });
+                        },
+                    },
+                }),
+            ),
+        ).rejects.toThrow("could not read the checkout");
         expect(
             calls.some((call) =>
                 /executeIssue:|handOff|close|label/i.test(call),

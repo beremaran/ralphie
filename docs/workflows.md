@@ -184,16 +184,24 @@ whose verifier session failed stays pending and is resumed by the next run.
 A session failure that is environmental is not a hand-off either. A rate,
 usage, session or quota limit (for example Claude's "You've hit your session
 limit"), an overloaded or unavailable provider (429, 5xx), a network error,
-exhausted credits, an expired login, or an unknown or unavailable model says nothing about the issue, and every
+exhausted credits, an expired login, an unknown or unavailable model, or a
+session reporting that it cannot read the checkout says nothing about the issue, and every
 further session would fail the same way. Ralphie restores the checkout,
 leaves the issue's labels and comments untouched, records a `deferred`
 outcome and stops the rest of the queue (exit status in
 [Operations and recovery](operations-and-recovery.md#failure-cancellation-and-exit-status)),
 with a message naming the failure and, when the harness reports it, the reset
 time. Rerun once the limit
-clears, the login is renewed, or the model configuration is corrected. Model
-configuration failures during AFK triage also stop the run immediately without
-promoting or handing off the affected issue. Definite failures (an invalid or never
+clears, the login is renewed, or the model configuration or harness access is
+corrected. Model and unreadable-checkout failures during AFK triage also stop
+the run immediately without promoting or handing off the affected issue.
+
+Every structured session may set `checkoutUnreadable` in its result to report
+that it could not read the checkout's files at all. Ralphie treats that as the
+`checkout_unreadable` failure above, never as a hand-off: a review,
+verification or triage that cannot see the checkout would decide blind, and
+the reporter cannot fix a session's tooling. Sessions are told never to cite
+their own tools or access as hand-off evidence. Definite failures (an invalid or never
 validating result, refused access, a session timeout, real
 work that did not succeed) still hand off.
 

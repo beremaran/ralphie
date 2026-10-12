@@ -10,6 +10,7 @@ import {
 } from "./sessions.ts";
 import {
     type AgentRepositoryInvariant,
+    HAND_OFF_MESSAGE_LIMIT,
     handOffRequestSchema,
     reportAgentFailure,
     type HandOffRequest,
@@ -47,14 +48,39 @@ export type StructuredOutputResult<Output> = {
 };
 
 /**
+ * A session's report that it could not read the checkout at all. It is not a
+ * hand-off: nothing is wrong with the issue, so Ralphie halts the run instead.
+ */
+const checkoutUnreadableSchema = z
+    .object({
+        message: z
+            .string()
+            .min(1)
+            .max(HAND_OFF_MESSAGE_LIMIT)
+            .refine((value) => value.trim().length > 0, {
+                message: "Expected a non-blank message.",
+            }),
+    })
+    .strict();
+
+/**
  * The result contract every structured session returns: the task's own result
- * plus an optional bounded request to defer the work.
+ * plus an optional bounded request to defer the work, and an optional report
+ * that the checkout could not be read.
  */
 export const envelopeSchema = <Output>(schema: z.ZodType<Output>) =>
     z.object({
         result: schema,
         handOff: handOffRequestSchema.optional(),
+        checkoutUnreadable: checkoutUnreadableSchema.optional(),
     });
+
+const RESULT_INSTRUCTIONS = `Put the task result in the \`result\` field of your structured result.
+
+If you cannot read the files of the checkout at all, do not guess and do not
+hand off: set \`checkoutUnreadable.message\` to what you tried and what failed,
+and fill \`result\` with any valid value (it is discarded). Your own tools or
+access are never evidence for a hand-off.`;
 
 const verifyStructuredOutputRequest = async <Output>(
     request: StructuredOutputRequest<Output>,
@@ -82,13 +108,22 @@ const runStructuredSession = async <Output>(
     const outcome = await sessions.harness.run({
         ...sessionRequest(sessions, {
             ...request,
-            prompt: `${request.prompt}\n\nPut the task result in the \`result\` field of your structured result.`,
+            prompt: `${request.prompt}\n\n${RESULT_INSTRUCTIONS}`,
         }),
         resultSchema: envelopeSchema(request.schema),
     });
     if (!outcome.ok) throw sessionFailure(request.role, outcome.failure);
     await verifyStructuredOutputRequest(request);
-    const { result, handOff } = outcome.value;
+    const { result, handOff, checkoutUnreadable } = outcome.value;
+    if (checkoutUnreadable !== undefined) {
+        throw sessionFailure(request.role, {
+            kind: "checkout_unreadable",
+            message: `the session could not read the checkout: ${checkoutUnreadable.message}`,
+            ...(outcome.harnessSessionID === undefined
+                ? {}
+                : { harnessSessionID: outcome.harnessSessionID }),
+        });
+    }
     return {
         sessionID: sessionIdFor(outcome.harnessSessionID),
         output: result,

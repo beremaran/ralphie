@@ -189,7 +189,7 @@ export type GitRepositoryService = {
 export type GitRepositoryFactsService = {
     /**
      * Plain-text facts (HEAD, branch, status, recent log, tracked files) for
-     * sessions that have no shell to ask Git themselves.
+     * read-only sessions, which may not be able to ask Git themselves.
      */
     readonly read: (
         repositoryPath: string,

@@ -44,6 +44,10 @@ harnessAdapterContract({
                 absent: ["auto", "plan", "--tools"],
             },
         },
+        readOnlyReading: {
+            via: "the Read, Glob and Grep tools",
+            check: { present: [readOnlyTools] },
+        },
         model: (model) => ({ present: [["--model", model]] }),
         effort: (effort) => ({ present: [["--effort", effort]] }),
         budget: (usd) => ({ present: [["--max-budget-usd", String(usd)]] }),

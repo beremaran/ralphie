@@ -113,7 +113,7 @@ instruct sessions not to commit, push, or mutate GitHub (see
 invariants. The explicit runtime object makes this intended workflow
 testable without a framework-specific execution model.
 
-The `GitRepositoryFactsService` port in `src/git/ports.ts` reads HEAD, branch, status, recent log, and tracked files so read-only prompts, whose sessions have no shell, receive them as a `<repository-facts>` block.
+The `GitRepositoryFactsService` port in `src/git/ports.ts` reads HEAD, branch, status, recent log, and tracked files so read-only prompts, whose sessions may not be able to run Git, receive them as a `<repository-facts>` block.
 
 Agent configuration is separate from persistent workspace state: the
 `harnesses` and `roles` configuration keys choose the harness, model, and

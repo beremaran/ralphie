@@ -80,10 +80,11 @@ describe("failure classification", () => {
         expect(classify("401 Unauthorized", "model")).toBe("model");
     });
 
-    test("transient, auth and model failures halt the run", () => {
+    test("transient, auth, model and unreadable-checkout failures halt the run", () => {
         expect(isHaltingFailure({ kind: "transient" })).toBe(true);
         expect(isHaltingFailure({ kind: "auth" })).toBe(true);
         expect(isHaltingFailure({ kind: "model" })).toBe(true);
+        expect(isHaltingFailure({ kind: "checkout_unreadable" })).toBe(true);
         expect(isHaltingFailure({ kind: "harness" })).toBe(false);
         expect(isHaltingFailure({ kind: "timeout" })).toBe(false);
     });

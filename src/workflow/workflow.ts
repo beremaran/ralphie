@@ -14,6 +14,7 @@ import {
 } from "../github/domain.ts";
 import {
     IssueExecutionOutcomeKind,
+    type HaltCause,
     type IssueExecutionContext,
     type IssueExecutionOutcome,
 } from "../issues/app/execution-model.ts";
@@ -509,6 +510,22 @@ const summaryMessage = (
     `${counts[IssueExecutionOutcomeKind.HandOff]} hand-off, ` +
     `${counts.skipped} skipped, ${counts.deferred} deferred, ${counts.failed} failed.`;
 
+/** What the operator must do about each halt cause. */
+const HALT_ADVICE: Readonly<Record<HaltCause, string>> = {
+    transient:
+        "A harness limit or outage stopped the run; retry once it clears",
+    auth: "The harness credentials are missing or expired; sign in again",
+    model: "The configured model is unknown or unavailable; correct the model configuration before retrying",
+    checkout_unreadable:
+        "A session could not read the checkout, so its decision would have been blind; fix the harness's read-only access before retrying",
+};
+
+/** Halt causes a rerun cannot clear; they exit `1` instead of `75`. */
+const CONFIGURATION_HALTS: ReadonlyArray<HaltCause> = [
+    "model",
+    "checkout_unreadable",
+];
+
 /** The final message of a run halted by an environmental failure. */
 const haltMessage = (
     issueNumber: number,
@@ -518,12 +535,7 @@ const haltMessage = (
     >,
     counts: Readonly<Record<IssueExecutionOutcomeKind, number>>,
 ): string => {
-    const cause =
-        outcome.cause === "model"
-            ? "The configured model is unknown or unavailable; correct the model configuration before retrying"
-            : outcome.cause === "auth"
-              ? "The harness credentials are missing or expired; sign in again"
-              : "A harness limit or outage stopped the run; retry once it clears";
+    const cause = HALT_ADVICE[outcome.cause];
     const reset =
         outcome.resetHint === undefined
             ? ""
@@ -1340,10 +1352,9 @@ export const workflow = async (
         restoreCancellationCheckout = undefined;
         const summary = summarize(actualRunId, outcomes);
         if (halted !== undefined) {
-            const HaltError =
-                halted.outcome.cause === "model"
-                    ? RalphieError
-                    : RunHaltedError;
+            const HaltError = CONFIGURATION_HALTS.includes(halted.outcome.cause)
+                ? RalphieError
+                : RunHaltedError;
             throw new HaltError({
                 message: haltMessage(
                     halted.issueNumber,

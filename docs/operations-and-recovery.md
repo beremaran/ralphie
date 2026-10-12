@@ -210,6 +210,9 @@ stateDiagram-v2
   start, and state and artifacts are retained. During AFK triage, the run stops
   before applying a decision to the affected issue. Correct the model
   configuration and rerun.
+- A session that reports it cannot read the checkout stops the run the same
+  way, with exit code `1` and cause `checkout_unreadable`. Fix the harness's
+  read-only access and rerun.
 - Cancellation is checked before long-running boundaries and passed to the running session, which is killed.
   Ralphie attempts to restore the clean issue checkpoint, saves state with the
   active issue, skips cleanup, and exits `130`.
