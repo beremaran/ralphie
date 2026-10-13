@@ -30,19 +30,6 @@ export type RunEventLog = {
     /** Stop persisting; later appends are ignored. */
     readonly close: () => void;
 };
-/**
- * Interactive queue control, consulted between issues.
- *
- * `waitForQueue` resolves immediately while the queue runs and stays pending
- * while paused; resuming or stopping resolves it. `stopAfterCurrent` is only
- * read between issues, so the active issue always runs to completion before
- * the queue stops. Quitting the run remains the `AbortSignal`'s job.
- */
-export type RunControl = {
-    readonly waitForQueue: () => Promise<void>;
-    readonly stopAfterCurrent: () => boolean;
-};
-
 /** Injectable wall clock; adapters use the system clock, tests a fixed one. */
 export type Clock = {
     readonly now: () => Date;
@@ -71,4 +58,29 @@ export type RunLayout = {
     readonly issueArtifactsPath: (issueNumber: number) => string;
     readonly diagnosticsDirectory: (issueNumber: number) => string;
     readonly diagnosticsPath: (issueNumber: number, name: string) => string;
+};
+
+/** Who holds the run-history lock: a headless drain or the local server. */
+export type RunLockRecord = {
+    readonly pid: number;
+    readonly kind: "drain" | "server";
+    /** Where the server listens; present only for `kind: "server"`. */
+    readonly url?: string;
+    readonly startedAt: string;
+};
+
+/** What the lock file held when it was read. */
+export type RunLockContents =
+    | { readonly kind: "absent" }
+    | { readonly kind: "held"; readonly record: RunLockRecord }
+    /** The file exists but is not a lock record, for example a torn write. */
+    | { readonly kind: "unreadable" };
+
+/** Outbound port for the single lock file in run history. */
+export type RunLockStore = {
+    /** Create the lock exclusively; false when it already exists. */
+    readonly create: (record: RunLockRecord) => Promise<boolean>;
+    readonly read: () => Promise<RunLockContents>;
+    readonly remove: () => Promise<void>;
+    readonly isAlive: (pid: number) => boolean;
 };

@@ -9,6 +9,7 @@ import {
     type RunCommandInput,
 } from "../../src/command.ts";
 import type { WorkflowOptions } from "../../src/workflow/ports.ts";
+import { makeFakeRunLockStore } from "./run-lock-fake.ts";
 import { makeTestProgressRecorder } from "./progress-recorder.ts";
 
 const directories: string[] = [];
@@ -71,14 +72,24 @@ export const recordingFactories = (
     makeCoordinator: () => ({
         progress: makeTestProgressRecorder([]),
         sessionListener: () => {},
-        ready: Promise.resolve(),
         dispose: async () => {},
     }),
     checkHarnesses: async () => ({ errors: [], warnings: [] }),
     makeRuntime: () => ({}) as never,
+    makeRunLock: () => makeFakeRunLockStore(),
     runWorkflow: async (options) => {
         record(options);
-        return undefined as never;
+        return {
+            runId: options.runId,
+            outcomes: [],
+            counts: {
+                completed: 0,
+                "hand-off": 0,
+                skipped: 0,
+                deferred: 0,
+                failed: 0,
+            },
+        };
     },
     githubLogin: async () => {
         throw new Error("unexpected gh login lookup");
@@ -101,6 +112,7 @@ export const workflowOptionsFor = async (
         await runCommand(args, {
             environment: {},
             homeDirectory: "/nonexistent/ralphie-test-home",
+            output: { stdout: () => {}, stderr: () => {} },
             ...input,
             factories: recordingFactories((options) => {
                 captured = options;

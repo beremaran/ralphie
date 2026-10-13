@@ -8,10 +8,18 @@ and common recipes. Settings live in the [configuration file](configuration.md).
 ## Invocation
 
 ```text
-bunx @beremaran/ralphie [owner/]repository [options]
+bunx @beremaran/ralphie drain [owner/]repository [options]
+bunx @beremaran/ralphie init [--config <dir>]
+bunx @beremaran/ralphie models [--output json]
 ```
 
-`[owner/]repository` is required. It accepts an `owner/name` slug, a GitHub
+Bare `ralphie` prints the help. `ralphie owner/repo` fails with a pointer to
+`ralphie drain owner/repo`. `drain` works through the repository's queue
+headlessly and exits; it takes the [run-history
+lock](operations-and-recovery.md#run-history-lock), so a second drain (or a
+running server) fails instead of running alongside it.
+
+`[owner/]repository` is required by `drain`. It accepts an `owner/name` slug, a GitHub
 HTTPS/SSH clone URL, or a bare repository name whose owner is the
 authenticated `gh` login (see
 [Configuration](configuration.md#choosing-a-repository)). The repository must
@@ -82,8 +90,17 @@ These options remain on the command line:
 | Option | Default | Description |
 | --- | --- | --- |
 | `--config <dir>` | `$XDG_CONFIG_HOME/ralphie`, else `~/.config/ralphie` | Directory holding `config.yaml` and `repos/`. A missing `config.yaml` is an error. |
-| `--set <path=value>` | none | Override one configuration key for this run; repeatable. The path is dotted, a key containing a dot or slash is double-quoted, and the value is YAML. Applied after `config.yaml` and the repository's file. Relative paths resolve against the current directory. |
-| `--output <mode>` | `default` | Output mode: `default` renders the full-screen TUI on a terminal and plain append-only lines when piped or in CI; `json` writes JSON Lines on stdout. |
+| `--set <path=value>` | none | Override one setting of the repository's effective settings for this run; repeatable, never written to a file. The path is dotted with no `repos."owner/repo".` prefix, a key containing a dot or slash is double-quoted, and the value is YAML. It reaches global-only, overridable and repository-only keys; a removed key fails as it would in a file. Applied after `config.yaml` and the repository's file. Relative paths resolve against the current directory. |
+| `--output <mode>` | `default` | Output mode: `default` writes only the lifecycle lines to stderr; `json` writes the persisted event-log records as JSON Lines on stdout and nothing to stderr. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The queue drained. Hand-offs count as success. |
+| `1` | Failure, including an untracked repository or a held run-history lock. |
+| `75` | A limit, outage or expired login halted the run (until [environmental faults stall the run](https://github.com/beremaran/ralphie/issues/809)). |
+| `130` | Interrupted by Ctrl-C or SIGTERM. |
 
 The short aliases are `-h` for `--help` and `-v` for `--version`. Former flags
 fail with an error naming the configuration key that replaces them; the
@@ -113,19 +130,19 @@ is provided. This authentication contract covers `github.com` only. See
 Run the issue queue with settings from the default config file:
 
 ```bash
-bunx @beremaran/ralphie owner/repository
+bunx @beremaran/ralphie drain owner/repository
 ```
 
 Use a different config directory and a bare repository name:
 
 ```bash
-bunx @beremaran/ralphie repository --config ./ralphie-config
+bunx @beremaran/ralphie drain repository --config ./ralphie-config
 ```
 
 Override settings for one run:
 
 ```bash
-bunx @beremaran/ralphie owner/repository \
+bunx @beremaran/ralphie drain owner/repository \
   --set 'intake.requireLabels=[bug]' \
   --set limits.reviewRounds=3
 ```
@@ -134,7 +151,7 @@ Choose a model and effort for one run with `--set` (see
 [Configuration](configuration.md#harnesses-and-roles)):
 
 ```bash
-bunx @beremaran/ralphie owner/repository \
+bunx @beremaran/ralphie drain owner/repository \
   --set harnesses.claude.model=opus \
   --set harnesses.claude.effort=high
 ```
@@ -142,7 +159,7 @@ bunx @beremaran/ralphie owner/repository \
 Write machine-readable progress to stdout:
 
 ```bash
-bunx @beremaran/ralphie owner/repository --output json > ralphie.jsonl
+bunx @beremaran/ralphie drain owner/repository --output json > ralphie.jsonl
 ```
 
 The workflow commits and pushes directly to the selected branch. It is not a

@@ -1,107 +1,70 @@
-import type { SessionEventListener } from "../../harness/ports.ts";
-import type { ProgressOutput, ProgressRenderMode } from "./progress.ts";
-import type { ProgressReporterService, ProgressUpdate } from "../ports.ts";
-import type { RunControl } from "../../run/ports.ts";
-import type { CliRenderer } from "@opentui/core";
-
-import {
-    makeProgressOutput,
-    makeProgressReporter,
-    type ProgressRendererOptions,
-} from "./progress.ts";
-import { makePlainTranscript, sessionEventRecord } from "./plain-transcript.ts";
-import { makeTuiProgressCoordinator } from "./tui.ts";
+import type {
+    SessionEvent,
+    SessionEventContext,
+    SessionEventListener,
+} from "../../harness/ports.ts";
+import type { ProgressReporterService } from "../ports.ts";
+import type { RunEventLog, SessionEventRecord } from "../../run/ports.ts";
 
 /**
  * The presentation boundary for one workflow run.
  *
- * `mode` selects the adapter: `interactive` renders an OpenTUI application,
- * `plain` writes append-only lines, and `json` writes JSON Lines. The
- * workflow only ever sees `progress.emit`; session events arrive through the
- * listener handed to the harness.
+ * Every progress event and session event is recorded in the run's event log.
+ * With `json` set, the same records are also written there as JSON Lines, so
+ * `--output json` prints exactly what `events.jsonl` persists. The workflow
+ * only ever sees `progress.emit`; session events arrive through the listener
+ * handed to the harness.
  */
 export type ProgressCoordinator = {
     readonly progress: ProgressReporterService;
     readonly sessionListener: SessionEventListener;
-    /** Interactive queue control; only the interactive adapter provides one. */
-    readonly control?: RunControl;
-    /** Resolves after the presentation adapter is ready to render. */
-    readonly ready: Promise<void>;
     readonly dispose: () => Promise<void>;
 };
 
-/** Options for the shared progress and session output coordinator. */
-export type ProgressCoordinatorOptions = Omit<
-    ProgressRendererOptions,
-    "output"
-> & {
-    /** Shared output sink, primarily useful for deterministic tests. */
-    readonly output?: ProgressOutput;
-    /** Test seam for the interactive renderer. */
-    readonly createRenderer?: () => Promise<CliRenderer>;
-    /** Test seam: replace the signal raised by quit. */
-    readonly quit?: () => void;
+export type ProgressCoordinatorOptions = {
+    readonly runId: string;
+    readonly now?: () => Date;
+    /** Audit sink for the run; the records it persists are the JSON output. */
+    readonly eventLog?: RunEventLog;
+    /** Receives each persisted record as one JSON Lines line; absent for none. */
+    readonly json?: (text: string) => void;
 };
 
-const makePlainCoordinator = (
-    options: ProgressCoordinatorOptions,
-): ProgressCoordinator => {
-    const output =
-        options.output ??
-        makeProgressOutput({
-            mode: options.mode,
-            write: options.write,
-        });
-    const reporter = makeProgressReporter({
-        ...options,
-        output,
-    });
-    const sessionListener = makePlainTranscript({
-        mode: options.mode === "json" ? "json" : "plain",
-        output,
-    });
+/** The `session_event` record of one session event. */
+export const sessionEventRecord = (
+    event: SessionEvent,
+    context: SessionEventContext,
+): SessionEventRecord => ({
+    type: "session_event",
+    sessionID: context.sessionID,
+    directory: context.directory,
+    harness: context.harness,
+    ...(context.title === undefined ? {} : { title: context.title }),
+    event,
+});
 
-    const progress: ProgressReporterService = {
-        emit: async (update: ProgressUpdate) => {
-            await reporter.emit(update);
+/** Construct the progress and session recording services for a run. */
+export const makeProgressCoordinator = ({
+    runId,
+    now = () => new Date(),
+    eventLog,
+    json,
+}: ProgressCoordinatorOptions): ProgressCoordinator => ({
+    progress: {
+        emit: async (update) => {
+            const event = {
+                ...update,
+                runId,
+                timestamp: now().toISOString(),
+            };
+            eventLog?.append(event);
+            json?.(`${JSON.stringify(event)}\n`);
         },
-    };
-
-    return {
-        progress,
-        sessionListener,
-        ready: Promise.resolve(),
-        dispose: async () => {
-            output.dispose();
-        },
-    };
-};
-
-/** Record every session event in the run log, whatever the display mode. */
-const withSessionLog = (
-    coordinator: ProgressCoordinator,
-    options: ProgressCoordinatorOptions,
-): ProgressCoordinator => {
-    const { eventLog } = options;
-    if (eventLog === undefined) return coordinator;
-    return {
-        ...coordinator,
-        sessionListener: (event, context) => {
-            eventLog.appendSessionEvent(sessionEventRecord(event, context));
-            coordinator.sessionListener(event, context);
-        },
-    };
-};
-
-/** Construct the ordered progress and session presentation services for a run. */
-export const makeProgressCoordinator = (
-    options: ProgressCoordinatorOptions,
-): ProgressCoordinator =>
-    withSessionLog(
-        options.mode === "interactive"
-            ? makeTuiProgressCoordinator(options)
-            : makePlainCoordinator(options),
-        options,
-    );
-
-export type { ProgressRenderMode };
+    },
+    sessionListener: (event, context) => {
+        const record = sessionEventRecord(event, context);
+        eventLog?.appendSessionEvent(record);
+        json?.(`${JSON.stringify(record)}\n`);
+    },
+    dispose: async () => {},
+});

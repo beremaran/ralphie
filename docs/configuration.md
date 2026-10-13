@@ -57,7 +57,7 @@ repository file fails only that repository.
 
 ## Choosing a repository
 
-Ralphie is invoked as `ralphie [owner/]repo`. Nothing is inferred from the
+Ralphie is invoked as `ralphie drain [owner/]repo`. Nothing is inferred from the
 current directory.
 
 | Argument | Resolved to |

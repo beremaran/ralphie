@@ -172,7 +172,7 @@ describe("ralphie init", () => {
         const home = await temporaryDirectory();
         const factories: CommandFactories = {};
 
-        const error = await workflowErrorFor(["owner/repository"], {
+        const error = await workflowErrorFor(["drain", "owner/repository"], {
             homeDirectory: home,
             factories,
         });

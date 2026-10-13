@@ -10,7 +10,6 @@ import type {
 } from "../src/harness/ports.ts";
 import {
     runCommand,
-    type CliTerminalInfo,
     type CommandFactories,
     type CommandOutput,
     type CommandRuntime,
@@ -18,6 +17,7 @@ import {
 } from "../src/command.ts";
 import type { ProgressCoordinator } from "../src/progress/adapters/coordinator.ts";
 import { makeProgressCoordinator } from "../src/progress/adapters/coordinator.ts";
+import { makeFakeRunLockStore } from "./shared/run-lock-fake.ts";
 import { RalphieExitCode } from "../src/workflow/exit-code.ts";
 
 const context: SessionEventContext = {
@@ -27,15 +27,9 @@ const context: SessionEventContext = {
     title: "Command lifecycle",
 };
 
-const NONINTERACTIVE_TERMINAL: CliTerminalInfo = {
-    isInteractive: false,
-    isCI: true,
-    width: 80,
-};
-
 const FIXED_NOW = () => new Date("2026-09-09T00:00:00.000Z");
 
-type OutputMode = "plain" | "json";
+type OutputMode = "default" | "json";
 type Outcome = "success" | "abort" | "failure";
 
 type Capture = CommandOutput & {
@@ -77,6 +71,7 @@ const runNoninteractiveCase = async (
     readonly coordinatorDisposeCalls: () => number;
     readonly cleanupOrder: readonly string[];
     readonly signal: AbortSignal;
+    readonly lockHeld: () => boolean;
 }> => {
     const workspace = await mkdtemp(
         join(tmpdir(), "ralphie-command-contract-"),
@@ -88,6 +83,7 @@ const runNoninteractiveCase = async (
     let runtimeDisposeCount = 0;
     let coordinatorDisposeCount = 0;
     const cleanupOrder: string[] = [];
+    const lockStore = makeFakeRunLockStore();
     const failure = new Error("un-aborted command failure");
 
     const factories: CommandFactories = {
@@ -139,26 +135,37 @@ const runNoninteractiveCase = async (
                 status: "succeeded",
                 message: "command-succeeded",
             });
-            return {} as never;
+            return {
+                runId: "command-contract-run",
+                outcomes: [],
+                counts: {
+                    completed: 0,
+                    "hand-off": 0,
+                    skipped: 0,
+                    deferred: 0,
+                    failed: 0,
+                },
+            };
         },
+        makeRunLock: () => lockStore,
     };
     const config = join(workspace, "config");
     await mkdir(join(config, "repos", "owner"), { recursive: true });
     await writeFile(join(config, "config.yaml"), "{}\n");
     await writeFile(join(config, "repos", "owner", "repository.yaml"), "");
     const args = [
+        "drain",
         "owner/repository",
         "--config",
         config,
         "--set",
         `workspace=${workspace}`,
-        ...(mode === "plain" ? [] : ["--output", mode]),
+        ...(mode === "default" ? [] : ["--output", mode]),
     ];
     let error: unknown;
     process.exitCode = 0;
     try {
         await runCommand(args, {
-            terminal: NONINTERACTIVE_TERMINAL,
             output: capture,
             factories,
             signal: abortController.signal,
@@ -179,14 +186,34 @@ const runNoninteractiveCase = async (
             coordinatorDisposeCalls: () => coordinatorDisposeCount,
             cleanupOrder,
             signal: abortController.signal,
+            lockHeld: () => lockStore.held().kind !== "absent",
         };
     } finally {
         await rm(workspace, { recursive: true, force: true });
     }
 };
 
+const expectOutputShape = (
+    capture: Capture,
+    mode: OutputMode,
+    outcome: Outcome,
+): void => {
+    if (mode === "json") {
+        expect(capture.stderrBytes()).toBe("");
+        for (const line of capture.stdoutBytes().trimEnd().split("\n")) {
+            expect(() => JSON.parse(line)).not.toThrow();
+        }
+        return;
+    }
+    expect(capture.stdoutBytes()).toBe("");
+    expect(capture.stderrBytes()).toContain("Ralphie run ");
+    if (outcome === "success") {
+        expect(capture.stderrBytes()).toContain("drained: 0 completed");
+    }
+};
+
 describe("runCommand outcome and quiescence contracts", () => {
-    for (const mode of ["plain", "json"] as const) {
+    for (const mode of ["default", "json"] as const) {
         for (const outcome of ["success", "abort", "failure"] as const) {
             test(`${mode}/${outcome} disposes exactly once and stays quiescent`, async () => {
                 const result = await runNoninteractiveCase(mode, outcome);
@@ -209,6 +236,9 @@ describe("runCommand outcome and quiescence contracts", () => {
                     expect(result.exitCode).toBe(RalphieExitCode.Failure);
                     expect(result.signal.aborted).toBe(false);
                 }
+
+                expect(result.lockHeld()).toBe(false);
+                expectOutputShape(result.capture, mode, outcome);
 
                 expect(result.runtimeDisposeCalls()).toBe(1);
                 expect(result.coordinatorDisposeCalls()).toBe(1);

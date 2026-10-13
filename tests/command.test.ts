@@ -5,6 +5,7 @@ import { runCli } from "../src/cli.ts";
 import { HELP_TEXT, parseCliArgs, runCommand } from "../src/command.ts";
 import { RalphieExitCode } from "../src/workflow/exit-code.ts";
 import { RalphieError } from "../src/shared/error.ts";
+import { makeFakeRunLockStore } from "./shared/run-lock-fake.ts";
 import {
     recordingFactories,
     workflowErrorFor,
@@ -14,7 +15,7 @@ import {
 
 describe("native CLI parser", () => {
     test("documents the shrunken command surface in help", () => {
-        expect(HELP_TEXT).toContain("Usage: ralphie [owner/]repository");
+        expect(HELP_TEXT).toContain("Usage: ralphie drain [owner/]repository");
         for (const option of [
             "--config <dir>",
             "--set <path=value>",
@@ -44,6 +45,7 @@ describe("native CLI parser", () => {
 
     test("parses the repository, config path and repeatable --set", () => {
         const parsed = parseCliArgs([
+            "drain",
             "owner/repository",
             "--config",
             "/etc/ralphie",
@@ -90,7 +92,9 @@ describe("native CLI parser", () => {
             ],
         ] as const) {
             const flag = (args[0] ?? "").split("=")[0];
-            expect(() => parseCliArgs(["owner/repository", ...args])).toThrow(
+            expect(() =>
+                parseCliArgs(["drain", "owner/repository", ...args]),
+            ).toThrow(
                 `Option ${flag} was removed. Set ${key} in the config file instead, or override it for one run with --set.`,
             );
         }
@@ -98,28 +102,42 @@ describe("native CLI parser", () => {
 
     test("explains that hand-offs replace the needs-attention flags", () => {
         expect(() =>
-            parseCliArgs(["owner/repository", "--notify-needs-attention"]),
+            parseCliArgs([
+                "drain",
+                "owner/repository",
+                "--notify-needs-attention",
+            ]),
         ).toThrow("Hand-offs are always on");
         expect(() =>
-            parseCliArgs(["owner/repository", "--needs-attention-label", "x"]),
+            parseCliArgs([
+                "drain",
+                "owner/repository",
+                "--needs-attention-label",
+                "x",
+            ]),
         ).toThrow("labels.ready-for-human");
     });
 
     test("still rejects flags removed by earlier releases", () => {
         for (const args of [
-            ["owner/repository", "--on-hand-off", "halt"],
-            ["owner/repository", "--notify-hand-off"],
-            ["owner/repository", "--hand-off-label", "blocked"],
-            ["owner/repository", "--on-issue-failure", "continue"],
-            ["owner/repository", "--mode", "issues"],
-            ["owner/repository", "--max-attempts", "2"],
-            ["owner/repository", "--pipeline-timeout", "10m"],
-            ["owner/repository", "--duplicate-action", "close"],
-            ["owner/repository", "--max-issues", "1"],
-            ["owner/repository", "--dry-run"],
-            ["owner/repository", "--resume", "state.json"],
-            ["owner/repository", "--clean", "both"],
-            ["owner/repository", "--implementation-fallback-model", "o/m"],
+            ["drain", "owner/repository", "--on-hand-off", "halt"],
+            ["drain", "owner/repository", "--notify-hand-off"],
+            ["drain", "owner/repository", "--hand-off-label", "blocked"],
+            ["drain", "owner/repository", "--on-issue-failure", "continue"],
+            ["drain", "owner/repository", "--mode", "issues"],
+            ["drain", "owner/repository", "--max-attempts", "2"],
+            ["drain", "owner/repository", "--pipeline-timeout", "10m"],
+            ["drain", "owner/repository", "--duplicate-action", "close"],
+            ["drain", "owner/repository", "--max-issues", "1"],
+            ["drain", "owner/repository", "--dry-run"],
+            ["drain", "owner/repository", "--resume", "state.json"],
+            ["drain", "owner/repository", "--clean", "both"],
+            [
+                "drain",
+                "owner/repository",
+                "--implementation-fallback-model",
+                "o/m",
+            ],
         ]) {
             expect(() => parseCliArgs(args)).toThrow();
         }
@@ -134,6 +152,7 @@ describe("native CLI parser", () => {
             const config = await writeConfigDirectory("{}");
 
             const error = await workflowErrorFor([
+                "drain",
                 "owner/repository",
                 "--config",
                 config,
@@ -159,6 +178,7 @@ roles:
 `);
 
         const options = await workflowOptionsFor([
+            "drain",
             "owner/repository",
             "--config",
             config,
@@ -184,6 +204,7 @@ roles:
         );
 
         const options = await workflowOptionsFor([
+            "drain",
             "owner/repository",
             "--config",
             config,
@@ -209,11 +230,13 @@ roles:
         );
 
         const off = await workflowOptionsFor([
+            "drain",
             "owner/repository",
             "--config",
             config,
         ]);
         const on = await workflowOptionsFor([
+            "drain",
             "owner/triaged",
             "--config",
             config,
@@ -230,6 +253,7 @@ roles:
         );
 
         const error = await workflowErrorFor([
+            "drain",
             "owner/repository",
             "--config",
             config,
@@ -248,7 +272,7 @@ roles:
                     "environment token private-auth-token leaked.",
             });
             const error = await runCommand(
-                ["owner/repository", "--config", config],
+                ["drain", "owner/repository", "--config", config],
                 {
                     environment: {
                         XDG_STATE_HOME: join(dirname(config), "state"),
@@ -314,19 +338,124 @@ roles:
     });
 
     test("parses every supported output mode", () => {
-        expect(parseCliArgs(["owner/repository"]).options).toMatchObject({
+        expect(
+            parseCliArgs(["drain", "owner/repository"]).options,
+        ).toMatchObject({
             json: false,
         });
         expect(
-            parseCliArgs(["owner/repository", "--output", "default"]).options,
+            parseCliArgs(["drain", "owner/repository", "--output", "default"])
+                .options,
         ).toMatchObject({ json: false });
         expect(
-            parseCliArgs(["owner/repository", "--output", "json"]).options,
+            parseCliArgs(["drain", "owner/repository", "--output", "json"])
+                .options,
         ).toMatchObject({ json: true });
         for (const removed of ["verbose", "quiet", "trace"]) {
             expect(() =>
-                parseCliArgs(["owner/repository", "--output", removed]),
+                parseCliArgs([
+                    "drain",
+                    "owner/repository",
+                    "--output",
+                    removed,
+                ]),
             ).toThrow();
         }
+    });
+});
+
+describe("drain command surface", () => {
+    test("bare ralphie prints help", async () => {
+        const written: string[] = [];
+        await runCommand([], {
+            output: {
+                stdout: (text) => written.push(text),
+                stderr: (text) => written.push(text),
+            },
+            environment: {},
+            homeDirectory: "/nonexistent/ralphie-test-home",
+        });
+        expect(written).toEqual([HELP_TEXT]);
+    });
+
+    test("ralphie owner/repo points at ralphie drain owner/repo", () => {
+        expect(() => parseCliArgs(["owner/repo"])).toThrow(
+            "ralphie drain owner/repo",
+        );
+    });
+
+    test("drain needs exactly one repository", () => {
+        expect(() => parseCliArgs(["drain"])).toThrow("Missing repository");
+        expect(() => parseCliArgs(["drain", "a/b", "c/d"])).toThrow(
+            "Unexpected argument: c/d",
+        );
+        expect(() => parseCliArgs(["init", "a/b"])).toThrow();
+    });
+
+    test("an untracked repository fails with a hint", async () => {
+        const config = await writeConfigDirectory("{}");
+        const error = await workflowErrorFor([
+            "drain",
+            "acme/unknown",
+            "--config",
+            config,
+        ]);
+        expect(error.message).toContain("is not tracked");
+    });
+
+    test("--set reaches the repository's effective settings", async () => {
+        const config = await writeConfigDirectory("{}");
+        const options = await workflowOptionsFor([
+            "drain",
+            "owner/repository",
+            "--config",
+            config,
+            "--set",
+            "limits.reviewRounds=7",
+        ]);
+        expect(options.reviewRounds).toBe(7);
+    });
+
+    test("a live server's lock fails the drain, naming its URL", async () => {
+        const config = await writeConfigDirectory("{}");
+        const lock = makeFakeRunLockStore(() => true);
+        lock.seed({
+            kind: "held",
+            record: {
+                pid: 4242,
+                kind: "server",
+                url: "http://127.0.0.1:4100",
+                startedAt: "2026-10-13T00:00:00.000Z",
+            },
+        });
+        const error = await workflowErrorFor(
+            ["drain", "owner/repository", "--config", config],
+            { factories: { makeRunLock: () => lock } },
+        );
+        expect(error.message).toContain("http://127.0.0.1:4100");
+        expect(lock.held().kind).toBe("held");
+    });
+
+    test("a dead holder's lock is taken over with a notice and removed on exit", async () => {
+        const config = await writeConfigDirectory("{}");
+        const lock = makeFakeRunLockStore(() => false);
+        lock.seed({
+            kind: "held",
+            record: {
+                pid: 4242,
+                kind: "drain",
+                startedAt: "2026-10-13T00:00:00.000Z",
+            },
+        });
+        const stderr: string[] = [];
+        await workflowOptionsFor(
+            ["drain", "owner/repository", "--config", config],
+            {
+                output: { stdout: () => {}, stderr: (t) => stderr.push(t) },
+                factories: { makeRunLock: () => lock },
+            },
+        );
+        expect(stderr.join("")).toContain("Taking over");
+        expect(lock.held()).toEqual({ kind: "absent" });
     });
 });

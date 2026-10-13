@@ -63,7 +63,7 @@ workspace after a failure is
 a path dedicated to Ralphie:
 
 ```bash
-bunx @beremaran/ralphie owner/repository \
+bunx @beremaran/ralphie drain owner/repository \
   --set workspace=/tmp/ralphie
 ```
 
