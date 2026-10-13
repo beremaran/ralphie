@@ -69,6 +69,11 @@ An active run that has stopped starting issues because of an environmental
 fault and waits, with the affected session frozen, until the fault clears.
 _Avoid_: Halted, blocked, paused
 
+**Interrupted run**:
+An active run whose server stopped while it was working. It keeps its issues
+and their progress and does nothing until the user resumes or ends it.
+_Avoid_: Crashed run, suspended run, paused
+
 **Workspace**:
 The disposable directory holding the checkouts one run works in, one for each
 issue in flight. Ralphie deletes it before the run and after a successful one.
@@ -147,6 +152,6 @@ A merge for which GitHub reports the pull request merged and the configured
 branch contains its commit.
 
 **Awaiting merge**:
-An issue whose pull request is open; it is neither scheduled nor closed for
-its dependents.
+An issue whose pull request is ready for review; it is neither scheduled nor
+closed for its dependents.
 _Avoid_: Delivered, pending
