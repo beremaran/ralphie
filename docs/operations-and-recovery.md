@@ -98,7 +98,7 @@ and recovery artifacts) lives outside it, so removing the workspace never
 deletes an earlier run's log or diagnostics:
 
 ```text
-$XDG_STATE_HOME/ralphie/runs/<run-id>/
+$XDG_STATE_HOME/ralphie/runs/<owner>/<repo>/<run-id>/
 ├── state.json
 ├── events.jsonl
 └── issues/
@@ -106,9 +106,15 @@ $XDG_STATE_HOME/ralphie/runs/<run-id>/
 
 `$XDG_STATE_HOME` defaults to `~/.local/state` when it is unset or not an
 absolute path. Harness credentials and settings belong to each harness CLI and
-are never written under this path. Ralphie keeps the 20 most recent runs,
-including the one starting, and deletes older run directories when a run
-starts.
+are never written under this path. Owner and repository are lowercased.
+
+Retention is per repository. When a run finishes and the repository's
+effective `history.autoCleanup` is on, Ralphie deletes that repository's
+oldest finished runs beyond `history.keep` (read at that moment). Active and
+interrupted runs are neither counted nor deleted, and other repositories are
+untouched. Untracking a repository leaves its run history alone. Flat
+`runs/<run-id>/` directories from before 1.0 are ignored (never read,
+migrated or pruned); delete them by hand if you no longer need them.
 
 `events.jsonl` is the run's complete record in the order it happened, in
 every output mode: every progress event and, as `session_event` records (see
@@ -135,7 +141,7 @@ A successful or interrupted run uses this more detailed layout (harness
 configuration is not stored in this tree):
 
 ```text
-$XDG_STATE_HOME/ralphie/runs/<run-id>/
+$XDG_STATE_HOME/ralphie/runs/<owner>/<repo>/<run-id>/
 ├── state.json
 ├── events.jsonl
 └── issues/
@@ -324,6 +330,6 @@ Ralphie removes the entire workspace before preparing a run, after
 protected-path checks, and again after a successful run. This deletes the
 repository checkout; run history is outside the workspace and is not touched.
 Cleanup is skipped when the run drains with issue failures, fails, or is
-cancelled, so the checkout remains available. Run history is pruned
-separately, to the 20 most recent runs. Use a path dedicated to Ralphie; see
+cancelled, so the checkout remains available. Run history is cleaned
+up separately, per repository (see [State and artifacts](#state-and-artifacts)). Use a path dedicated to Ralphie; see
 [Safety](safety.md) for the destructive workspace contract.

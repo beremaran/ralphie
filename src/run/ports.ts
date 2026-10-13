@@ -86,3 +86,22 @@ export type RunLockStore = {
     readonly remove: () => Promise<void>;
     readonly isAlive: (pid: number) => boolean;
 };
+
+/** One run found in a repository's run history. */
+export type RunHistoryEntry = {
+    readonly runId: string;
+    /** True once the run's state is `complete`; false while active or interrupted. */
+    readonly finished: boolean;
+    /** Epoch milliseconds of the run's last state update. */
+    readonly updatedAt: number;
+};
+
+/** Outbound port for one repository's run history, scoped by `owner/repo`. */
+export type RunHistory = {
+    /** The repository's runs, newest first. */
+    readonly list: (
+        repository: string,
+    ) => Promise<ReadonlyArray<RunHistoryEntry>>;
+    /** Delete one run; rejects for a run that is active, interrupted or unknown. */
+    readonly delete: (repository: string, runId: string) => Promise<void>;
+};
