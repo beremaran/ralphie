@@ -37,7 +37,7 @@ that binds concrete adapters into the runtime bundle.
 | `github` | `src/github/` | Issue value objects, repository slug parsing, and the Octokit/`gh` adapters. |
 | `git` | `src/git/` | Checkout preparation, checkpoints, issue operations, invariants, and remote-safety adapters. |
 | `issues` | `src/issues/` | Domain (`domain/`), executors and artifact/recovery logic (`app/`), filesystem adapters (`adapters/`). |
-| `progress` | `src/progress/` | `ports.ts` contract plus the OpenTUI interactive adapter and the plain/JSON adapters. It renders only harness-neutral session events and imports nothing from `agent` or a harness adapter. |
+| `progress` | `src/progress/` | `ports.ts` contract plus one coordinator adapter that records progress and session events in the run's event log and, with `--output json`, writes the same records to stdout as JSON Lines. The `lifecycle` helpers format the stderr lines. It handles only harness-neutral session events and imports nothing from `agent` or a harness adapter. |
 | `run` | `src/run/` | Versioned run-state schemas, the state/event-log ports, and their adapters. |
 | `process` | `src/process/` | Bounded command runner port (timeout, abort, stdin, streamed stdout lines), the helper, and its adapter. |
 | `workspace` | `src/workspace/` | Path expansion, the workspace port, and the protected-removal adapter. |
@@ -65,7 +65,7 @@ driving `IssueWorkflow` port that the CLI invokes.
 
 The progress contract lives in `src/progress/ports.ts`; `src/progress/adapters/`
 implements it and is imported only by the composition root. `src/command.ts`
-owns the terminal decision and passes one shared `RunEventLog` to the
+takes the run-history lock (`src/run/app/lock.ts`, file access behind `RunLockStore`) and passes one shared `RunEventLog` to the
 coordinator (for persistence) and the runtime (the run closes it before
 removing the workspace). `tests/architecture.test.ts` enforces the adapter
 import rules, the no-I/O rule for non-adapter code, the Octokit confinement
@@ -159,4 +159,4 @@ the normal check gate.
 | Git checkpoints, safety, and branches | `src/git/` |
 | Durable run state, artifacts, diagnostics, and event audit | `src/issues/app/artifacts.ts`, `src/issues/app/recovery.ts`, `src/run/`, `src/issues/adapters/` |
 | Driving port and runtime bundle | `src/workflow/ports.ts`, `src/runtime.ts` |
-| Execution contracts, presentation, and exit semantics | `src/*/ports.ts`, `src/progress/adapters/` (OpenTUI, plain, JSON), `src/workflow/exit-code.ts` |
+| Execution contracts, presentation, and exit semantics | `src/*/ports.ts`, `src/progress/adapters/` (JSON Lines and lifecycle lines), `src/workflow/exit-code.ts` |

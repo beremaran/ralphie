@@ -24,7 +24,10 @@ import {
     type ProgressCoordinator,
     type ProgressCoordinatorOptions,
 } from "./progress/adapters/coordinator.ts";
-import { type ProgressRenderMode } from "./progress/adapters/progress.ts";
+import {
+    runStartedLine,
+    runSummaryLine,
+} from "./progress/adapters/lifecycle.ts";
 import {
     makeHarnessAdapters,
     makeLiveRuntime,
@@ -52,8 +55,15 @@ import { issueWorkflow } from "./workflow/workflow.ts";
 import type { IssueWorkflow, WorkflowOptions } from "./workflow/ports.ts";
 import { BUILD_INFO } from "./build-info.ts";
 import { makeRunEventLog } from "./run/adapters/event-log.ts";
-import type { RunControl, RunEventLog, RunLayout } from "./run/ports.ts";
-import { makeRunLayout, runHistoryDirectory } from "./run/adapters/layout.ts";
+import type { RunEventLog, RunLayout, RunLockStore } from "./run/ports.ts";
+import {
+    makeRunLayout,
+    runHistoryDirectory,
+    runHistoryLockPath,
+} from "./run/adapters/layout.ts";
+import { acquireRunLock } from "./run/app/lock.ts";
+import { makeFileRunLockStore } from "./run/adapters/lock.ts";
+import { systemClock } from "./run/adapters/env.ts";
 import { pruneRunHistory } from "./run/adapters/run-history.ts";
 import { RalphieError, errorMessage } from "./shared/error.ts";
 
@@ -90,6 +100,7 @@ const REMOVED_FLAG_MESSAGES: Readonly<Record<string, string>> = {
 type ParsedCli = {
     readonly init: boolean;
     readonly models: boolean;
+    readonly drain: boolean;
     readonly help: boolean;
     readonly version: boolean;
     readonly options: RalphieCliOptions;
@@ -176,7 +187,43 @@ const parseCliOptions = (
     };
 };
 
-/** Parse the public `ralphie [owner/]repository [options]` command line. */
+const COMMANDS = ["init", "models", "drain"] as const;
+
+const unknownCommand = (argument: string): RalphieError =>
+    new RalphieError({
+        message: `Unknown command "${argument}". To drain a repository, run: ralphie drain ${argument}\nRun ralphie --help for the commands.`,
+    });
+
+/** Reject an unknown command, a wrong argument count, or flags a command refuses. */
+const assertCommandShape = (
+    command: string | undefined,
+    rest: ReadonlyArray<string>,
+    values: Record<string, unknown>,
+): void => {
+    if (command === undefined) return;
+    if (!COMMANDS.some((name) => name === command)) {
+        throw unknownCommand(command);
+    }
+    const drain = command === "drain";
+    if (drain && rest.length === 0) {
+        throw new RalphieError({
+            message: "Missing repository: run ralphie drain owner/repo.",
+        });
+    }
+    if (rest.length > (drain ? 1 : 0)) {
+        throw new Error(`Unexpected argument: ${rest[drain ? 1 : 0]}`);
+    }
+    if (
+        command === "models" &&
+        (values.config !== undefined || values.set !== undefined)
+    ) {
+        throw new Error(
+            "ralphie models does not accept --config or --set; it queries every supported harness on PATH.",
+        );
+    }
+};
+
+/** Parse the public `ralphie <command> [options]` command line. */
 export const parseCliArgs = (args: ReadonlyArray<string>): ParsedCli => {
     rejectRemovedFlags(args);
     const parsed = parseArgs({
@@ -185,64 +232,33 @@ export const parseCliArgs = (args: ReadonlyArray<string>): ParsedCli => {
         allowPositionals: true,
         strict: true,
     });
-    if (parsed.positionals.length > 1) {
-        throw new Error(`Unexpected argument: ${parsed.positionals[1]}`);
-    }
-
+    const [command, ...rest] = parsed.positionals;
     const values = parsed.values as Record<string, unknown>;
-    const init = parsed.positionals[0] === "init";
-    const models = parsed.positionals[0] === "models";
-    if (models && (values.config !== undefined || values.set !== undefined)) {
-        throw new Error(
-            "ralphie models does not accept --config or --set; it queries every supported harness on PATH.",
-        );
-    }
+    const version = asBoolean(values, "version");
+    assertCommandShape(command, rest, values);
+    const drain = command === "drain";
     return {
-        init,
-        models,
-        help: asBoolean(values, "help"),
-        version: asBoolean(values, "version"),
-        options: parseCliOptions(
-            values,
-            init || models ? undefined : parsed.positionals[0],
-        ),
+        init: command === "init",
+        models: command === "models",
+        drain,
+        help: asBoolean(values, "help") || (command === undefined && !version),
+        version,
+        options: parseCliOptions(values, drain ? rest[0] : undefined),
     };
 };
 
-export type CliTerminalInfo = {
-    readonly isInteractive: boolean;
-    readonly isCI: boolean;
-    readonly width: number;
-};
-
-export const terminalInfo = (): CliTerminalInfo => ({
-    isInteractive:
-        process.stdin.isTTY === true && process.stderr.isTTY === true,
-    isCI: process.env.CI === "true" || process.env.CI === "1",
-    width: process.stderr.columns ?? 80,
-});
-
-const resolveProgressMode = (
-    config: ResolvedRalphieConfig,
-    terminal: CliTerminalInfo,
-): ProgressRenderMode => {
-    if (config.json) return "json";
-    if (terminal.isInteractive && !terminal.isCI && process.stderr.isTTY) {
-        return "interactive";
-    }
-    return "plain";
-};
-
-export const HELP_TEXT = `Usage: ralphie [owner/]repository [options]
+export const HELP_TEXT = `Usage: ralphie drain [owner/]repository [options]
        ralphie init [--config <dir>]
        ralphie models [--output json]
 
 Turn open GitHub issues into reviewed commits through coding-agent harnesses.
 
-The repository is owner/name or a GitHub HTTPS or SSH clone URL. A bare name
-takes its owner from the gh login. The repository must be tracked: it needs a
-repos/<owner>/<repo>.yaml file in the config directory. Every other setting
-comes from config.yaml and that file. \`ralphie init\` finds the harnesses on
+\`ralphie drain\` works through a repository's ready issues headlessly, then
+exits. The repository is owner/name or a GitHub HTTPS or SSH clone URL. A bare
+name takes its owner from the gh login. The repository must be tracked: it
+needs a repos/<owner>/<repo>.yaml file in the config directory. Every other
+setting comes from config.yaml and that file. Only one drain (or server) runs
+at a time. \`ralphie init\` finds the harnesses on
 PATH and writes a starter config.yaml and an empty repos/ directory, never
 overwriting an existing config.yaml. \`ralphie models\` lists models from every
 supported harness on PATH, without a repository or config. Unavailable harnesses are
@@ -251,9 +267,11 @@ reported separately.
 Options:
       --config <dir>           Directory holding config.yaml and repos/
                                (default $XDG_CONFIG_HOME/ralphie, else ~/.config/ralphie)
-      --set <path=value>       Override a config key for this run (repeatable), for example
+      --set <path=value>       Override a repository setting for this run (repeatable); never
+                               written to a file, for example
                                --set limits.reviewRounds=3 or --set intake.sort=updated:desc
-      --output <mode>          Output: default (TUI on a terminal, plain when piped) or json
+      --output <mode>          Output: default (lifecycle lines on stderr) or json
+                               (the event-log records as JSON Lines on stdout)
   -h, --help                   Show this help
   -v, --version                Show version (use --output json for build metadata)
 
@@ -262,6 +280,9 @@ Environment:
   GH_TOKEN                     GitHub.com token for gh (preferred)
   GITHUB_TOKEN                 Fallback GitHub.com token alias for gh
                                Interactive \`gh auth login\` or a mounted GitHub CLI profile is not required
+
+Exit codes: 0 the queue drained (hand-offs count), 1 failure, 75 a limit,
+outage or expired login halted the run, 130 interrupted.
 
 Sessions run through the harness CLIs named in the config file (claude by
 default), which bring their own login or credentials.
@@ -282,6 +303,8 @@ export type CommandFactories = {
         readonly skills: SkillInjectionSettings;
     }) => CommandRuntime;
     readonly runWorkflow?: IssueWorkflow["run"];
+    /** Opens the run-history lock file at a path. */
+    readonly makeRunLock?: (path: string) => RunLockStore;
     /** Checks the assigned harnesses before any work starts. */
     readonly checkHarnesses?: HarnessStartupChecker;
     /** Detects installed harnesses for `ralphie init`. */
@@ -301,7 +324,6 @@ export type CommandOutput = {
 
 export type RunCommandInput = {
     readonly signal?: AbortSignal;
-    readonly terminal?: CliTerminalInfo;
     /** Explicit test seams; production callers should use the defaults. */
     readonly factories?: CommandFactories;
     readonly output?: CommandOutput;
@@ -322,6 +344,7 @@ const resolveCommandFactories = (
     makeCoordinator: factories.makeCoordinator ?? makeProgressCoordinator,
     makeRuntime: factories.makeRuntime ?? makeLiveRuntime,
     runWorkflow: factories.runWorkflow ?? issueWorkflow.run,
+    makeRunLock: factories.makeRunLock ?? makeFileRunLockStore,
     checkHarnesses:
         factories.checkHarnesses ??
         makeHarnessStartupChecker(
@@ -381,21 +404,15 @@ const eventLogFor = (layout: RunLayout): RunEventLog =>
 
 const makeCommandCoordinator = (
     config: ResolvedRalphieConfig,
-    terminal: CliTerminalInfo,
     runId: string,
     factory: NonNullable<CommandFactories["makeCoordinator"]>,
     output: CommandOutput,
     eventLog: RunEventLog,
-    eventLogPath: string,
 ): ProgressCoordinator =>
     factory({
-        mode: resolveProgressMode(config, terminal),
-        width: () => process.stderr.columns ?? terminal.width,
-        write: config.json ? output.stdout : output.stderr,
-        colors: terminal.isInteractive && !terminal.isCI,
         runId,
         eventLog,
-        eventLogPath,
+        ...(config.json ? { json: output.stdout } : {}),
     });
 
 /**
@@ -433,7 +450,6 @@ const workflowOptionsFor = (
     config: ResolvedRalphieConfig,
     input: RunCommandInput,
     runId: string,
-    control?: RunControl,
 ): WorkflowOptions => {
     const { settings } = config;
     return {
@@ -458,7 +474,6 @@ const workflowOptionsFor = (
         },
         workspace: settings.workspace,
         ...(input.signal === undefined ? {} : { signal: input.signal }),
-        ...(control === undefined ? {} : { control }),
         runId,
         handOffLabels: handOffLabelsFrom(settings.labels),
         ...(settings.triage.enabled
@@ -573,10 +588,87 @@ const runInitCommand = async (
             `Created ${result.repositoriesDirectory}`,
             `Harnesses found: ${result.detected.join(", ")}`,
             `Edit ${result.path}, then track a repository by creating ${join(result.repositoriesDirectory, "<owner>", "<repo>.yaml")} (an empty file is enough).`,
-            "Run it with: ralphie owner/repository",
+            "Run it with: ralphie drain owner/repository",
             "",
         ].join("\n"),
     );
+};
+
+/** Drain the repository's queue once, holding the run-history lock. */
+const runDrainCommand = async (
+    factories: Required<CommandFactories>,
+    output: CommandOutput,
+    options: RalphieCliOptions,
+    input: RunCommandInput,
+): Promise<void> => {
+    const config = await resolveRalphieConfig(
+        options,
+        configSourcesFor(input, factories.githubLogin),
+    );
+    const lock = await acquireRunLock(
+        factories.makeRunLock(
+            runHistoryLockPath(
+                input.environment ?? process.env,
+                input.homeDirectory ?? homedir(),
+            ),
+        ),
+        {
+            pid: process.pid,
+            kind: "drain",
+            startedAt: systemClock.now().toISOString(),
+        },
+        (notice) => output.stderr(`${notice}\n`),
+    );
+    let runEventLog: RunEventLog | undefined;
+    let coordinator: ProgressCoordinator | undefined;
+    let runtime: CommandRuntime | undefined;
+    let commandError: Error | undefined;
+
+    try {
+        const runId = crypto.randomUUID();
+        const layout = await prepareRunHistory(config, input, runId);
+        runEventLog = eventLogFor(layout);
+        if (!config.json) {
+            output.stderr(runStartedLine(runId, layout.runRoot));
+        }
+        coordinator = makeCommandCoordinator(
+            config,
+            runId,
+            factories.makeCoordinator,
+            output,
+            runEventLog,
+        );
+        await runStartupChecks(
+            config,
+            factories.checkHarnesses,
+            coordinator.progress,
+        );
+        runtime = factories.makeRuntime({
+            progress: coordinator.progress,
+            layout,
+            sessionListener: coordinator.sessionListener,
+            skills: skillSettingsFor(config),
+        });
+        const summary = await factories.runWorkflow(
+            workflowOptionsFor(config, input, runId),
+            runtime,
+        );
+        process.exitCode = RalphieExitCode.Success;
+        if (!config.json) output.stderr(runSummaryLine(runId, summary.counts));
+    } catch (error) {
+        commandError = commandErrorFor(
+            error,
+            input.signal ?? new AbortController().signal,
+        );
+        throw commandError;
+    } finally {
+        try {
+            await disposeCommandResources(runtime, coordinator, commandError);
+        } finally {
+            runEventLog?.close();
+            await lock.release();
+        }
+    }
 };
 
 export const runCommand = async (
@@ -612,53 +704,5 @@ export const runCommand = async (
         await runInitCommand(factories, output, parsed.options, input);
         return;
     }
-    const config = await resolveRalphieConfig(
-        parsed.options,
-        configSourcesFor(input, factories.githubLogin),
-    );
-
-    const terminal = input.terminal ?? terminalInfo();
-    const runId = crypto.randomUUID();
-    const layout = await prepareRunHistory(config, input, runId);
-    const runEventLog = eventLogFor(layout);
-    let coordinator: ProgressCoordinator | undefined;
-    let runtime: CommandRuntime | undefined;
-    let commandError: Error | undefined;
-
-    try {
-        coordinator = makeCommandCoordinator(
-            config,
-            terminal,
-            runId,
-            factories.makeCoordinator,
-            output,
-            runEventLog,
-            layout.eventLogPath,
-        );
-        await runStartupChecks(
-            config,
-            factories.checkHarnesses,
-            coordinator.progress,
-        );
-        runtime = factories.makeRuntime({
-            progress: coordinator.progress,
-            layout,
-            sessionListener: coordinator.sessionListener,
-            skills: skillSettingsFor(config),
-        });
-        await factories.runWorkflow(
-            workflowOptionsFor(config, input, runId, coordinator.control),
-            runtime,
-        );
-        process.exitCode = RalphieExitCode.Success;
-    } catch (error) {
-        commandError = commandErrorFor(
-            error,
-            input.signal ?? new AbortController().signal,
-        );
-        throw commandError;
-    } finally {
-        await disposeCommandResources(runtime, coordinator, commandError);
-        runEventLog.close();
-    }
+    await runDrainCommand(factories, output, parsed.options, input);
 };

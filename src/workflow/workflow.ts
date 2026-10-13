@@ -33,7 +33,7 @@ import {
     type RunState,
     RunStateStatus,
 } from "../run/state.ts";
-import type { Clock, RunControl } from "../run/ports.ts";
+import type { Clock } from "../run/ports.ts";
 import {
     RalphieError,
     errorMessage,
@@ -59,36 +59,6 @@ const unreachableOutcome = (outcome: never): never => {
 
 const checkCancellation = (signal: AbortSignal | undefined): void =>
     throwIfAborted(signal, "Run cancelled before the next operation started.");
-
-/**
- * Wait for the queue control without stranding a cancelled run: aborting the
- * run releases a paused gate so the workflow can observe the cancellation.
- */
-const waitForQueueControl = async (
-    control: RunControl | undefined,
-    signal: AbortSignal | undefined,
-): Promise<void> => {
-    const gate = control?.waitForQueue() ?? Promise.resolve();
-    if (signal === undefined) {
-        await gate;
-        return;
-    }
-    if (signal.aborted) {
-        checkCancellation(signal);
-    }
-    let onAbort: (() => void) | undefined;
-    const cancelled = new Promise<void>((resolve) => {
-        onAbort = resolve;
-        signal.addEventListener("abort", onAbort, { once: true });
-    });
-    try {
-        await Promise.race([gate, cancelled]);
-    } finally {
-        if (onAbort !== undefined) {
-            signal.removeEventListener("abort", onAbort);
-        }
-    }
-};
 
 const outcomeMessage = (
     issueNumber: number,
@@ -438,7 +408,6 @@ type WorkflowConfiguration = {
     readonly verificationFixes?: number;
     readonly workspace: string;
     readonly signal?: AbortSignal;
-    readonly control?: RunControl;
     readonly handOffLabels: HandOffLabels;
     readonly triage?: WorkflowTriageOptions;
     readonly actualRunId: string;
@@ -468,7 +437,6 @@ const makeWorkflowConfiguration = (
         verificationFixes,
         workspace,
         signal,
-        control,
         runId,
         handOffLabels = CANONICAL_HAND_OFF_LABELS,
         triage,
@@ -485,7 +453,6 @@ const makeWorkflowConfiguration = (
         verificationFixes,
         workspace,
         signal,
-        ...(control === undefined ? {} : { control }),
         handOffLabels,
         ...(triage === undefined ? {} : { triage }),
         actualRunId: runId,
@@ -573,15 +540,11 @@ const emitRunSucceeded = async (
     progress: ProgressReporterService,
     config: WorkflowConfiguration,
     summary: WorkflowSummary,
-    stoppedByRequest: boolean,
 ): Promise<void> => {
     await progress.emit({
         stage: "run",
         status: "succeeded",
-        message: summaryMessage(
-            stoppedByRequest ? "Run stopped by request" : "Run completed",
-            summary.counts,
-        ),
+        message: summaryMessage("Run completed", summary.counts),
         details: {
             runId: summary.runId,
             counts: summary.counts,
@@ -668,7 +631,6 @@ export const workflow = async (
         roles,
         workspace,
         signal,
-        control,
         handOffLabels,
         triage: triageOptions,
         actualRunId,
@@ -676,7 +638,6 @@ export const workflow = async (
     } = config;
     await emitRunStarted(progress, config);
 
-    let stoppedByRequest = false;
     let activeIssue: RunState["activeIssue"] | undefined;
     const activeQueueIssues = new Map<number, GitHubIssue>();
     let persistCancellationState: (() => Promise<void>) | undefined;
@@ -1296,18 +1257,6 @@ export const workflow = async (
             return true;
         };
 
-        const stopQueueIfRequested = async (): Promise<boolean> => {
-            if (control?.stopAfterCurrent() !== true) return false;
-            stoppedByRequest = true;
-            await progress.emit({
-                stage: "issue-queue",
-                status: "info",
-                message:
-                    "Stopping the queue after the current issue by request.",
-            });
-            return true;
-        };
-
         let halted:
             | {
                   readonly issueNumber: number;
@@ -1320,9 +1269,7 @@ export const workflow = async (
 
         const processQueue = async (): Promise<void> => {
             const step = async (): Promise<boolean> => {
-                await waitForQueueControl(control, signal);
                 checkCancellation(signal);
-                if (await stopQueueIfRequested()) return false;
                 return await processNextIssue();
             };
             while (queue.state() === IssueQueueState.Ready) {
@@ -1396,7 +1343,7 @@ export const workflow = async (
 
     try {
         const summary = await run();
-        await emitRunSucceeded(progress, config, summary, stoppedByRequest);
+        await emitRunSucceeded(progress, config, summary);
         return summary;
     } catch (error) {
         const finalError = await cancellationError(error, config, {

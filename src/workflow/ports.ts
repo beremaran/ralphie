@@ -27,7 +27,6 @@ import type { ProgressReporterService } from "../progress/ports.ts";
 import type {
     Clock,
     IdGenerator,
-    RunControl,
     RunLayout,
     RunStateStoreService,
 } from "../run/ports.ts";
@@ -89,8 +88,6 @@ export type WorkflowOptions = {
     readonly verificationFixes?: number;
     readonly workspace: string;
     readonly signal?: AbortSignal;
-    /** Interactive queue control; absent for non-interactive runs. */
-    readonly control?: RunControl;
     readonly runId: string;
     /** The triage state labels hand-offs apply; canonical names by default. */
     readonly handOffLabels?: HandOffLabels;

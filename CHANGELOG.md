@@ -7,6 +7,19 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- The command surface is `ralphie drain owner/repo`, `init`, `models` and
+  `--version`/`--help`. `ralphie owner/repo` now fails with a pointer to
+  `ralphie drain owner/repo`; bare `ralphie` prints the help. `drain` accepts
+  `--set` paths into the repository's effective settings, never writes a file,
+  and exits `0` when the queue drained, `1` on failure, `75` when the run was
+  halted and `130` on Ctrl-C or SIGTERM.
+- Output: without `--output json`, only the run id and run-history path, then
+  a final summary, go to stderr. `--output json` prints exactly the records
+  `events.jsonl` persists.
+- `drain` takes a run-history lock at `<state>/ralphie/lock` (`{ pid, kind,
+  url?, startedAt }`). A dead holder's lock is taken over with a notice; a
+  live one fails the command.
+
 - Configuration is now a directory: `config.yaml` plus one
   `repos/<owner>/<repo>.yaml` per tracked repository. A repository is tracked
   exactly when its file exists (an empty file is valid), and `ralphie` accepts
@@ -24,6 +37,9 @@ All notable changes to Ralphie are documented here. The project follows
   and `history.keep`.
 
 ### Removed
+
+- The terminal UI, the plain-text output and the `@opentui/core` dependency,
+  with the pause and stop controls that only the UI used.
 
 - The `repos` and `defaultOwner` config keys. Move each `repos` entry into
   `repos/<owner>/<repo>.yaml`; a bare repository name now always uses the

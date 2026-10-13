@@ -15,7 +15,7 @@ bun run lint                       # Biome; the only rule is cognitive complexit
 bun run format                     # Biome, 4-space indent, double quotes, semicolons
 bun run source:audit               # offline reachability audit from index.ts / scripts/build.ts
 bun run build                      # bundles dist/ralphie.js
-bun run start -- owner/repo        # run from source (needs a config file; `ralphie init` writes one)
+bun run start -- drain owner/repo  # run from source (needs a config file; `ralphie init` writes one)
 bun run skills:sync [ref]          # refresh vendor/mattpocock-skills from upstream (network)
 bun run smoke:live -- --scratch-repo owner/repo   # opt-in live run against a scratch repo; never part of check
 ```
@@ -45,7 +45,7 @@ The `harness` context owns the provider-neutral port, the service that runs sess
 
 Sessions run Matt Pocock's skills from the pinned, hand-edit-forbidden copy in `vendor/mattpocock-skills/` (change it only with `bun run skills:sync`; local changes belong in prompt overlays, see ADR-0002). Hand-offs are the only way an issue is handed back to a human: they live in `issues/domain/hand-off.ts`, `issues/app/hand-off.ts` and `github/adapters/hand-off.ts`, and every comment Ralphie posts goes through `withDisclaimer`.
 
-The progress UI (`src/progress/adapters/`) has an OpenTUI interactive adapter (`tui.ts`, with an issue sidebar, transcripts, pause/stop controls; it renders only harness-neutral session events) plus plain and JSON Lines adapters behind `progress/ports.ts`.
+Progress (`src/progress/adapters/`) has no terminal UI: the coordinator records harness-neutral progress and session events in the run's event log and, with `--output json`, writes the same records as JSON Lines; `lifecycle.ts` formats the stderr lines. `drain` holds the run-history lock (`src/run/app/lock.ts`, `RunLockStore` port).
 
 Run state, the event log (with session transcripts) and recovery artifacts live in run history at `$XDG_STATE_HOME/ralphie/runs/<run-id>/` (default `~/.local/state`), outside the workspace, pruned to the last 20 runs. Agent config and credentials are never stored there; each harness CLI keeps its own login and credentials, and the `harnesses`/`roles` config keys choose the harness, model and effort per role.
 

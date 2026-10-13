@@ -116,7 +116,7 @@ environment you run Ralphie in.
 Run against the `ready-for-agent` issues of a repository you control:
 
 ```bash
-bunx @beremaran/ralphie owner/repository
+bunx @beremaran/ralphie drain owner/repository
 ```
 
 When running from source, use the source entry point instead:

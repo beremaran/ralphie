@@ -14,13 +14,24 @@ const safeRunId = (runId: string): string =>
 export const runHistoryDirectory = (
     environment: Readonly<Record<string, string | undefined>>,
     homeDirectory: string,
+): string => join(ralphieStateDirectory(environment, homeDirectory), "runs");
+
+/** `<state>/ralphie/lock`: the single lock guarding run history. */
+export const runHistoryLockPath = (
+    environment: Readonly<Record<string, string | undefined>>,
+    homeDirectory: string,
+): string => join(ralphieStateDirectory(environment, homeDirectory), "lock");
+
+const ralphieStateDirectory = (
+    environment: Readonly<Record<string, string | undefined>>,
+    homeDirectory: string,
 ): string => {
     const stateHome = environment.XDG_STATE_HOME;
     const root =
         stateHome !== undefined && stateHome !== "" && isAbsolute(stateHome)
             ? stateHome
             : join(homeDirectory, ".local", "state");
-    return join(root, "ralphie", "runs");
+    return join(root, "ralphie");
 };
 
 /** Resolve the filesystem layout for one run; the only place that knows it. */

@@ -19,7 +19,7 @@ const runModels = async (args: ReadonlyArray<string>, available = true) => {
                 throw new Error("must not create a workflow");
             },
             makeCoordinator: () => {
-                throw new Error("must not create a TUI");
+                throw new Error("must not create a coordinator");
             },
             githubLogin: () => {
                 throw new Error("must not contact GitHub");
@@ -36,7 +36,7 @@ describe("models command", () => {
         expect(stdout.join("")).toContain("claude:\n  opus  Opus");
         expect(stdout.join("")).toContain("codex: unavailable (not installed)");
         expect(parseCliArgs(["models"]).options.repo).toBeUndefined();
-        expect(parseCliArgs(["owner/models"]).options.repo).toBe(
+        expect(parseCliArgs(["drain", "owner/models"]).options.repo).toBe(
             "owner/models",
         );
     });

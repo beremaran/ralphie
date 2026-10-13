@@ -16,45 +16,14 @@ Tasks and issues are intentionally processed sequentially so the event stream
 remains ordered. JSON output carries every session event for integrations; see
 [Session events](#session-events).
 
-Ralphie adapts its presentation to its environment. `--output default`
-resolves to the full-screen TUI only when stdin and stderr are both TTYs and
-`CI` is neither `"true"` nor `"1"`; otherwise it uses append-only `plain`
-lines.
-
-- Interactive terminals get an OpenTUI application (the same rendering core
-  OpenCode 1.0 uses): a borderless layout with a background header line
-  (repository, pause state), an issue sidebar, a scrollable
-  transcript that streams assistant text as it arrives, and a footer status
-  line (stage, activity, elapsed time). Transcript turns start with a colored
-  `● <harness> · <title>` role label and blank-line separation; assistant text
-  is indented and plain, thinking is dim, each tool call is one row
-  (`✓ $ <command> · 1.2s`, `✓ read <path>`, `✗ <tool> <path> · failed:
-  <detail>`), and a session error is a red `✗ <message>` row. The sidebar
-  lists every issue discovered in the run with its outcome (`○` queued, `▶`
-  active, `✓` completed, `✗` failed, `⚠` hand-off, `−` skipped) and
-  follows the active issue until you navigate away with `[`/`]` or
-  Ctrl+Left/Right; each issue keeps its own transcript, so processed issues
-  stay browsable while the run continues. The queue starts
-  paused so the discovered plan can be inspected before work begins; `p`
-  resumes or pauses it between issues, `s` stops the queue after the active
-  issue and drains the run normally, and `q` (like Ctrl-C) cancels immediately.
-  The footer and sidebar hints show the pending pause or stop. Tool output, long commands, and deep paths stay inside the
-  transcript panel; resize is handled by the renderer; Ctrl-C is forwarded as
-  SIGINT so cancellation still restores the checkout and saves state; disposal
-  destroys the renderer and restores the terminal.
-- CI and redirected output are the deterministic noninteractive fallback:
-  append-only, byte-identical across identical runs, with neither ANSI cursor
-  controls (`ESC`) nor carriage-return bytes; `stripTerminalControls` is an
-  identity no-op on these streams. Each session is a block that opens with
-  `╭─ <harness> · <title>` and closes with `╰─ done`. Assistant and thinking
-  text are buffered per block and printed as complete `│  ` lines; each tool
-  call gets one line, each tool completion one summary line
-  (`│  ✓ <tool> done` or `│  ✗ <tool> failed: <output>`), and each session
-  error one `│  ✗ <message>` line. Usage is not printed.
-- `--output json` writes progress records and `session_event` records one per
-  line to stdout with stderr empty: every non-empty line parses as one
-  complete JSON record, human headers/glyphs never appear, and values are
-  preserved as supplied.
+A run writes two things. The progress and session records go to the run's
+`events.jsonl` in run history. Without `--output json`, only lifecycle lines
+reach stderr: first the run id and the run-history path, then, when the queue
+has drained, a one-line summary of the outcome counts. Failures are reported by
+the error message and the exit code. With `--output json`, stdout carries
+exactly the records `events.jsonl` persists, one JSON object per line, and
+stderr stays empty: every line parses as one complete JSON record and values
+are preserved as supplied. There is no terminal UI.
 
 JSON events use a stable operational vocabulary and include `runId`,
 `timestamp`, `stage`, `status`, and `message`. Pre-flight and hand-off events identify
@@ -67,12 +36,17 @@ diagnostic or artifact path, and queue position.
 Depending on the event, it may also include the repository, review attempt,
 session ID, commit SHA, created issue numbers, or diagnostic paths. Supplied
 progress-event values are preserved as-is; session transcripts are never
-redacted, and terminal control sequences are stripped at the
-reporting boundary.
+redacted..
 
-When the interactive view closes, it leaves a short summary on stderr: the
-run's final message, one line for every issue that was handed off or failed,
-and the path of the run's `events.jsonl`.
+### Run-history lock
+
+`<state>/ralphie/lock` (`$XDG_STATE_HOME`, default `~/.local/state`) is
+created exclusively and holds `{ "pid", "kind", "url"?, "startedAt" }`. `drain`
+writes `kind: "drain"`; the server will write `kind: "server"` with its URL. A
+lock whose pid is no longer running is taken over with a notice on stderr. A
+live lock fails the command, naming the server's URL when `kind` is `server`
+and the pid otherwise. A clean exit removes the lock. A lock file that cannot
+be parsed is treated like a dead holder's.
 
 ### Session events
 

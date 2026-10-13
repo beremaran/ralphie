@@ -29,9 +29,6 @@ const build = async (): Promise<void> => {
         target: "bun",
         outdir: "./dist",
         naming: { entry: "ralphie.js" },
-        // Keep the terminal UI out of the bundle; npm installs it from
-        // package.json dependencies.
-        external: ["@opentui/core"],
         define: {
             RALPHIE_BUILD_INFO: JSON.stringify(buildInfo),
         },

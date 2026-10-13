@@ -39,6 +39,7 @@ verify:
         );
 
         const options = await workflowOptionsFor([
+            "drain",
             "acme/api",
             "--config",
             config,
@@ -64,6 +65,7 @@ verify:
         const config = await writeConfigDirectory("");
 
         const options = await workflowOptionsFor([
+            "drain",
             "acme/api",
             "--config",
             config,
@@ -111,8 +113,18 @@ limits:
     test("a repository file overrides config.yaml settings for its repository only", async () => {
         const config = await layered();
 
-        const api = await workflowOptionsFor(["acme/api", "--config", config]);
-        const web = await workflowOptionsFor(["acme/web", "--config", config]);
+        const api = await workflowOptionsFor([
+            "drain",
+            "acme/api",
+            "--config",
+            config,
+        ]);
+        const web = await workflowOptionsFor([
+            "drain",
+            "acme/web",
+            "--config",
+            config,
+        ]);
 
         expect(api).toMatchObject({
             branch: "develop",
@@ -138,6 +150,7 @@ limits:
         const config = await layered();
 
         const options = await workflowOptionsFor([
+            "drain",
             "https://github.com/ACME/API.git",
             "--config",
             config,
@@ -150,6 +163,7 @@ limits:
         const config = await layered();
 
         const options = await workflowOptionsFor([
+            "drain",
             "acme/api",
             "--config",
             config,
@@ -172,6 +186,7 @@ limits:
         const config = await layered();
 
         const options = await workflowOptionsFor([
+            "drain",
             "acme/api",
             "--config",
             config,
@@ -193,14 +208,17 @@ describe("repository resolution", () => {
         const config = await writeConfigDirectory("{}", { "octocat/api": "" });
         let lookups = 0;
 
-        const options = await workflowOptionsFor(["api", "--config", config], {
-            factories: {
-                githubLogin: async () => {
-                    lookups += 1;
-                    return "octocat";
+        const options = await workflowOptionsFor(
+            ["drain", "api", "--config", config],
+            {
+                factories: {
+                    githubLogin: async () => {
+                        lookups += 1;
+                        return "octocat";
+                    },
                 },
             },
-        });
+        );
 
         expect(options.repo).toBe("octocat/api");
         expect(lookups).toBe(1);
@@ -217,6 +235,7 @@ describe("repository resolution", () => {
             ["git@github.com:globex/web.git", "globex/web"],
         ] as const) {
             const options = await workflowOptionsFor([
+                "drain",
                 argument,
                 "--config",
                 config,
@@ -226,7 +245,7 @@ describe("repository resolution", () => {
     });
 
     test("rejects an invalid repository before reading config", async () => {
-        const error = await workflowErrorFor(["not a repo"]);
+        const error = await workflowErrorFor(["drain", "not a repo"]);
 
         expect(error.message).toBe(
             "Invalid GitHub repository: not a repo. Expected owner/repository.",
@@ -239,6 +258,7 @@ describe("tracked repositories", () => {
         const config = await writeConfigDirectory("{}");
 
         const error = await workflowErrorFor([
+            "drain",
             "acme/unknown",
             "--config",
             config,
@@ -253,6 +273,7 @@ describe("tracked repositories", () => {
         const config = await writeConfigDirectory("{}", { "acme/empty": "" });
 
         const options = await workflowOptionsFor([
+            "drain",
             "acme/empty",
             "--config",
             config,
@@ -302,6 +323,7 @@ describe("tracked repositories", () => {
             await writeFile(join(config, "repos", stray), "");
 
             const error = await workflowErrorFor([
+                "drain",
                 "acme/web",
                 "--config",
                 config,
@@ -318,6 +340,7 @@ describe("tracked repositories", () => {
         await writeFile(join(config, "repos", "acme", "api.yaml.bak"), "");
 
         const options = await workflowOptionsFor([
+            "drain",
             "acme/api",
             "--config",
             config,
@@ -379,6 +402,7 @@ describe("new keys", () => {
             "maxIssuesInFlight: 0\nhistory:\n  keep: 1.5\n",
         );
         const globalError = await workflowErrorFor([
+            "drain",
             "acme/api",
             "--config",
             global,
@@ -390,6 +414,7 @@ describe("new keys", () => {
             "acme/api": "concurrency: -1\nmerge: sometimes\n",
         });
         const localError = await workflowErrorFor([
+            "drain",
             "acme/api",
             "--config",
             local,
@@ -406,8 +431,18 @@ describe("failure scope", () => {
         });
         const path = join(config, "repos", "acme", "api.yaml");
 
-        const error = await workflowErrorFor(["acme/api", "--config", config]);
-        const web = await workflowOptionsFor(["acme/web", "--config", config]);
+        const error = await workflowErrorFor([
+            "drain",
+            "acme/api",
+            "--config",
+            config,
+        ]);
+        const web = await workflowOptionsFor([
+            "drain",
+            "acme/web",
+            "--config",
+            config,
+        ]);
 
         expect(error.message).toStartWith(
             `Invalid configuration in ${path}:\n`,
@@ -422,6 +457,7 @@ describe("failure scope", () => {
 
         for (const argument of ["acme/api", "acme/web"]) {
             const error = await workflowErrorFor([
+                "drain",
                 argument,
                 "--config",
                 config,
@@ -438,7 +474,12 @@ describe("failure scope", () => {
             { "acme/api": "labels:\n  ready-for-human: Ready\n" },
         );
 
-        const error = await workflowErrorFor(["acme/api", "--config", config]);
+        const error = await workflowErrorFor([
+            "drain",
+            "acme/api",
+            "--config",
+            config,
+        ]);
 
         expect(error.message).toContain(
             "  labels.ready-for-human: uses the same label as ready-for-agent",
@@ -465,7 +506,12 @@ describe("key placement", () => {
             "acme/api": "workspace: /tmp/w\nmaxIssuesInFlight: 2\n",
         });
 
-        const error = await workflowErrorFor(["acme/api", "--config", config]);
+        const error = await workflowErrorFor([
+            "drain",
+            "acme/api",
+            "--config",
+            config,
+        ]);
 
         expect(error.message).toContain("  workspace: belongs in config.yaml");
         expect(error.message).toContain(
@@ -548,6 +594,7 @@ const failureFor = async (
 ): Promise<{ readonly config: string; readonly message: string }> => {
     const directory = await writeConfigDirectory(yaml);
     const error = await workflowErrorFor([
+        "drain",
         "acme/api",
         "--config",
         directory,
@@ -622,6 +669,7 @@ roles:
     effort: high
 `);
         const options = await workflowOptionsFor([
+            "drain",
             "acme/api",
             "--config",
             config,
@@ -660,6 +708,7 @@ roles:
         );
 
         const options = await workflowOptionsFor([
+            "drain",
             "acme/api",
             "--config",
             config,
@@ -747,7 +796,7 @@ describe("configuration location", () => {
         );
         await trackApi(directory);
 
-        const options = await workflowOptionsFor(["acme/api"], {
+        const options = await workflowOptionsFor(["drain", "acme/api"], {
             environment: { XDG_CONFIG_HOME: xdg },
         });
 
@@ -764,7 +813,7 @@ describe("configuration location", () => {
         );
         await trackApi(directory);
 
-        const options = await workflowOptionsFor(["acme/api"], {
+        const options = await workflowOptionsFor(["drain", "acme/api"], {
             environment: {},
             homeDirectory: home,
         });
@@ -775,7 +824,7 @@ describe("configuration location", () => {
     test("fails clearly when there is no config file", async () => {
         const home = await temporaryDirectory();
 
-        const error = await workflowErrorFor(["acme/api"], {
+        const error = await workflowErrorFor(["drain", "acme/api"], {
             homeDirectory: home,
         });
 
@@ -788,7 +837,12 @@ describe("configuration location", () => {
     test("fails when the --config directory has no config.yaml", async () => {
         const missing = await temporaryDirectory();
 
-        const error = await workflowErrorFor(["acme/api", "--config", missing]);
+        const error = await workflowErrorFor([
+            "drain",
+            "acme/api",
+            "--config",
+            missing,
+        ]);
 
         expect(error.message).toBe(
             `Configuration file not found: ${join(missing, "config.yaml")}.`,

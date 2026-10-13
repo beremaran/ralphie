@@ -12,7 +12,7 @@ describe("command startup checks", () => {
         let runtimeMade = false;
 
         const error = await workflowErrorFor(
-            ["owner/repository", "--config", config],
+            ["drain", "owner/repository", "--config", config],
             {
                 factories: {
                     checkHarnesses: async () => ({
@@ -45,14 +45,17 @@ roles:
 `);
         const seen: unknown[] = [];
 
-        await workflowOptionsFor(["owner/repository", "--config", config], {
-            factories: {
-                checkHarnesses: async (input) => {
-                    seen.push(input);
-                    return { errors: [], warnings: [] };
+        await workflowOptionsFor(
+            ["drain", "owner/repository", "--config", config],
+            {
+                factories: {
+                    checkHarnesses: async (input) => {
+                        seen.push(input);
+                        return { errors: [], warnings: [] };
+                    },
                 },
             },
-        });
+        );
 
         expect(seen).toHaveLength(1);
         const input = seen[0] as {
@@ -75,14 +78,17 @@ skills:
 `);
         let directory: string | undefined;
 
-        await workflowOptionsFor(["owner/repository", "--config", config], {
-            factories: {
-                makeRuntime: (input) => {
-                    directory = input.skills.directory;
-                    return {} as never;
+        await workflowOptionsFor(
+            ["drain", "owner/repository", "--config", config],
+            {
+                factories: {
+                    makeRuntime: (input) => {
+                        directory = input.skills.directory;
+                        return {} as never;
+                    },
                 },
             },
-        });
+        );
 
         expect(directory).toBe("/opt/custom-skills");
     });
@@ -91,14 +97,17 @@ skills:
         const config = await writeConfigDirectory("{}");
         let directory: string | undefined;
 
-        await workflowOptionsFor(["owner/repository", "--config", config], {
-            factories: {
-                makeRuntime: (input) => {
-                    directory = input.skills.directory;
-                    return {} as never;
+        await workflowOptionsFor(
+            ["drain", "owner/repository", "--config", config],
+            {
+                factories: {
+                    makeRuntime: (input) => {
+                        directory = input.skills.directory;
+                        return {} as never;
+                    },
                 },
             },
-        });
+        );
 
         expect(directory).toEndWith("vendor/mattpocock-skills");
     });
@@ -113,6 +122,7 @@ limits:
 `);
 
         const options = await workflowOptionsFor([
+            "drain",
             "owner/repository",
             "--config",
             config,
@@ -129,6 +139,7 @@ limits:
         const config = await writeConfigDirectory("{}");
 
         const options = await workflowOptionsFor([
+            "drain",
             "owner/repository",
             "--config",
             config,
@@ -151,6 +162,7 @@ limits:
         );
 
         const options = await workflowOptionsFor([
+            "drain",
             "owner/repository",
             "--config",
             config,
@@ -173,6 +185,7 @@ limits:
 `);
 
         const error = await workflowErrorFor([
+            "drain",
             "owner/repository",
             "--config",
             config,

@@ -34,7 +34,7 @@ harnesses on PATH; see [Configuration](./docs/configuration.md)), then run the
 issue queue:
 
 ```bash
-bunx @beremaran/ralphie owner/repository
+bunx @beremaran/ralphie drain owner/repository
 ```
 
 See [Getting started](./docs/getting-started.md) for prerequisites,
