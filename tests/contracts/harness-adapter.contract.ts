@@ -6,6 +6,7 @@ import type {
     HarnessAdapter,
     HarnessFailureKind,
     SessionAccess,
+    SessionEventContext,
     TurnEvent,
     TurnOutcome,
     TurnRequest,
@@ -488,15 +489,20 @@ export const harnessAdapterContract = (
             const service = (scripts: readonly ProcessScript[]) => {
                 const { runner, invocations } = makeScriptedRunner(scripts);
                 const adapter = fixtures.make(runner);
+                const contexts: SessionEventContext[] = [];
                 return {
                     invocations,
+                    contexts,
                     run: async () =>
                         await makeHarnessService({
                             adapters: { [adapter.name]: adapter },
-                            listener: () => undefined,
+                            listener: (_event, context) => {
+                                contexts.push(context);
+                            },
                             ids: { next: () => "ralphie-session" },
                         }).run({
                             role: "implementer",
+                            issue: 1,
                             harness: adapter.name,
                             prompt: "do it",
                             directory: "/work/repo",
@@ -534,6 +540,21 @@ export const harnessAdapterContract = (
                         fixtures.streams.reply.expect.harnessSessionID,
                     ),
                 );
+            });
+
+            test("stamps every event with the request's role and issue", async () => {
+                const { run: runService, contexts } = service([
+                    stream(fixtures.streams.reply),
+                    stream(valid()),
+                ]);
+                await runService();
+                expect(contexts.length).toBeGreaterThan(0);
+                for (const context of contexts) {
+                    expect(context).toMatchObject({
+                        role: "implementer",
+                        issue: 1,
+                    });
+                }
             });
 
             test("fails closed when every turn stays invalid", async () => {

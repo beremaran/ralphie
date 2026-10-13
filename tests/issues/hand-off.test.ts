@@ -666,6 +666,7 @@ describe("structured-output hand-off side channel", () => {
         await expect(
             requestStructuredOutput(client, {
                 role: "hand-off-verifier",
+                issue: 1,
                 directory: "/work/repository",
                 title: "Check readiness of issue #42",
                 prompt: "ground the fixture issue",
@@ -684,6 +685,7 @@ describe("structured-output hand-off side channel", () => {
         await expect(
             requestStructuredOutput(client, {
                 role: "hand-off-verifier",
+                issue: 1,
                 directory: "/work/repository",
                 title: "Check readiness of issue #42",
                 prompt: "ground the fixture issue",
@@ -1632,6 +1634,7 @@ describe("implementation executor hand-off routing", () => {
             ),
         ).toMatchObject({
             role: "hand-off-verifier",
+            issue: 42,
             access: "read-only",
             harness: "claude",
         });

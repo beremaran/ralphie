@@ -185,6 +185,7 @@ export const makeCandidateReview = ({
             () =>
                 runFix(context.agent, state.fix, {
                     directory: context.repositoryPath,
+                    issue: context.issue.number,
                     title: `Repair verification for issue #${context.issue.number} (attempt ${attempt})`,
                     resumePrompt: buildVerificationResumePrompt({
                         diagnoseInvocation: skillInvocation(
@@ -330,6 +331,7 @@ export const makeCandidateReview = ({
         const { context } = input;
         return requestStructuredOutput(context.agent, {
             directory: context.repositoryPath,
+            issue: context.issue.number,
             ...request,
             repositoryInvariant: state.invariant,
             verifyRepositoryInvariant: context.repositoryInvariant.verify,
@@ -581,6 +583,7 @@ export const makeCandidateReview = ({
             () =>
                 runFix(context.agent, state.fix, {
                     directory: context.repositoryPath,
+                    issue: context.issue.number,
                     title: `Address review for issue #${context.issue.number} (attempt ${attempt})`,
                     resumePrompt: buildReviewResumePrompt({
                         implementInvocation: skillInvocation(

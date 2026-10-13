@@ -15,6 +15,8 @@ const context: SessionEventContext = {
     sessionID: "output-session",
     directory: "/workspace/owner/repository",
     harness: "pi",
+    role: "implementer",
+    issue: 1,
     title: "Output contract",
 };
 

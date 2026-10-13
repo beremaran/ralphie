@@ -54,12 +54,14 @@ Each `session_event` record wraps one session event with the session it
 belongs to:
 
 ```json
-{"type":"session_event","sessionID":"claude-7d3e2a1b","directory":"/work/owner/repo","harness":"claude","title":"Implement #42","event":{"type":"tool_call","callId":"call-1","name":"Bash","input":{"command":"bun test"}}}
+{"type":"session_event","sessionID":"claude-7d3e2a1b","directory":"/work/owner/repo","harness":"claude","role":"implementer","issue":42,"title":"Implement #42","event":{"type":"tool_call","callId":"call-1","name":"Bash","input":{"command":"bun test"}}}
 ```
 
 | Field       | Meaning                                                   |
 | ----------- | --------------------------------------------------------- |
 | `sessionID` | Ralphie's id for the session.                             |
+| `role`      | Role of the session, such as `standards-reviewer`.        |
+| `issue`     | Number of the issue the session works on.                 |
 | `directory` | Working directory of the session.                         |
 | `harness`   | Name of the harness that ran the session, such as `claude`. |
 | `title`     | Human-readable session label; omitted when there is none. |

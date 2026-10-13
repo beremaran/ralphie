@@ -27,6 +27,7 @@ export type AgentRepositoryInvariantVerifier = (
 
 export type AgentTaskRequest = {
     readonly role: HarnessRole;
+    readonly issue: number;
     readonly directory: string;
     readonly title: string;
     readonly prompt: string;

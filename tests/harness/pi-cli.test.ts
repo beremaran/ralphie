@@ -255,6 +255,7 @@ describe("pi cli adapter through the harness service", () => {
         });
         const outcome = await service.run({
             role: "implementer",
+            issue: 1,
             harness: "pi",
             prompt: "do it",
             directory: "/work/repo",

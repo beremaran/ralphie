@@ -25,6 +25,8 @@ const sessionEvent: SessionEventRecord = {
     sessionID: "session-1",
     directory: "/work/repo",
     harness: "codex",
+    role: "implementer",
+    issue: 1,
     title: "Review standards for issue #7",
     event: {
         type: "assistant_text",

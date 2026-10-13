@@ -1,4 +1,4 @@
-import type { SessionEvent } from "../harness/ports.ts";
+import type { HarnessRole, SessionEvent } from "../harness/ports.ts";
 import type { ProgressEvent } from "../progress/ports.ts";
 import type { RunState } from "./state.ts";
 
@@ -13,6 +13,8 @@ export type SessionEventRecord = {
     readonly sessionID: string;
     readonly directory: string;
     readonly harness: string;
+    readonly role: HarnessRole;
+    readonly issue: number;
     readonly title?: string;
     readonly event: SessionEvent;
 };
