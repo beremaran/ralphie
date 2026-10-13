@@ -3,12 +3,12 @@ import { describe, expect, test } from "bun:test";
 import {
     workflowErrorFor,
     workflowOptionsFor,
-    writeTemporaryFile,
+    writeConfigDirectory,
 } from "./shared/config-fixture.ts";
 
 describe("command startup checks", () => {
     test("stops before the runtime is made when a check fails", async () => {
-        const config = await writeTemporaryFile("{}");
+        const config = await writeConfigDirectory("{}");
         let runtimeMade = false;
 
         const error = await workflowErrorFor(
@@ -33,7 +33,7 @@ describe("command startup checks", () => {
     });
 
     test("checks the resolved roles, the budget cap and the opt-ins", async () => {
-        const config = await writeTemporaryFile(`
+        const config = await writeConfigDirectory(`
 approval: yolo
 limits:
   maxBudgetUsd: 3
@@ -69,7 +69,7 @@ roles:
     });
 
     test("hands skills.dir to the runtime as the skills directory", async () => {
-        const config = await writeTemporaryFile(`
+        const config = await writeConfigDirectory(`
 skills:
   dir: /opt/custom-skills
 `);
@@ -88,7 +88,7 @@ skills:
     });
 
     test("falls back to the bundled skills without skills.dir", async () => {
-        const config = await writeTemporaryFile("{}");
+        const config = await writeConfigDirectory("{}");
         let directory: string | undefined;
 
         await workflowOptionsFor(["owner/repository", "--config", config], {
@@ -104,7 +104,7 @@ skills:
     });
 
     test("passes session timeouts and the budget cap to the workflow", async () => {
-        const config = await writeTemporaryFile(`
+        const config = await writeConfigDirectory(`
 limits:
   maxBudgetUsd: 1.5
   sessionTimeoutMinutes:
@@ -126,7 +126,7 @@ limits:
     });
 
     test("defaults to 60 and 15 minutes with no budget cap", async () => {
-        const config = await writeTemporaryFile("{}");
+        const config = await writeConfigDirectory("{}");
 
         const options = await workflowOptionsFor([
             "owner/repository",
@@ -142,16 +142,13 @@ limits:
     });
 
     test("layers approval per repository and harness", async () => {
-        const config = await writeTemporaryFile(`
-harnesses:
-  pi:
-    approval: yolo
-repos:
-  owner/repository:
-    approval: yolo
-    roles:
-      implementer: pi
-`);
+        const config = await writeConfigDirectory(
+            "harnesses:\n  pi:\n    approval: yolo\n",
+            {
+                "owner/repository":
+                    "approval: yolo\nroles:\n  implementer: pi\n",
+            },
+        );
 
         const options = await workflowOptionsFor([
             "owner/repository",
@@ -167,7 +164,7 @@ repos:
     });
 
     test("rejects an unknown approval mode and non-positive limits", async () => {
-        const config = await writeTemporaryFile(`
+        const config = await writeConfigDirectory(`
 approval: reckless
 limits:
   maxBudgetUsd: 0

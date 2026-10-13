@@ -14,6 +14,11 @@ import {
 
 export const DEFAULT_WORKSPACE = "~/.ralphie";
 
+const DEFAULT_MAX_ISSUES_IN_FLIGHT = 4;
+const DEFAULT_CONCURRENCY = 1;
+const DEFAULT_HISTORY_KEEP = 20;
+const MERGE_MODES = ["auto", "human"] as const;
+
 /** Minutes one session may run in a role that edits the checkout. */
 export const DEFAULT_EDIT_SESSION_TIMEOUT_MINUTES = 60;
 
@@ -31,8 +36,6 @@ const INTAKE_SORTS = [
     "comments:asc",
     "comments:desc",
 ] as const;
-
-const SAFE_SEGMENT = /^[A-Za-z0-9_.-]+$/;
 
 const nonEmptyString = z.string().trim().min(1);
 const positiveInteger = z.number().int().positive();
@@ -130,12 +133,13 @@ const rolesSchema = z.strictObject({
     "resolution-verifier": roleAssignmentSchema.optional(),
 });
 
-/**
- * Keys allowed at the top level that a `repos:` entry may also override.
- * New repository-overridable settings belong here.
- */
+const historySchema = z.strictObject({
+    autoCleanup: z.boolean().default(true),
+    keep: positiveInteger.default(DEFAULT_HISTORY_KEEP),
+});
+
+/** Keys that either `config.yaml` or a repository file may set. */
 const overridableSettings = {
-    workspace: nonEmptyString.default(DEFAULT_WORKSPACE),
     approval: approvalSchema.default("safe"),
     harnesses: harnessesSchema.prefault({}),
     roles: rolesSchema.prefault({}),
@@ -144,48 +148,39 @@ const overridableSettings = {
     labels: labelsSchema.prefault({}),
     skills: skillsSchema.prefault({}),
     limits: limitsSchema.prefault({}),
+    history: historySchema.prefault({}),
 };
 
-/** Keys that only make sense for a single repository. */
+/** Keys that only `config.yaml` may set. */
+const globalOnlySettings = {
+    workspace: nonEmptyString.default(DEFAULT_WORKSPACE),
+    maxIssuesInFlight: positiveInteger.default(DEFAULT_MAX_ISSUES_IN_FLIGHT),
+};
+
+/** Keys that only a repository file may set. */
 const repositoryOnlySettings = {
     branch: nonEmptyString.optional(),
     verify: z.array(nonEmptyString).default([]),
+    merge: z.enum(MERGE_MODES).default("auto"),
+    concurrency: positiveInteger.default(DEFAULT_CONCURRENCY),
 };
 
-const repositoryEntrySchema = z.strictObject({
+/** `config.yaml`: global keys plus the overridable ones. */
+export const configFileSchema = z.strictObject({
+    ...globalOnlySettings,
     ...overridableSettings,
-    ...repositoryOnlySettings,
 });
 
-const repositoryKeySchema = z
-    .string()
-    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "expected an owner/repo key");
-
-const reposSchema = z
-    .record(repositoryKeySchema, repositoryEntrySchema)
-    .superRefine((repos, context) => {
-        const seen = new Set<string>();
-        for (const key of Object.keys(repos)) {
-            const normalized = key.toLowerCase();
-            if (seen.has(normalized)) {
-                context.addIssue({
-                    code: "custom",
-                    path: [key],
-                    message: "duplicates another repository key",
-                });
-            }
-            seen.add(normalized);
-        }
-    });
-
-/** The whole configuration file, after any `--set` overrides are applied. */
-export const configFileSchema = z.strictObject({
-    defaultOwner: z
-        .string()
-        .regex(SAFE_SEGMENT, "expected a GitHub user or organization name")
-        .optional(),
+/** `repos/<owner>/<repo>.yaml`: repository keys plus the overridable ones. */
+export const repositoryFileSchema = z.strictObject({
+    ...repositoryOnlySettings,
     ...overridableSettings,
-    repos: reposSchema.default({}),
+});
+
+const mergedSettingsSchema = z.strictObject({
+    ...globalOnlySettings,
+    ...repositoryOnlySettings,
+    ...overridableSettings,
 });
 
 const refineLabels = (labels: TriageLabels, context: z.RefinementCtx): void => {
@@ -205,7 +200,7 @@ const refineLabels = (labels: TriageLabels, context: z.RefinementCtx): void => {
 };
 
 /** The effective settings for one repository, with every default applied. */
-export const repositorySettingsSchema = repositoryEntrySchema.superRefine(
+export const repositorySettingsSchema = mergedSettingsSchema.superRefine(
     (settings, context) => {
         refineLabels(settings.labels, context);
     },

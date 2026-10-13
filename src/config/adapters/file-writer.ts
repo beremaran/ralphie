@@ -10,6 +10,16 @@ import type { ConfigDocumentWriter } from "../ports.ts";
 
 /** Creates the file exclusively, so an existing one is never overwritten. */
 export const fileConfigDocumentWriter: ConfigDocumentWriter = {
+    ensureDirectory: async (path) => {
+        try {
+            await mkdir(path, { recursive: true });
+        } catch (cause) {
+            throw new RalphieError({
+                message: `Could not create directory ${path}: ${errorMessage(cause)}`,
+                cause,
+            });
+        }
+    },
     createIfAbsent: async (path, content) => {
         try {
             await mkdir(dirname(path), { recursive: true });

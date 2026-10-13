@@ -12,9 +12,10 @@ bunx @beremaran/ralphie [owner/]repository [options]
 ```
 
 `[owner/]repository` is required. It accepts an `owner/name` slug, a GitHub
-HTTPS/SSH clone URL, or a bare repository name whose owner comes from
-`defaultOwner` or the authenticated `gh` login (see
-[Configuration](configuration.md#choosing-a-repository)). Nothing is inferred
+HTTPS/SSH clone URL, or a bare repository name whose owner is the
+authenticated `gh` login (see
+[Configuration](configuration.md#choosing-a-repository)). The repository must
+be tracked by a `repos/<owner>/<repo>.yaml` file. Nothing is inferred
 from the current directory. Extra positional arguments are rejected. When
 running from a source checkout, replace the package runner with
 `bun run index.ts`.
@@ -30,11 +31,13 @@ command schema.
 ## `init`
 
 ```text
-bunx @beremaran/ralphie init [--config <path>]
+bunx @beremaran/ralphie init [--config <dir>]
 ```
 
-Detects the harnesses on PATH and writes a commented starter config at
-`--config` or the default location. It never overwrites an existing file and
+Detects the harnesses on PATH and writes a commented starter `config.yaml` and an
+empty `repos/` directory in `--config` or the default config directory, and
+prints how to track a repository. It never overwrites an existing
+`config.yaml` and
 fails when no supported harness is found. See
 [Getting started](getting-started.md#create-the-config-file).
 
@@ -78,8 +81,8 @@ These options remain on the command line:
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--config <path>` | `$XDG_CONFIG_HOME/ralphie/config.yaml`, else `~/.config/ralphie/config.yaml` | Read configuration from this file. A missing file is an error. |
-| `--set <path=value>` | none | Override one configuration key for this run; repeatable. The path is dotted, a key containing a slash is double-quoted (`repos."owner/repo".branch=develop`), and the value is YAML. Applied after the file and the matching `repos` entry. |
+| `--config <dir>` | `$XDG_CONFIG_HOME/ralphie`, else `~/.config/ralphie` | Directory holding `config.yaml` and `repos/`. A missing `config.yaml` is an error. |
+| `--set <path=value>` | none | Override one configuration key for this run; repeatable. The path is dotted, a key containing a dot or slash is double-quoted, and the value is YAML. Applied after `config.yaml` and the repository's file. Relative paths resolve against the current directory. |
 | `--output <mode>` | `default` | Output mode: `default` renders the full-screen TUI on a terminal and plain append-only lines when piped or in CI; `json` writes JSON Lines on stdout. |
 
 The short aliases are `-h` for `--help` and `-v` for `--version`. Former flags
@@ -113,10 +116,10 @@ Run the issue queue with settings from the default config file:
 bunx @beremaran/ralphie owner/repository
 ```
 
-Use a different config file and a bare repository name:
+Use a different config directory and a bare repository name:
 
 ```bash
-bunx @beremaran/ralphie repository --config ./ralphie.yaml
+bunx @beremaran/ralphie repository --config ./ralphie-config
 ```
 
 Override settings for one run:
@@ -124,7 +127,7 @@ Override settings for one run:
 ```bash
 bunx @beremaran/ralphie owner/repository \
   --set 'intake.requireLabels=[bug]' \
-  --set 'repos."owner/repository".branch=develop'
+  --set limits.reviewRounds=3
 ```
 
 Choose a model and effort for one run with `--set` (see

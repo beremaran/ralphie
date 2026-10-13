@@ -6,9 +6,9 @@
  * harness. See docs/development.md "Live smoke script".
  */
 
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 export const HARNESSES = ["claude", "codex", "pi", "opencode"] as const;
@@ -579,8 +579,14 @@ const runRalphie = async (
     harness: SmokeHarness,
     directory: string,
 ): Promise<RalphieRun> => {
-    const config = join(directory, "config.yaml");
-    await writeFile(config, smokeConfig(harness, join(directory, "workspace")));
+    const config = join(directory, "config");
+    const repositoryFile = join(config, "repos", `${options.repository}.yaml`);
+    await mkdir(dirname(repositoryFile), { recursive: true });
+    await writeFile(
+        join(config, "config.yaml"),
+        smokeConfig(harness, join(directory, "workspace")),
+    );
+    await writeFile(repositoryFile, "");
     const entry = join(resolve(import.meta.dir, ".."), "index.ts");
     const result = await run(
         [

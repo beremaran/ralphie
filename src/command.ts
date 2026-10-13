@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { z } from "zod";
@@ -12,7 +12,7 @@ import {
 } from "./options.ts";
 import { fileConfigDocumentWriter } from "./config/adapters/file-writer.ts";
 import { type InitDependencies, initializeConfig } from "./config/init.ts";
-import { defaultConfigPath } from "./config/load.ts";
+import { defaultConfigDirectory } from "./config/load.ts";
 import type { ConfigDocumentWriter } from "./config/ports.ts";
 import { intakeOrdering } from "./config/settings.ts";
 import { handOffLabelsFrom } from "./issues/domain/hand-off.ts";
@@ -65,13 +65,11 @@ const cliOptions = {
     version: { type: "boolean", short: "v" },
 } as const;
 
-const REPOSITORY_KEY = 'repos."<owner/repo>"';
-
 /** Former flags and the config key that replaces each one. */
 const REMOVED_FLAGS: Readonly<Record<string, string>> = {
-    branch: `${REPOSITORY_KEY}.branch`,
-    b: `${REPOSITORY_KEY}.branch`,
-    "verify-command": `${REPOSITORY_KEY}.verify`,
+    branch: `branch in repos/<owner>/<repo>.yaml`,
+    b: `branch in repos/<owner>/<repo>.yaml`,
+    "verify-command": `verify in repos/<owner>/<repo>.yaml`,
     "issue-label": "intake.requireLabels",
     "issue-sort": "intake.sort",
     "implementation-attempts": "limits.implementationAttempts",
@@ -168,11 +166,11 @@ const parseCliOptions = (
     const rawOutput = asNonEmptyString(values, "output");
     const outputValue =
         rawOutput === undefined ? undefined : outputModeSchema.parse(rawOutput);
-    const configPath = asNonEmptyString(values, "config");
+    const configDirectory = asNonEmptyString(values, "config");
 
     return {
         ...(repo === undefined ? {} : { repo }),
-        ...(configPath === undefined ? {} : { configPath }),
+        ...(configDirectory === undefined ? {} : { configDirectory }),
         overrides: asStrings(values, "set"),
         json: outputValue === "json",
     };
@@ -236,29 +234,31 @@ const resolveProgressMode = (
 };
 
 export const HELP_TEXT = `Usage: ralphie [owner/]repository [options]
-       ralphie init [--config <path>]
+       ralphie init [--config <dir>]
        ralphie models [--output json]
 
 Turn open GitHub issues into reviewed commits through coding-agent harnesses.
 
 The repository is owner/name or a GitHub HTTPS or SSH clone URL. A bare name
-takes its owner from defaultOwner in the config file, else the gh login.
-Every other setting comes from the config file. \`ralphie init\` finds the
-harnesses on PATH and writes a starter config file, never overwriting one.
-\`ralphie models\` lists models from every supported harness on PATH, without
-a repository or config file. Unavailable harnesses are reported separately.
+takes its owner from the gh login. The repository must be tracked: it needs a
+repos/<owner>/<repo>.yaml file in the config directory. Every other setting
+comes from config.yaml and that file. \`ralphie init\` finds the harnesses on
+PATH and writes a starter config.yaml and an empty repos/ directory, never
+overwriting an existing config.yaml. \`ralphie models\` lists models from every
+supported harness on PATH, without a repository or config. Unavailable harnesses are
+reported separately.
 
 Options:
-      --config <path>          Config file (default $XDG_CONFIG_HOME/ralphie/config.yaml,
-                               else ~/.config/ralphie/config.yaml)
+      --config <dir>           Directory holding config.yaml and repos/
+                               (default $XDG_CONFIG_HOME/ralphie, else ~/.config/ralphie)
       --set <path=value>       Override a config key for this run (repeatable), for example
-                               --set limits.reviewRounds=3 or --set 'repos."owner/repo".branch=dev'
+                               --set limits.reviewRounds=3 or --set intake.sort=updated:desc
       --output <mode>          Output: default (TUI on a terminal, plain when piped) or json
   -h, --help                   Show this help
   -v, --version                Show version (use --output json for build metadata)
 
 Environment:
-  XDG_CONFIG_HOME              Base directory for the default config file (default ~/.config)
+  XDG_CONFIG_HOME              Base directory for the default config directory (default ~/.config)
   GH_TOKEN                     GitHub.com token for gh (preferred)
   GITHUB_TOKEN                 Fallback GitHub.com token alias for gh
                                Interactive \`gh auth login\` or a mounted GitHub CLI profile is not required
@@ -351,6 +351,7 @@ const configSourcesFor = (
     reader: yamlConfigDocumentReader,
     environment: input.environment ?? process.env,
     homeDirectory: input.homeDirectory ?? homedir(),
+    currentDirectory: process.cwd(),
     githubLogin,
 });
 
@@ -560,14 +561,21 @@ const runInitCommand = async (
 ): Promise<void> => {
     const result = await initializeConfig(
         { probe: factories.harnessProbe, writer: factories.configWriter },
-        options.configPath ??
-            defaultConfigPath(
+        options.configDirectory ??
+            defaultConfigDirectory(
                 input.environment ?? process.env,
                 input.homeDirectory ?? homedir(),
             ),
     );
     output.stdout(
-        `Wrote ${result.path}\nHarnesses found: ${result.detected.join(", ")}\nEdit it, then run: ralphie owner/repository\n`,
+        [
+            `Wrote ${result.path}`,
+            `Created ${result.repositoriesDirectory}`,
+            `Harnesses found: ${result.detected.join(", ")}`,
+            `Edit ${result.path}, then track a repository by creating ${join(result.repositoriesDirectory, "<owner>", "<repo>.yaml")} (an empty file is enough).`,
+            "Run it with: ralphie owner/repository",
+            "",
+        ].join("\n"),
     );
 };
 

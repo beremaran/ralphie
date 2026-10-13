@@ -10,11 +10,16 @@ export type ConfigDocument =
 export type ConfigDocumentReader = {
     /** Parse the YAML file at `path`; `found: false` when no file exists. */
     readonly read: (path: string) => Promise<ConfigDocument>;
+    /**
+     * Every file under `directory`, recursively, as `/`-separated paths
+     * relative to it. Empty when the directory does not exist.
+     */
+    readonly listFiles: (directory: string) => Promise<ReadonlyArray<string>>;
     /** Parse one YAML value, such as the right-hand side of `--set`. */
     readonly parseValue: (text: string) => unknown;
 };
 
-/** Outbound port for creating the starter configuration file. */
+/** Outbound port for creating the starter configuration files. */
 export type ConfigDocumentWriter = {
     /**
      * Create the file (and its parent directories) with `content`, unless one
@@ -24,4 +29,6 @@ export type ConfigDocumentWriter = {
         path: string,
         content: string,
     ) => Promise<boolean>;
+    /** Create the directory (and its parents) when it does not exist. */
+    readonly ensureDirectory: (path: string) => Promise<void>;
 };

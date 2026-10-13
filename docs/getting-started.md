@@ -46,10 +46,12 @@ selected branch, and permission to create, update, and close issues.
 ## Create the config file
 
 Run `ralphie init` once. It looks for the supported harnesses (`claude`,
-`codex`, `pi`, `opencode`) on PATH and writes a commented config file at the
-default location (or at `--config <path>`), assigning the first harness it
-finds to every role. The defaults pass the startup checks for the harnesses it
-found. It refuses to overwrite an existing file and fails when no harness is
+`codex`, `pi`, `opencode`) on PATH and writes a commented `config.yaml` and an empty
+`repos/` directory in the config directory (the default location, or
+`--config <dir>`), assigning the first harness it finds to every role. Track a
+repository by creating `repos/<owner>/<repo>.yaml` there; an empty file is
+enough. The defaults pass the startup checks for the harnesses it
+found. It refuses to overwrite an existing `config.yaml` and fails when no harness is
 installed. Running Ralphie without a config file points you back to `init`.
 
 ## Installation
@@ -101,8 +103,8 @@ The output forms are described under
 ## Target-repository verification dependencies
 
 Deterministic verification is opt-in. List one or more
-commands under `repos."owner/repo".verify` in the
-[configuration file](configuration.md) to run the target's checks in the checkout through
+commands under `verify` in the repository's file `repos/<owner>/<repo>.yaml` in the
+[configuration directory](configuration.md) to run the target's checks in the checkout through
 `/bin/sh` after changes are staged; when omitted, the gate is skipped and
 review proceeds on the staged diff alone. The tools used by a supplied command
 belong to the target repository's contract, not Ralphie's runtime: a command

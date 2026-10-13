@@ -9,14 +9,14 @@ import {
     recordingFactories,
     workflowErrorFor,
     workflowOptionsFor,
-    writeTemporaryFile,
+    writeConfigDirectory,
 } from "./shared/config-fixture.ts";
 
 describe("native CLI parser", () => {
     test("documents the shrunken command surface in help", () => {
         expect(HELP_TEXT).toContain("Usage: ralphie [owner/]repository");
         for (const option of [
-            "--config <path>",
+            "--config <dir>",
             "--set <path=value>",
             "--output <mode>",
         ]) {
@@ -46,7 +46,7 @@ describe("native CLI parser", () => {
         const parsed = parseCliArgs([
             "owner/repository",
             "--config",
-            "/etc/ralphie.yaml",
+            "/etc/ralphie",
             "--set",
             "limits.reviewRounds=3",
             "--set=workspace=/tmp/w",
@@ -56,16 +56,19 @@ describe("native CLI parser", () => {
         expect(parsed.version).toBe(false);
         expect(parsed.options).toMatchObject({
             repo: "owner/repository",
-            configPath: "/etc/ralphie.yaml",
+            configDirectory: "/etc/ralphie",
             overrides: ["limits.reviewRounds=3", "workspace=/tmp/w"],
         });
     });
 
     test("names the config key that replaces each removed flag", () => {
         for (const [args, key] of [
-            [["--branch", "main"], 'repos."<owner/repo>".branch'],
-            [["-b", "main"], 'repos."<owner/repo>".branch'],
-            [["--verify-command=bun test"], 'repos."<owner/repo>".verify'],
+            [["--branch", "main"], "branch in repos/<owner>/<repo>.yaml"],
+            [["-b", "main"], "branch in repos/<owner>/<repo>.yaml"],
+            [
+                ["--verify-command=bun test"],
+                "verify in repos/<owner>/<repo>.yaml",
+            ],
             [["--issue-label", "bug"], "intake.requireLabels"],
             [["--issue-sort", "updated"], "intake.sort"],
             [
@@ -128,7 +131,7 @@ describe("native CLI parser", () => {
     ])(
         "rejects %s and names the config keys that replace it",
         async (flag, key) => {
-            const config = await writeTemporaryFile("{}");
+            const config = await writeConfigDirectory("{}");
 
             const error = await workflowErrorFor([
                 "owner/repository",
@@ -144,7 +147,7 @@ describe("native CLI parser", () => {
     );
 
     test("resolves the role assignments from harnesses and roles", async () => {
-        const config = await writeTemporaryFile(`
+        const config = await writeConfigDirectory(`
 harnesses:
   claude:
     model: opus
@@ -176,7 +179,7 @@ roles:
     });
 
     test("passes the mapped triage labels to the workflow for hand-offs", async () => {
-        const config = await writeTemporaryFile(
+        const config = await writeConfigDirectory(
             "labels:\n  needs-info: waiting-on-reporter\n  ready-for-human: human-turn\n",
         );
 
@@ -200,8 +203,9 @@ roles:
     });
 
     test("triage is off by default and opt-in per repository", async () => {
-        const config = await writeTemporaryFile(
-            "intake:\n  requireLabels: [backend]\nlabels:\n  ready-for-agent: afk\nrepos:\n  owner/triaged:\n    triage:\n      enabled: true\n",
+        const config = await writeConfigDirectory(
+            "intake:\n  requireLabels: [backend]\nlabels:\n  ready-for-agent: afk\n",
+            { "owner/triaged": "triage:\n  enabled: true\n" },
         );
 
         const off = await workflowOptionsFor([
@@ -221,7 +225,7 @@ roles:
     });
 
     test("rejects the former notifications section", async () => {
-        const config = await writeTemporaryFile(
+        const config = await writeConfigDirectory(
             "notifications:\n  enabled: true\n",
         );
 
@@ -236,7 +240,7 @@ roles:
 
     test("keeps sensitive values verbatim in wrapped command errors", async () => {
         process.env.GH_TOKEN = "private-auth-token";
-        const config = await writeTemporaryFile("{}");
+        const config = await writeConfigDirectory("{}");
         try {
             const failure = new RalphieError({
                 message:
