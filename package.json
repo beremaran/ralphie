@@ -78,6 +78,7 @@
     "prepack": "bun run build:package",
     "source:audit": "bun run scripts/source-reachability.ts --json",
     "smoke:live": "bun run scripts/live-smoke.ts",
+    "schema:generate": "bun run scripts/schema-generate.ts",
     "skills:sync": "bun run scripts/skills-sync.ts",
     "test": "bun test tests",
     "typecheck": "bunx tsc --noEmit"

@@ -42,6 +42,21 @@ names the file to create.
   nested deeper, a file directly in `repos/`) is an error. Files that are not
   YAML, such as a `README.md`, are ignored.
 
+### Editor schemas and the modeline
+
+`ralphie init` starts `config.yaml` with a `yaml-language-server` modeline, so
+editors using the YAML language server validate and complete the file:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/beremaran/ralphie/v<version>/schema/config.schema.json
+```
+
+`<version>` is the running Ralphie version. Repository files use
+`schema/repository.schema.json` at the same tag. Both schemas are committed
+under `schema/` and generated from the file schemas. Ralphie rewrites a
+Ralphie modeline from another version to the running one and never touches a
+modeline that points elsewhere.
+
 ### Validation
 
 Each file is validated against its own strict schema, and an error names the
