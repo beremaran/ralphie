@@ -14,7 +14,9 @@ that Ralphie drives headlessly to do reasoning and edits.
 _Avoid_: Agent, provider, backend
 
 **Session**:
-One headless invocation of a harness, starting from a fresh context.
+One harness conversation serving one role for one issue. It starts from a
+fresh context and may span several headless invocations, such as correction
+turns or resuming after a stall.
 _Avoid_: Agent, run, conversation
 
 **Role**:
@@ -35,9 +37,41 @@ _Avoid_: Patch, fork
 
 ### Runs
 
+**Server**:
+The long-lived local Ralphie process that holds every repository's runs. One
+server owns a run history at a time.
+_Avoid_: Daemon, backend
+
+**Repository**:
+A GitHub repository Ralphie tracks, identified by `owner/repo`, with its own
+settings, including the branch it delivers to. A repository is tracked at
+most once.
+_Avoid_: Repo entry, project, target
+
+**Run**:
+One pass over one repository's issue queue, ending when nothing eligible is
+left or the user stops it. A repository has at most one active run, which
+works up to its concurrency limit of issues at once.
+_Avoid_: Job, session, batch
+
+**Eligible issue**:
+A queued issue whose blockers are all closed, so a run may start it now.
+_Avoid_: Ready issue, unblocked issue
+
+**Environmental fault**:
+A failure caused by Ralphie's surroundings rather than the issue, such as an
+exhausted quota, an expired login, an unavailable model or an unreadable
+checkout. It never hands an issue off.
+_Avoid_: Halting failure, transient error
+
+**Stalled run**:
+An active run that has stopped starting issues because of an environmental
+fault and waits, with the affected session frozen, until the fault clears.
+_Avoid_: Halted, blocked, paused
+
 **Workspace**:
-The disposable directory holding the repository checkouts a run works in.
-Ralphie deletes it before a run and after a successful one.
+The disposable directory holding the checkouts one run works in, one for each
+issue in flight. Ralphie deletes it before the run and after a successful one.
 _Avoid_: Run directory, state directory
 
 **Run history**:
