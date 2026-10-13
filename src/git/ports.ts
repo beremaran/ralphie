@@ -70,8 +70,8 @@ export type GitIssueOperationsService = {
         message: CommitMessageDecision,
     ) => Promise<GitCommitResult>;
     /**
-     * Commit the staged changes as a local candidate for review. Candidates
-     * are never pushed; `squashCandidates` folds them away before delivery.
+     * Commit staged changes locally. PR delivery uses `commit` for each
+     * verified candidate and publishes it before review.
      */
     readonly commitCandidate: (
         repositoryPath: string,
@@ -91,7 +91,7 @@ export type GitIssueOperationsService = {
         repositoryPath: string,
         baseSha: string,
     ) => Promise<void>;
-    /** Push a commit to the configured branch without force and verify origin. */
+    /** Push a commit to the explicit delivery branch without force and verify origin. */
     readonly push: (
         repositoryPath: string,
         branch: string,
@@ -136,6 +136,7 @@ export type GitRemoteSafetyInput = {
     readonly intendedBaseSha: string;
     /** When supplied, HEAD must be this commit and exactly one commit ahead. */
     readonly expectedCommitSha?: string;
+    readonly allowMissingBranch?: boolean;
     readonly pushMode?: GitPushMode;
 };
 
@@ -209,5 +210,12 @@ export type GitWorkingTreeService = {
     readonly fingerprint: (
         repositoryPath: string,
         signal?: AbortSignal,
+    ) => Promise<string>;
+};
+export type GitDeliveryBranchService = {
+    readonly prepare: (
+        repositoryPath: string,
+        base: string,
+        issueNumber: number,
     ) => Promise<string>;
 };

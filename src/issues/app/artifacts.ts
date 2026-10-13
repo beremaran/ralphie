@@ -26,6 +26,7 @@ export enum IssueArtifactKind {
     IssueCheckpoint = "issue-checkpoint",
     ReviewAttempts = "review-attempts",
     CommitMessageDecision = "commit-message-decision",
+    ImplementationSummary = "implementation-summary",
     CreatedCommit = "created-commit",
     IssueResolutionDecision = "issue-resolution-decision",
     HandOffDecision = "hand-off-decision",
@@ -64,6 +65,7 @@ export type IssueArtifactValues = {
     readonly [IssueArtifactKind.IssueCheckpoint]: IssueCheckpoint;
     readonly [IssueArtifactKind.ReviewAttempts]: ReadonlyArray<ReviewAttempt>;
     readonly [IssueArtifactKind.CommitMessageDecision]: CommitMessageDecision;
+    readonly [IssueArtifactKind.ImplementationSummary]: string;
     readonly [IssueArtifactKind.CreatedCommit]: {
         readonly sha: string;
         readonly treeSha: string;
@@ -310,6 +312,7 @@ const persistedArtifactsV2BaseSchema = z
             .optional(),
         [IssueArtifactKind.CommitMessageDecision]:
             commitMessageDecisionSchema.optional(),
+        [IssueArtifactKind.ImplementationSummary]: z.string().optional(),
         [IssueArtifactKind.CreatedCommit]: createdCommitSchema.optional(),
         [IssueArtifactKind.IssueResolutionDecision]:
             issueResolutionDecisionSchema.optional(),
@@ -829,7 +832,11 @@ const makeStore = (
         issueNumber,
         write: async (kind, value, signal) => {
             throwIfArtifactWriteAborted(signal, issueNumber);
-            if (values.has(kind)) {
+            if (
+                values.has(kind) &&
+                kind !== IssueArtifactKind.CreatedCommit &&
+                kind !== IssueArtifactKind.ImplementationSummary
+            ) {
                 throw new RalphieError({
                     message: `Artifact ${kind} has already been produced for issue ${issueNumber}.`,
                 });
@@ -930,6 +937,7 @@ const makeStore = (
             nextValues.delete(IssueArtifactKind.ReviewAttempts);
             nextValues.delete(IssueArtifactKind.CommitMessageDecision);
             nextValues.delete(IssueArtifactKind.CreatedCommit);
+            nextValues.delete(IssueArtifactKind.ImplementationSummary);
             nextValues.delete(IssueArtifactKind.IssueResolutionDecision);
             await save(nextValues, signal);
         },

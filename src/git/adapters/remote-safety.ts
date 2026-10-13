@@ -123,6 +123,7 @@ const verifyRemoteBase = (
     input: GitRemoteSafetyInput,
     remote: string,
 ): void => {
+    if (input.allowMissingBranch === true && remote.trim() === "") return;
     const remoteSha = remote.split(/\s+/)[0] ?? "";
     const normalizedRemoteSha = remoteSha.toLowerCase();
     const remoteIsIntendedBase =

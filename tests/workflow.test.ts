@@ -1929,6 +1929,37 @@ describe("workflow native blockers", () => {
         });
     });
 
+    test("a ready PR awaits merge without closing its issue or releasing dependents", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const outcome = {
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+            pullRequestNumber: 123,
+            pullRequestUrl: "https://github.com/owner/repo/pull/123",
+            commitSha: "abc123",
+            reviewCount: 2,
+        } as const;
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(calls, states, {
+                issueLists: [[secondIssue, firstIssue]],
+                blockers: { 43: [firstIssue] },
+                outcomes: [outcome],
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([42]);
+        expect(calls.some((call) => call.startsWith("close:"))).toBe(false);
+        expect(summary.counts[IssueExecutionOutcomeKind.AwaitingMerge]).toBe(1);
+        expect(summary.outcomes).toContainEqual({ issueNumber: 42, outcome });
+        expect(
+            states.at(-1)?.queue.pending.map((entry) => entry.number),
+        ).toContain(43);
+        expect(runStateSchema.parse(states.at(-1)).outcomes).toContainEqual({
+            issueNumber: 42,
+            outcome,
+        });
+    });
+
     test("reconsiders a dependent after its native blocker completes", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];

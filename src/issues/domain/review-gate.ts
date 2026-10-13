@@ -29,6 +29,7 @@ export enum SpecFindingKind {
 const location = {
     file: z.string().min(1).optional(),
     line: z.number().int().positive().optional(),
+    side: z.enum(["LEFT", "RIGHT"]).optional(),
 };
 
 export const standardsReviewSchema = z
@@ -68,11 +69,16 @@ export const specReviewSchema = z
 export type StandardsReview = z.infer<typeof standardsReviewSchema>;
 export type SpecReview = z.infer<typeof specReviewSchema>;
 
-type Located = { readonly file?: string; readonly line?: number };
+type Located = {
+    readonly file?: string;
+    readonly line?: number;
+    readonly side?: "LEFT" | "RIGHT";
+};
 
 const locationOf = (finding: Located): Located => ({
     ...(finding.file === undefined ? {} : { file: finding.file }),
     ...(finding.line === undefined ? {} : { line: finding.line }),
+    ...(finding.side === undefined ? {} : { side: finding.side }),
 });
 
 /**

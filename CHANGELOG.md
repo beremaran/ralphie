@@ -7,6 +7,19 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Inline PR review findings preserve their diff side, so findings on deleted
+  lines attach to the old (`LEFT`) side instead of the new (`RIGHT`) side.
+
+- Deliver verified work through `ralphie/issue-<n>` branches and draft PRs,
+  with one combined COMMENT review per round and separate non-force fix pushes.
+  All delivery commits carry `Ralphie-Run` trailers. Approved PRs become ready
+  for review and are reported as `awaiting-merge`; issues remain open and
+  dependents queued. Both `merge: human` and, temporarily, `auto` stop here.
+  Direct delivery pushes to the configured branch are removed.
+- Run-state version 16 persists awaiting-merge outcomes with PR number, URL,
+  commit SHA and review count. Summary counts include `awaiting-merge`.
+  Issue artifacts retain the implementer summary and latest candidate commit.
+
 - Run history is per repository, at `<state>/ralphie/runs/<owner>/<repo>/<run-id>/`
   (lowercased). The fixed prune-to-20 is replaced by `history.autoCleanup` and
   `history.keep`: when a run finishes, the repository's oldest finished runs

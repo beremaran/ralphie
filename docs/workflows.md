@@ -7,7 +7,7 @@ see the [documentation index](README.md) for setup, CLI, safety, and recovery
 references.
 
 > [!CAUTION]
-> Ralphie commits and pushes directly to the selected branch. Read the
+> Ralphie pushes verified candidates to delivery branches and opens draft pull requests. Read the
 > [safety model](safety.md) and validate against a repository you control before
 > enabling delivery mutations.
 
@@ -84,25 +84,25 @@ flowchart TD
     C -->|needs_attention| Y[Verify hand-off, swap triage label, continue queue]
     C --> D[Deterministically stage changes]
     D -->|Changes present| V[Configured verification]
-    V -->|Passed| E[Candidate commit, standards and spec reviews]
+    V -->|Passed| E[Commit and push delivery branch, open draft PR, review both axes]
     V -->|Command failed| R[Resume implementer with /diagnosing-bugs]
     R --> D
     D -->|No changes| N[Fresh structured resolution verification]
     N -->|Resolved with evidence| O[Close issue as completed]
     N -->|Unresolved, attempts remain| C
     N -->|Attempts exhausted| Y
-    E -->|Approved| F[Squash candidates and reverify]
+    E -->|Approved| F[Reverify approved tree]
     E -->|Changes requested| G[Resume implementer with /implement]
     G --> D
     E -->|Review rounds exhausted| H[Preserve diagnostics and restore checkout]
     H --> X[ready-for-human implementation_exhausted hand-off]
-    F --> M[Commit and non-force push]
-    M --> O
+    F --> M[Mark PR ready for review]
+    M --> P[Awaiting merge, issue stays open]
 ```
 
 ## Implementation workflow
 
-1. Capture the exact clean branch and commit as an issue checkpoint.
+1. Create `ralphie/issue-<n>` from the configured `branch` and capture its clean commit as the issue checkpoint. Existing remote delivery branches are refused rather than overwritten.
 2. Ask a fresh `implementer` session to run the vendored `/implement` skill
    (which drives `/tdd`) with an overlay: do not commit, leave changes in the
    working tree, skip the closing code review. The session must return
@@ -125,8 +125,10 @@ flowchart TD
    repair, the issue is not retried: it ends in a `ready-for-human` hand-off
    with reason `implementation_exhausted` (see [Hand-offs](#hand-offs)).
 5. After verification passes or is skipped (no pre-commit hook and no `verify`
-   commands), create a local candidate commit on top of the checkpoint.
-   Candidate commits are never pushed. Ralphie's commits skip the
+   commands), commit the candidate and confirm a non-force push to the delivery
+   branch. Every commit carries a `Ralphie-Run: <run-id>` trailer. Open a draft PR
+   with the implementer's subject as its title and summary plus `Closes #<n>` as
+   its body, through the AI disclaimer. No labels are applied. Ralphie's commits skip the
    repository's commit hooks, because the gate already ran the pre-commit
    hook on the same tree.
 6. Run the review gate: a standards reviewer and a spec reviewer start in
@@ -145,20 +147,24 @@ flowchart TD
    Brief, or the issue body when there is none. Each returns structured
    findings and Ralphie computes the verdict. A hard documented-standard
    violation and any missing, partial, wrong or scope-creep spec finding
-   block. Smells never block.
+   block. Smells never block. Each round posts one `COMMENT` review covering
+   both axes: `round k: changes requested` or `round k: approved`, with both
+   summaries. Located findings are inline comments tagged blocking or non-blocking.
+   Findings carry their diff side: deleted lines use `LEFT` and old-file line
+   numbers; added or unchanged lines use `RIGHT` and new-file line numbers.
 7. If the gate blocks, resume the implementer's session through `/implement`
-   with the findings, restage, reverify and add another candidate commit, then
-   review again.
+   with the findings, restage, reverify and push a new commit titled
+   `Address review round <k>`, then review again. Every push is confirmed and
+   non-force; published candidates are retained in the PR history.
 8. Stop after approval or `limits.reviewRounds` review attempts (default five).
-   On approval, squash all candidate commits (soft reset to the checkpoint)
-   and reverify the final tree. If repair changes the approved tree, review the
-   repaired tree again.
-9. Create the single issue commit with the implementer's commit message,
-   validated when the result is received (subject non-empty and at most 72
-   characters, optional body). No separate commit-message session runs. Exactly
-   one created commit is delivered per issue.
-10. Recheck the remote and push the commit without force, then close the
-   source issue after the push is verified.
+   On approval, reverify the tree. A repair changing the approved tree requires
+   another verified commit and review round.
+9. Mark the draft PR ready for review. With `merge: human`, the issue is
+   **awaiting merge**, remains open, and appears with its PR URL in the run
+   outcomes and summary. Its dependents remain queued. Until automatic merging
+   is implemented, `merge: auto` behaves the same way.
+10. There is no direct push to the configured branch and no issue closure for
+    PR delivery. Review exhaustion leaves the draft open and preserves diagnostics.
 
 When implementation produces no changes, a fresh read-only session must prove
 that the current checkout already resolves the issue and return concrete
@@ -340,9 +346,9 @@ To verify the required endpoints before a live run, use read-only requests:
 
 | Issue checkout | Delivery | Source issue closure |
 | --- | --- | --- |
-| Selected base branch | Commit and non-force push directly to that branch; verify remote SHA and clean checkout | Close directly as `completed` after verified delivery. |
+| `ralphie/issue-<n>` from the configured base | Push each verified candidate, open draft PR, post combined reviews, mark ready on approval | Remains open, awaiting merge; dependents stay queued. |
 
-The direct-push path never uses force. A push rejection is authoritative: the
+The delivery path never uses force. A push rejection is authoritative: the
 created commit and artifacts are retained, the run halts, and a later run
 re-evaluates the still-open issue from a fresh checkout. Inspect the retained
 workspace before the next run removes it.

@@ -1,4 +1,9 @@
 import type {
+    GitHubPullRequest,
+    GitHubPullRequestService,
+} from "../../github/ports.ts";
+import { withDisclaimer } from "../domain/hand-off.ts";
+import type {
     GitIssueOperationsService,
     GitRemoteSafetyService,
     IssueCheckpoint,
@@ -74,11 +79,12 @@ type VerificationAttempt =
 
 /**
  * The mutable view of the review loop's checkout: where HEAD is (the
- * checkpoint, or the newest local candidate commit), the invariant sessions
+ * checkpoint, or the newest published candidate commit), the invariant sessions
  * must leave intact, and the candidate subjects so far.
  */
 type ReviewState = {
     head: string;
+    pullRequest?: GitHubPullRequest;
     invariant: { readonly branch: string; readonly head: string };
     readonly candidateSubjects: string[];
     /** The implementer's session, which fixes continue. */
@@ -104,6 +110,7 @@ export type CandidateReviewDependencies = {
     readonly recovery: IssueRecoveryService;
     readonly progress: ProgressReporterService;
     readonly verification: IssueVerificationService;
+    readonly pullRequests?: GitHubPullRequestService | undefined;
     readonly reviewEvidence?: ReviewEvidenceFiles | undefined;
     /** Route a session's hand-off request; undefined when there is none. */
     readonly routeSignal: (
@@ -115,8 +122,8 @@ export type CandidateReviewDependencies = {
 
 export type CandidateReviewService = {
     /**
-     * Verify, commit a local candidate, review it on both axes and fix until
-     * approval; then deliver one commit, escalate, or fail.
+     * Verify and publish candidates, review both axes and fix until
+     * approval; then mark the PR ready, escalate, or fail.
      */
     readonly run: (
         input: WorkflowExecutorInput,
@@ -126,7 +133,7 @@ export type CandidateReviewService = {
     ) => Promise<WorkflowExecutorResult>;
 };
 
-/** The two-axis review gate over local candidate commits. */
+/** The two-axis review gate over delivery commits. */
 export const makeCandidateReview = ({
     operations,
     remoteSafety,
@@ -134,6 +141,7 @@ export const makeCandidateReview = ({
     progress,
     verification,
     reviewEvidence,
+    pullRequests,
     routeSignal,
 }: CandidateReviewDependencies): CandidateReviewService => {
     const verifyStagedChanges = async (
@@ -272,9 +280,9 @@ export const makeCandidateReview = ({
             ? await input.artifacts.read(
                   IssueArtifactKind.CommitMessageDecision,
               )
-            : { subject: `Address review findings (round ${attempt})` };
+            : { subject: `Address review round ${attempt - 1}` };
 
-    /** Commit the verified staged tree as a local candidate; never pushed. */
+    /** Commit and publish the verified staged tree before reviewing it. */
     const commitCandidate = async (
         input: WorkflowExecutorInput,
         checkpoint: IssueCheckpoint,
@@ -282,26 +290,73 @@ export const makeCandidateReview = ({
         attempt: number,
     ): Promise<void> => {
         const { context } = input;
-        const message = await candidateMessage(input, state, attempt);
+        const original = await candidateMessage(input, state, attempt);
+        const message = {
+            ...original,
+            body: [original.body, `Ralphie-Run: ${context.runId}`]
+                .filter(Boolean)
+                .join("\n\n"),
+        };
+        const previousHead = state.head;
+        checkSignal(context.signal);
         const candidate = await stage(
             progress,
             input,
             "commit",
             `Creating candidate commit (attempt ${attempt}/${reviewBudget(context)})...`,
-            () => operations.commitCandidate(context.repositoryPath, message),
-            "Candidate commit created locally.",
+            () => operations.commit(context.repositoryPath, message),
+            "Candidate commit created.",
             undefined,
             { attempt, maxAttempts: reviewBudget(context) },
         );
         state.head = candidate.sha;
         state.invariant = { branch: checkpoint.branch, head: candidate.sha };
         state.candidateSubjects.push(message.subject);
+        await input.artifacts.write(
+            IssueArtifactKind.CreatedCommit,
+            candidate,
+            context.signal,
+        );
+        await remoteSafety.verifyDirectPush({
+            repository: context.repository,
+            repositoryPath: context.repositoryPath,
+            branch: context.targetBranch,
+            intendedBaseSha: previousHead,
+            expectedCommitSha: candidate.sha,
+            allowMissingBranch: attempt === 1,
+            pushMode: "non-force",
+        });
+        checkSignal(context.signal);
+        await operations.push(
+            context.repositoryPath,
+            context.targetBranch,
+            candidate.sha,
+        );
+        if (pullRequests === undefined)
+            throw new RalphieError({
+                message: "PR delivery requires a pull request service.",
+            });
+        if (state.pullRequest === undefined) {
+            const summary = await input.artifacts.read(
+                IssueArtifactKind.ImplementationSummary,
+            );
+            checkSignal(context.signal);
+            state.pullRequest = await pullRequests.openDraft({
+                repository: context.repository,
+                branch: context.targetBranch,
+                base: context.baseBranch!,
+                title: original.subject,
+                body: withDisclaimer(
+                    `${summary}\n\nCloses #${context.issue.number}`,
+                ),
+            });
+        }
     };
 
     /**
      * Fold every candidate commit back into the index so the checkout is the
-     * checkpoint plus staged changes again (the shape recovery and the final
-     * commit expect). A no-op when no candidate exists.
+     * checkpoint plus staged changes again for local recovery. Published
+     * commits remain intact on the remote delivery branch. A no-op when no candidate exists.
      */
     const foldCandidates = async (
         input: WorkflowExecutorInput,
@@ -469,6 +524,33 @@ export const makeCandidateReview = ({
             undefined,
             { attempt, maxAttempts: reviewBudget(context) },
         );
+        const decision = combineReviews(
+            reviews.standards.output,
+            reviews.spec.output,
+        );
+        checkSignal(context.signal);
+        await pullRequests!.review({
+            repository: context.repository,
+            pullRequest: state.pullRequest!,
+            commitSha: state.head,
+            body: withDisclaimer(
+                `round ${attempt}: ${decision.verdict === ReviewVerdict.Approved ? "approved" : "changes requested"}\n\n${decision.summary}`,
+            ),
+            comments: decision.findings.flatMap((finding) =>
+                finding.file !== undefined && finding.line !== undefined
+                    ? [
+                          {
+                              path: finding.file,
+                              line: finding.line,
+                              side: finding.side ?? "RIGHT",
+                              body: withDisclaimer(
+                                  `[${finding.severity === "blocking" ? "blocking" : "non-blocking"}] ${finding.description}`,
+                              ),
+                          },
+                      ]
+                    : [],
+            ),
+        });
         const signal = reviews.standards.handOff ?? reviews.spec.handOff;
         if (signal !== undefined)
             await foldCandidates(input, checkpoint, state);
@@ -484,82 +566,6 @@ export const makeCandidateReview = ({
                 reviews.spec.output,
             ),
         };
-    };
-
-    /**
-     * Deliver the approved work as exactly one created commit: the candidates
-     * were already folded away, so the staged tree is the approved tree.
-     */
-    const commitApprovedReview = async (
-        input: WorkflowExecutorInput,
-        checkpoint: IssueCheckpoint,
-        approvedReview: ReviewAttempt,
-        verificationEvidence: VerificationEvidence,
-    ): Promise<WorkflowExecutorResult> => {
-        const { context, artifacts } = input;
-        if (
-            approvedReview.stagedTreeSha === undefined ||
-            verificationEvidence.stagedTreeSha.toLowerCase() !==
-                approvedReview.stagedTreeSha.toLowerCase()
-        ) {
-            throw new RalphieError({
-                message:
-                    "The staged tree changed after approval; refusing to commit without a matching review.",
-            });
-        }
-        const commitMessage = await artifacts.read(
-            IssueArtifactKind.CommitMessageDecision,
-        );
-        const commit = await stage(
-            progress,
-            input,
-            "commit",
-            "Committing implementation changes...",
-            () => operations.commit(context.repositoryPath, commitMessage),
-            "Implementation changes committed.",
-        );
-        await artifacts.write(
-            IssueArtifactKind.CreatedCommit,
-            commit,
-            context.signal,
-        );
-        checkSignal(context.signal);
-        await progress.emit({
-            ...issueProgress(input),
-            stage: "commit",
-            status: "info",
-            message: "Created the issue commit.",
-            details: { commitSha: commit.sha },
-        });
-        await stage(
-            progress,
-            input,
-            "push",
-            `Pushing ${context.targetBranch}...`,
-            async () => {
-                await remoteSafety.verifyDirectPush({
-                    repository: context.repository,
-                    repositoryPath: context.repositoryPath,
-                    branch: context.targetBranch,
-                    intendedBaseSha: checkpoint.sha,
-                    expectedCommitSha: commit.sha,
-                    pushMode: "non-force",
-                });
-                await operations.push(
-                    context.repositoryPath,
-                    context.targetBranch,
-                    commit.sha,
-                );
-            },
-            `Pushed ${context.targetBranch}.`,
-            { commitSha: commit.sha },
-        );
-        return {
-            kind: IssueExecutionOutcomeKind.Completed,
-            completion: "pushed-commit",
-            commitSha: commit.sha,
-            reviewCount: approvedReview.attempt,
-        } as const;
     };
 
     const applyReviewFix = async (
@@ -715,49 +721,36 @@ export const makeCandidateReview = ({
         return "kind" in fixOutcome ? fixOutcome : undefined;
     };
 
-    /**
-     * Approval folds the candidates into one staged tree, reverifies it, and
-     * only then creates the single commit. A verification repair that changes
-     * the approved tree sends the loop back for another review.
-     */
     const handleApprovedReview = async (
         input: WorkflowExecutorInput,
-        checkpoint: IssueCheckpoint,
         state: ReviewState,
         review: ReviewAttempt,
-        attempt: number,
     ): Promise<WorkflowExecutorResult | undefined> => {
-        await foldCandidates(input, checkpoint, state);
-        const finalVerification = await ensureVerificationPassing(input, state);
-        if (!("status" in finalVerification)) return finalVerification;
-        if (
-            finalVerification.verification.stagedTreeSha.toLowerCase() ===
-            review.stagedTreeSha?.toLowerCase()
-        ) {
-            return await commitApprovedReview(
-                input,
-                checkpoint,
-                review,
-                finalVerification.verification,
-            );
+        const final = await ensureVerificationPassing(input, state);
+        if (!("status" in final)) return final;
+        if (final.verification.stagedTreeSha !== review.stagedTreeSha) {
+            if (review.attempt === reviewBudget(input.context))
+                return {
+                    kind: IssueExecutionOutcomeKind.Failed,
+                    message:
+                        "Verification repair changed the staged tree after the final review attempt; refusing delivery without another review.",
+                };
+            return undefined;
         }
-        if (attempt === reviewBudget(input.context)) {
-            return {
-                kind: IssueExecutionOutcomeKind.Failed,
-                message:
-                    "Verification repair changed the staged tree after the final review attempt; refusing to commit without another review.",
-            };
-        }
-        await progress.emit({
-            ...issueProgress(input),
-            stage: "review",
-            status: "info",
-            attempt,
-            maxAttempts: reviewBudget(input.context),
-            message:
-                "Verification repair changed the approved staged tree; reviewing the repaired tree again.",
-        });
-        return undefined;
+        checkSignal(input.context.signal);
+        await input.context.repositoryInvariant.verify(
+            input.context.repositoryPath,
+            state.invariant,
+            input.context.signal,
+        );
+        await pullRequests!.ready(input.context.repository, state.pullRequest!);
+        return {
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+            pullRequestUrl: state.pullRequest!.url,
+            pullRequestNumber: state.pullRequest!.number,
+            commitSha: state.head,
+            reviewCount: review.attempt,
+        };
     };
 
     const finishReviewAttempt = async (
@@ -770,13 +763,7 @@ export const makeCandidateReview = ({
         isRepeated: boolean,
     ): Promise<WorkflowExecutorResult | undefined> =>
         review.decision.verdict === ReviewVerdict.Approved
-            ? await handleApprovedReview(
-                  input,
-                  checkpoint,
-                  state,
-                  review,
-                  attempt,
-              )
+            ? await handleApprovedReview(input, state, review)
             : await handleReviewDecision(
                   input,
                   checkpoint,

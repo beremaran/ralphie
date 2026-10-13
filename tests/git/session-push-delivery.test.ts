@@ -8,9 +8,7 @@ import { makeGitRemoteSafetyService } from "../../src/git/adapters/remote-safety
 import { makeGitRepositoryService } from "../../src/git/adapters/repository.ts";
 import { CommandRunnerLive } from "../../src/process/adapters/command-runner.ts";
 import type { CommandRunnerService } from "../../src/process/ports.ts";
-import { IssueArtifactKind } from "../../src/issues/app/artifacts.ts";
-import type { WorkflowExecutorInput } from "../../src/issues/app/execution-model.ts";
-import { makeImplementationExecutorService } from "../../src/issues/app/implementation-executor.ts";
+import { makeGitDeliveryBranchService } from "../../src/git/adapters/delivery-branch.ts";
 import { commitCleanGitBase } from "../shared/git-fixture.ts";
 
 const ORIGIN_URL = "https://github.com/owner/repository.git";
@@ -116,70 +114,40 @@ test("workspace preparation preserves origin's push URL and delivery is non-forc
     }
 });
 
-test("implementation executor rejects an early session push before pushing its created commit", async () => {
+test("delivery branches start at the configured base and refuse existing remote work", async () => {
     const harness = await prepareLocalRemote();
     try {
         const { work, remote, baseSha, runner, commands } = harness;
-        await writeFile(join(work, "session.txt"), "session change\n");
-        await run(work, "add", ".");
-        await run(work, "commit", "-q", "-m", "early session commit");
-        const sessionSha = await run(work, "rev-parse", "HEAD");
-        await run(work, "push", "origin", "HEAD:refs/heads/main");
-
-        await writeFile(join(work, "approved.txt"), "approved change\n");
-        await run(work, "add", ".");
-        await run(work, "commit", "-q", "-m", "created delivery commit");
-        const createdSha = await run(work, "rev-parse", "HEAD");
-
-        const artifacts = {
-            invalidateStaleIssueDecisions: async () => undefined,
-            has: (kind: IssueArtifactKind) =>
-                kind === IssueArtifactKind.IssueCheckpoint ||
-                kind === IssueArtifactKind.CreatedCommit,
-            read: async (kind: IssueArtifactKind) =>
-                kind === IssueArtifactKind.IssueCheckpoint
-                    ? { branch: "main", sha: baseSha }
-                    : { sha: createdSha },
-        };
-        const executor = makeImplementationExecutorService(
-            {} as never,
-            makeGitIssueOperationsService(runner),
-            makeGitRemoteSafetyService(runner),
-            {} as never,
-            { emit: async () => undefined },
-        );
-        const input = {
-            artifacts,
-            context: {
-                issue: {
-                    number: 7,
-                    title: "t",
-                    body: "b",
-                    labels: [],
-                    updatedAt: "2026-10-07T00:00:00Z",
-                    commentCount: 0,
-                },
-                repository: "owner/repository",
-                repositoryPath: work,
-                targetBranch: "main",
-                repositoryInvariant: {
-                    capture: async () => ({ branch: "main", head: createdSha }),
-                    verify: async () => undefined,
-                },
-            },
-        } as unknown as WorkflowExecutorInput;
-
-        await expect(executor.execute(input)).rejects.toMatchObject({
-            name: "GitRemoteSafetyError",
-            kind: "diverged-base",
-            message: `Remote origin/main moved from intended base ${baseSha} to ${sessionSha}.`,
+        const branches = makeGitDeliveryBranchService(runner);
+        expect(await branches.prepare(work, "main", 7)).toBe("ralphie/issue-7");
+        expect(await run(work, "rev-parse", "HEAD")).toBe(baseSha);
+        await writeFile(join(work, "candidate.txt"), "candidate\n");
+        const operations = makeGitIssueOperationsService(runner);
+        await operations.stageAll(work);
+        const commit = await operations.commit(work, {
+            subject: "Implement issue",
+            body: "Ralphie-Run: run-7",
         });
-        expect(await run(remote, "rev-parse", "refs/heads/main")).toBe(
-            sessionSha,
+        await makeGitRemoteSafetyService(runner).verifyDirectPush({
+            repository: "owner/repository",
+            repositoryPath: work,
+            branch: "ralphie/issue-7",
+            intendedBaseSha: baseSha,
+            expectedCommitSha: commit.sha,
+            allowMissingBranch: true,
+        });
+        await operations.push(work, "ralphie/issue-7", commit.sha);
+        expect(await run(remote, "rev-parse", "refs/heads/main")).toBe(baseSha);
+        expect(
+            await run(remote, "rev-parse", "refs/heads/ralphie/issue-7"),
+        ).toBe(commit.sha);
+        expect(await run(work, "log", "-1", "--format=%B")).toContain(
+            "Ralphie-Run: run-7",
         );
-        expect(commands.some((args) => args.includes("--no-force"))).toBe(
-            false,
+        await expect(branches.prepare(work, "main", 7)).rejects.toThrow(
+            "already exists",
         );
+        expect(commands.some((args) => args.includes("--force"))).toBe(false);
     } finally {
         await harness.cleanup();
     }

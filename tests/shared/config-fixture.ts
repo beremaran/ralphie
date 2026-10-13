@@ -84,6 +84,7 @@ export const recordingFactories = (
             outcomes: [],
             counts: {
                 completed: 0,
+                "awaiting-merge": 0,
                 "hand-off": 0,
                 skipped: 0,
                 deferred: 0,
