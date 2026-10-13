@@ -97,6 +97,16 @@ fixed real defects (the Codex output schema, a parallel skill-preparation race,
 and the exit status of a halted run), and not every scenario passed on every
 harness, so expect to inspect a run rather than trust a single result.
 
+## Config JSON Schemas
+
+`bun run schema:generate` writes `schema/config.schema.json` and
+`schema/repository.schema.json` from the zod file schemas with
+`z.toJSONSchema`. Both are committed, excluded from Biome formatting, and not
+in the npm `files`; editors fetch them from the tag named in the
+`yaml-language-server` modeline. `tests/schema.test.ts` fails when the
+committed files differ from freshly generated ones, so rerun the generator
+after changing `src/config/settings.ts`.
+
 ## Source reachability boundary
 
 The supported runtime boundary is the bundled `dist/ralphie.js` CLI reached

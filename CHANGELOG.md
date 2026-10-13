@@ -7,6 +7,11 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- `ralphie init` writes a `# yaml-language-server: $schema=...` modeline at
+  the top of `config.yaml`, pointing at the committed
+  `schema/config.schema.json` for the running version.
+  `bun run schema:generate` regenerates both config JSON Schemas.
+
 - The command surface is `ralphie drain owner/repo`, `init`, `models` and
   `--version`/`--help`. `ralphie owner/repo` now fails with a pointer to
   `ralphie drain owner/repo`; bare `ralphie` prints the help. `drain` accepts

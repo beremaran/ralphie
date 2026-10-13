@@ -7,7 +7,9 @@ import {
     type HarnessProbe,
     UNVERIFIED_HARNESSES,
 } from "../harness/ports.ts";
+import { BUILD_INFO } from "../build-info.ts";
 import { RalphieError } from "../shared/error.ts";
+import { applyModeline } from "./modeline.ts";
 import type { ConfigDocumentWriter } from "./ports.ts";
 
 const harnessSection = (harness: string): ReadonlyArray<string> =>
@@ -38,14 +40,17 @@ const harnessSection = (harness: string): ReadonlyArray<string> =>
           ];
 
 /** The commented starter `config.yaml` for the harnesses found on PATH. */
-export const renderInitConfig = (detected: ReadonlyArray<string>): string => {
+export const renderInitConfig = (
+    detected: ReadonlyArray<string>,
+    version: string = BUILD_INFO.version,
+): string => {
     const [primary, secondary] = detected;
     if (primary === undefined) {
         throw new RalphieError({
             message: `No supported harness found on PATH (looked for ${HARNESS_NAMES.join(", ")}). Install one, then run ralphie init again.`,
         });
     }
-    return [
+    const body = [
         "# Ralphie configuration, written by `ralphie init`.",
         "# Every key is documented in docs/configuration.md.",
         `# Harnesses found on PATH: ${detected.join(", ")}.`,
@@ -78,6 +83,11 @@ export const renderInitConfig = (detected: ReadonlyArray<string>): string => {
         "#   keep: 20",
         "",
     ].join("\n");
+    return applyModeline(body, {
+        schema: "config",
+        version,
+        addIfMissing: true,
+    });
 };
 
 export type InitResult = {
