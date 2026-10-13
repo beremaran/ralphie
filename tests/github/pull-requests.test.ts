@@ -1,0 +1,129 @@
+import { expect, test } from "bun:test";
+import type { Octokit } from "octokit";
+import { makeGitHubPullRequestService } from "../../src/github/adapters/pull-requests.ts";
+import { withDisclaimer } from "../../src/issues/domain/hand-off.ts";
+
+const harness = (draft = false) => {
+    const calls: Array<{ operation: string; input: unknown }> = [];
+    const client = {
+        rest: {
+            pulls: {
+                create: async (input: unknown) => {
+                    calls.push({ operation: "create", input });
+                    return {
+                        data: {
+                            number: 12,
+                            html_url: "https://github.com/owner/repo/pull/12",
+                            node_id: "PR_12",
+                        },
+                    };
+                },
+                createReview: async (input: unknown) => {
+                    calls.push({ operation: "review", input });
+                },
+                get: async (input: unknown) => {
+                    calls.push({ operation: "get", input });
+                    return { data: { draft } };
+                },
+            },
+        },
+        graphql: async (_query: string, input: unknown) => {
+            calls.push({ operation: "ready", input });
+        },
+    } as unknown as Octokit;
+    return {
+        calls,
+        service: makeGitHubPullRequestService({ client: () => client }),
+    };
+};
+
+const pr = {
+    number: 12,
+    url: "https://github.com/owner/repo/pull/12",
+    nodeId: "PR_12",
+};
+
+test("opens an unlabelled draft against the configured base", async () => {
+    const { service, calls } = harness();
+    const body = withDisclaimer("Implement parser flags.\n\nCloses #42");
+    expect(
+        await service.openDraft({
+            repository: "owner/repo",
+            branch: "ralphie/issue-42",
+            base: "develop",
+            title: "Support parser flags",
+            body,
+        }),
+    ).toEqual(pr);
+    expect(calls).toEqual([
+        {
+            operation: "create",
+            input: {
+                owner: "owner",
+                repo: "repo",
+                head: "ralphie/issue-42",
+                base: "develop",
+                title: "Support parser flags",
+                body,
+                draft: true,
+            },
+        },
+    ]);
+});
+
+test("posts exactly one COMMENT review containing both axes and located findings", async () => {
+    const { service, calls } = harness();
+    const body = withDisclaimer(
+        "round 2: changes requested\n\nStandards: naming. Spec: missing flags.",
+    );
+    const comments = [
+        {
+            path: "src/options.ts",
+            line: 8,
+            side: "LEFT" as const,
+            body: withDisclaimer("[blocking] Missing flags."),
+        },
+        {
+            path: "src/parser.ts",
+            line: 3,
+            side: "RIGHT" as const,
+            body: withDisclaimer("[non-blocking] Simplify this helper."),
+        },
+    ];
+    await service.review({
+        repository: "owner/repo",
+        pullRequest: pr,
+        commitSha: "abc123",
+        body,
+        comments,
+    });
+    expect(calls).toEqual([
+        {
+            operation: "review",
+            input: {
+                owner: "owner",
+                repo: "repo",
+                pull_number: 12,
+                commit_id: "abc123",
+                event: "COMMENT",
+                body,
+                comments,
+            },
+        },
+    ]);
+});
+
+test("marks ready and confirms the draft state by reading the PR", async () => {
+    const { service, calls } = harness();
+    await service.ready("owner/repo", pr);
+    expect(calls).toEqual([
+        { operation: "ready", input: { id: "PR_12" } },
+        {
+            operation: "get",
+            input: { owner: "owner", repo: "repo", pull_number: 12 },
+        },
+    ]);
+    await expect(harness(true).service.ready("owner/repo", pr)).rejects.toThrow(
+        "still a draft",
+    );
+});

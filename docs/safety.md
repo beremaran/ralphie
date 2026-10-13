@@ -7,33 +7,30 @@ to the [documentation index](README.md) for the full
 reading map.
 
 > [!CAUTION]
-> Ralphie commits approved work and pushes directly to the branch selected by
-> `branch` in `repos/<owner>/<repo>.yaml` (default `main`, otherwise `master`). Test against a disposable repository before enabling mutations.
+> Ralphie commits verified work to `ralphie/issue-<n>`, based on the configured
+> `branch`, and opens a draft PR against that base. Test against a disposable
+> repository before enabling mutations.
 
 ## Delivery guardrails
 
-Delivery automation deserves explicit guardrails. Before agent work and again
-before a push, Ralphie verifies that:
+Before each delivery push, Ralphie verifies that the checkout and `origin`
+match the requested GitHub repository, the local delivery branch and HEAD are
+expected, and HEAD is exactly one commit ahead of the previous verified head.
+The remote delivery branch must still match that previous head (or the expected
+new commit); only the first push allows an absent remote branch. An existing
+remote delivery branch is refused during preparation rather than overwritten.
 
-- the checkout and `origin` match the requested GitHub repository;
-- the local checkout is still on the selected branch and expected commit;
-- the remote branch has not moved from the captured base;
-- the result is exactly the expected local commit; and
-- the push is non-force.
+Candidates and review fixes are committed and pushed individually with
+`Ralphie-Run: <run-id>` trailers. Each push uses explicit non-force mode and is
+confirmed by reading the remote SHA. The configured base branch is never a
+delivery push target. Approval retains all candidate commits and marks the PR
+ready for review; it does not close the issue or release its dependents.
 
-If any invariant fails, Ralphie halts instead of guessing or retrying a
-dangerous operation.
-
-Delivery is one deterministic operation: it creates exactly one commit from the
-allowed staged tree, re-checks the local branch/head and the remote base
-immediately before the push, and pushes only with Git's non-force mode. A push
-response is not proof; an authoritative remote branch read establishes whether
-the commit arrived, including reconciliation of a lost push response. Movement
-detected before staging/commit prevents the commit from being created; movement
-detected before or during delivery is never followed, reset over, or
-force-pushed over. Cancellation is checked at every mutation boundary, the push
-is attempted at most once, and failures and cancellations leave a clean,
-recoverable checkout.
+GitHub mutations include opening draft PRs, posting one `COMMENT` review per
+round, and marking approved drafts ready. Review verdicts live in the body,
+not GitHub's approval/request-changes state, because the PR author cannot review
+their own PR that way. Bodies and inline findings use the AI disclaimer; findings
+are tagged blocking or non-blocking, and no PR labels are set.
 
 Implementation sessions may use whatever shell their harness grants. Ralphie
 does not filter their commands: sessions inherit the GitHub and git authority
@@ -89,8 +86,9 @@ and `questions`) in that result. It is not a mutation-capable tool, and Ralphie 
 off. Ralphie
 stages, verifies, commits, pushes, and mutates
 GitHub through deterministic domain services. Ralphie's GitHub write surface is
-hand-off comments and labels, AFK triage comments and labels, and issue closure;
-Git delivery pushes the reviewed commit. Ralphie never creates issues, attaches
+hand-off comments and labels, AFK triage comments and labels, issue closure,
+and draft PR creation, COMMENT reviews and ready-for-review transitions;
+Git delivery pushes each verified candidate to its delivery branch. Ralphie never creates issues, attaches
 sub-issues, adds dependency links, or closes tracking parents. Invalid output or a harness failure
 becomes a failed issue outcome without proceeding to the next operation.
 A turn that produces no assistant message fails instead of producing a
@@ -113,7 +111,7 @@ bound to that tree before review or commit. A non-zero hook or command exit is t
 as actionable implementation feedback: the fix session (the implementer's, resumed) receives bounded
 failure evidence, and Ralphie restages and retries up to `limits.verificationFixes` times.
 A `verify` command changing the staged tree and exhausted repair remain
-hard safety stops. The direct-push path never uses force. See
+hard safety stops. The delivery push path never uses force. See
 [Workflows](workflows.md) for the complete implementation and delivery sequence,
 and [Operations and recovery](operations-and-recovery.md) for what remains
 available after a safety stop.

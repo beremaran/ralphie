@@ -294,10 +294,11 @@ There is no resume command. When a run fails or is interrupted:
 
 A hard crash (a killed process, a power loss) in the middle of the review gate
 is the one case that leaves the retained checkout unclean: Ralphie creates
-local candidate commits while review is in progress, so HEAD may sit at a
-candidate commit. Candidate commits are never pushed, and the next run
-discards the whole workspace; inspect the retained checkout before starting
-it if you need the work. Ordinary failures and cancellation restore the
+delivery commits while review is in progress, so HEAD may sit at a
+candidate commit. Verified candidates are pushed and retained on the delivery
+branch and draft PR. The next run discards the workspace; existing remote
+delivery branches are refused rather than overwritten. Inspect the PR and
+retained diagnostics before starting another run. Ordinary failures and cancellation restore the
 checkpoint first.
 
 Because each run starts clean, recovery is a new run rather than a continuation:

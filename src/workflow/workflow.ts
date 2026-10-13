@@ -65,6 +65,8 @@ const outcomeMessage = (
     outcome: IssueExecutionOutcome,
 ): string => {
     switch (outcome.kind) {
+        case IssueExecutionOutcomeKind.AwaitingMerge:
+            return `Issue #${issueNumber} awaiting merge: ${outcome.pullRequestUrl}`;
         case IssueExecutionOutcomeKind.Completed:
             return outcome.completion === "already-resolved"
                 ? `Issue #${issueNumber} was already resolved.`
@@ -123,6 +125,8 @@ const copySkippedOutcome = (
 
 const copyOutcome = (outcome: IssueExecutionOutcome): RunStateOutcome => {
     switch (outcome.kind) {
+        case IssueExecutionOutcomeKind.AwaitingMerge:
+            return { ...outcome };
         case IssueExecutionOutcomeKind.Completed:
             return outcome.completion === "already-resolved"
                 ? {
@@ -473,7 +477,7 @@ const summaryMessage = (
     prefix: string,
     counts: Readonly<Record<IssueExecutionOutcomeKind, number>>,
 ): string =>
-    `${prefix}: ${counts.completed} completed, ` +
+    `${prefix}: ${counts.completed} completed, ${counts[IssueExecutionOutcomeKind.AwaitingMerge]} awaiting merge, ` +
     `${counts[IssueExecutionOutcomeKind.HandOff]} hand-off, ` +
     `${counts.skipped} skipped, ${counts.deferred} deferred, ${counts.failed} failed.`;
 
@@ -549,6 +553,10 @@ const emitRunSucceeded = async (
             runId: summary.runId,
             counts: summary.counts,
             routes: routeSummary(summary.outcomes),
+            awaitingMerge: summary.outcomes.filter(
+                ({ outcome }) =>
+                    outcome.kind === IssueExecutionOutcomeKind.AwaitingMerge,
+            ),
             statePath: config.statePath,
         },
     });

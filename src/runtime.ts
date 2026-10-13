@@ -1,3 +1,5 @@
+import { makeGitHubPullRequestService } from "./github/adapters/pull-requests.ts";
+import { makeGitDeliveryBranchService } from "./git/adapters/delivery-branch.ts";
 import { CommandRunnerLive } from "./process/adapters/command-runner.ts";
 import { type CommandRunnerService } from "./process/ports.ts";
 import { makeGitIssueCheckpointService } from "./git/adapters/issue-checkpoint.ts";
@@ -236,6 +238,8 @@ export const makeLiveRuntime = ({
         resolutionVerification,
         handOffRouter,
         nodeReviewEvidenceFiles,
+        makeGitHubPullRequestService(githubConnection.session),
+        makeGitDeliveryBranchService(commandRunner),
     );
     const triage = makeTriageService({ progress, resolutionVerification });
     const issueExecutor = makeIssueExecutorService(

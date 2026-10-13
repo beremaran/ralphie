@@ -8,7 +8,17 @@ export const runStartedLine = (runId: string, runRoot: string): string =>
 export const runSummaryLine = (
     runId: string,
     counts: WorkflowSummary["counts"],
+    outcomes: WorkflowSummary["outcomes"] = [],
 ): string =>
-    `Ralphie run ${runId} drained: ${counts.completed} completed, ` +
+    `Ralphie run ${runId} drained: ${counts.completed} completed, ${counts["awaiting-merge"]} awaiting merge, ` +
     `${counts["hand-off"]} hand-off, ${counts.skipped} skipped, ` +
-    `${counts.deferred} deferred, ${counts.failed} failed.\n`;
+    `${counts.deferred} deferred, ${counts.failed} failed.\n` +
+    outcomes
+        .flatMap(({ issueNumber, outcome }) =>
+            outcome.kind === "awaiting-merge"
+                ? [
+                      `Issue #${issueNumber} awaiting merge: ${outcome.pullRequestUrl}\n`,
+                  ]
+                : [],
+        )
+        .join("");

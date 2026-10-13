@@ -42,6 +42,7 @@ export const reviewDecisionSchema = z
                 description: z.string().min(1),
                 file: z.string().min(1).optional(),
                 line: z.number().int().positive().optional(),
+                side: z.enum(["LEFT", "RIGHT"]).optional(),
             }),
         ),
     })

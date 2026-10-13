@@ -16,6 +16,7 @@ import type { RunLayout } from "../../run/ports.ts";
  * and easy to serialize in progress and run diagnostics.
  */
 export enum IssueExecutionOutcomeKind {
+    AwaitingMerge = "awaiting-merge",
     Completed = "completed",
     HandOff = "hand-off",
     Skipped = "skipped",
@@ -42,6 +43,13 @@ export const haltCauseFor = (kind: string): HaltCause =>
     HALT_CAUSES.find((cause) => cause === kind) ?? "transient";
 
 export type IssueExecutionOutcome =
+    | {
+          readonly kind: IssueExecutionOutcomeKind.AwaitingMerge;
+          readonly pullRequestUrl: string;
+          readonly pullRequestNumber: number;
+          readonly commitSha: string;
+          readonly reviewCount: number;
+      }
     | {
           readonly kind: IssueExecutionOutcomeKind.Completed;
           readonly completion: "pushed-commit";
@@ -118,6 +126,7 @@ export type IssueExecutionContext = {
     readonly repository: string;
     readonly repositoryPath: string;
     readonly targetBranch: string;
+    readonly baseBranch?: string;
     readonly workspace: string;
     readonly runId: string;
     /** Run filesystem layout resolved by the composition root. */

@@ -1,3 +1,5 @@
+import type { GitHubPullRequestService } from "../../github/ports.ts";
+import type { GitDeliveryBranchService } from "../../git/ports.ts";
 import { ReviewRecoveryError } from "./recovery.ts";
 import { haltingFailure } from "../../agent/sessions.ts";
 import type {
@@ -90,6 +92,8 @@ export const makeImplementationExecutorService = (
     ),
     handOffRouter?: HandOffRouterService,
     reviewEvidence?: ReviewEvidenceFiles,
+    pullRequests?: GitHubPullRequestService,
+    deliveryBranches?: GitDeliveryBranchService,
 ): ImplementationExecutorService => {
     const routeSignal = async (
         input: WorkflowExecutorInput,
@@ -124,59 +128,6 @@ export const makeImplementationExecutorService = (
                   message: resolution.summary,
               };
 
-    const recoverCommittedAttempt = async (
-        input: WorkflowExecutorInput,
-    ): Promise<WorkflowExecutorResult | undefined> => {
-        const { context, artifacts } = input;
-        if (
-            !artifacts.has(IssueArtifactKind.IssueCheckpoint) ||
-            !artifacts.has(IssueArtifactKind.CreatedCommit)
-        ) {
-            return undefined;
-        }
-
-        const storedCheckpoint = await artifacts.read(
-            IssueArtifactKind.IssueCheckpoint,
-        );
-        const createdCommit = await artifacts.read(
-            IssueArtifactKind.CreatedCommit,
-        );
-        const actual = await context.repositoryInvariant.capture(
-            context.repositoryPath,
-            context.signal,
-        );
-        if (actual.head.toLowerCase() === createdCommit.sha.toLowerCase()) {
-            await remoteSafety.verifyDirectPush({
-                repository: context.repository,
-                repositoryPath: context.repositoryPath,
-                branch: context.targetBranch,
-                intendedBaseSha: storedCheckpoint.sha,
-                expectedCommitSha: createdCommit.sha,
-                pushMode: "non-force",
-            });
-            await operations.push(
-                context.repositoryPath,
-                context.targetBranch,
-                createdCommit.sha,
-            );
-            const savedReviews = artifacts.has(IssueArtifactKind.ReviewAttempts)
-                ? await artifacts.read(IssueArtifactKind.ReviewAttempts)
-                : [];
-            return {
-                kind: IssueExecutionOutcomeKind.Completed,
-                completion: "pushed-commit",
-                commitSha: createdCommit.sha,
-                reviewCount: savedReviews.length,
-            } as const;
-        }
-        if (actual.head.toLowerCase() !== storedCheckpoint.sha.toLowerCase()) {
-            throw new RalphieError({
-                message: `Cannot recover issue #${context.issue.number}: checkout HEAD ${actual.head} matches neither checkpoint ${storedCheckpoint.sha} nor created commit ${createdCommit.sha}.`,
-            });
-        }
-        return undefined;
-    };
-
     const prepareAttempt = async (input: WorkflowExecutorInput) => {
         const { context, artifacts } = input;
         const checkpoint = await readCheckpoint(preparation, input);
@@ -194,21 +145,6 @@ export const makeImplementationExecutorService = (
             context.repositoryPath,
             invariant,
             context.signal,
-        );
-        await stage(
-            progress,
-            input,
-            "remote-safety",
-            "Checking repository push safety...",
-            () =>
-                remoteSafety.verifyDirectPush({
-                    repository: context.repository,
-                    repositoryPath: context.repositoryPath,
-                    branch: context.targetBranch,
-                    intendedBaseSha: checkpoint.sha,
-                    pushMode: "non-force",
-                }),
-            "Repository push safety checks passed.",
         );
         return { checkpoint, invariant };
     };
@@ -259,6 +195,11 @@ export const makeImplementationExecutorService = (
             result.handOff ?? handoffRequest(result.output),
             checkpoint,
         );
+        await input.artifacts.write(
+            IssueArtifactKind.ImplementationSummary,
+            result.output.summary,
+            context.signal,
+        );
         return (
             routed ??
             result.output.commitMessage ??
@@ -307,6 +248,7 @@ export const makeImplementationExecutorService = (
         progress,
         verification,
         reviewEvidence,
+        pullRequests,
         routeSignal,
     });
 
@@ -514,8 +456,23 @@ export const makeImplementationExecutorService = (
             await artifacts.clearUnresolvedResolutionDecision(context.signal);
         }
 
-        const recovered = await recoverCommittedAttempt(input);
-        if (recovered !== undefined) return recovered;
+        if (deliveryBranches === undefined)
+            throw new RalphieError({
+                message: "PR delivery requires a delivery branch service.",
+            });
+        const deliveryBranch = await deliveryBranches.prepare(
+            context.repositoryPath,
+            context.targetBranch,
+            context.issue.number,
+        );
+        input = {
+            ...input,
+            context: {
+                ...context,
+                baseBranch: context.targetBranch,
+                targetBranch: deliveryBranch,
+            },
+        };
 
         const { checkpoint, invariant } = await prepareAttempt(input);
         return await handOffWhenExhausted(

@@ -669,7 +669,10 @@ const runDrainCommand = async (
             runtime,
         );
         process.exitCode = RalphieExitCode.Success;
-        if (!config.json) output.stderr(runSummaryLine(runId, summary.counts));
+        if (!config.json)
+            output.stderr(
+                runSummaryLine(runId, summary.counts, summary.outcomes),
+            );
     } catch (error) {
         commandError = commandErrorFor(
             error,

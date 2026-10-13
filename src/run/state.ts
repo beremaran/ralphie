@@ -9,7 +9,7 @@ import {
     HandOffReason,
     nonBlankStringSchema,
 } from "../issues/domain/decisions.ts";
-export const RUN_STATE_VERSION = 15 as const;
+export const RUN_STATE_VERSION = 16 as const;
 
 export enum RunStateStatus {
     Active = "active",
@@ -74,6 +74,13 @@ const handOffOutcomeSchema = z.union([
 ]);
 
 const currentOutcomeSchema = z.union([
+    z.object({
+        kind: z.literal(IssueExecutionOutcomeKind.AwaitingMerge),
+        pullRequestUrl: z.string().min(1),
+        pullRequestNumber: z.number().int().positive(),
+        commitSha: z.string().min(1),
+        reviewCount: z.number().int().positive(),
+    }),
     z.object({
         kind: z.literal(IssueExecutionOutcomeKind.Completed),
         completion: z.literal("pushed-commit"),

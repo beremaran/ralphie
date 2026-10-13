@@ -118,3 +118,34 @@ export type GitHubTriageService = {
         body: string,
     ) => Promise<GitHubTriageCommentResult>;
 };
+export type GitHubPullRequest = {
+    readonly number: number;
+    readonly url: string;
+    readonly nodeId: string;
+};
+
+export type GitHubPullRequestService = {
+    readonly openDraft: (input: {
+        readonly repository: string;
+        readonly branch: string;
+        readonly base: string;
+        readonly title: string;
+        readonly body: string;
+    }) => Promise<GitHubPullRequest>;
+    readonly review: (input: {
+        readonly repository: string;
+        readonly pullRequest: GitHubPullRequest;
+        readonly commitSha: string;
+        readonly body: string;
+        readonly comments: ReadonlyArray<{
+            readonly path: string;
+            readonly line: number;
+            readonly side: "LEFT" | "RIGHT";
+            readonly body: string;
+        }>;
+    }) => Promise<void>;
+    readonly ready: (
+        repository: string,
+        pullRequest: GitHubPullRequest,
+    ) => Promise<void>;
+};
