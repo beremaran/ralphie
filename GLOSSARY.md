@@ -39,8 +39,13 @@ _Avoid_: Patch, fork
 
 **Server**:
 The long-lived local Ralphie process that holds every repository's runs. One
-server owns a run history at a time.
+Ralphie process, a server or a headless drain, owns a run history at a time.
 _Avoid_: Daemon, backend
+
+**Headless drain**:
+A Ralphie process that runs one tracked repository's queue to its end without a
+browser, for scripts and CI, then exits.
+_Avoid_: Headless mode, CLI run, batch run
 
 **Repository**:
 A GitHub repository Ralphie tracks, identified by `owner/repo`, with its own
