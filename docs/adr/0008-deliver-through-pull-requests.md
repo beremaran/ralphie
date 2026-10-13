@@ -51,3 +51,7 @@ request and the issue is awaiting merge.
   arrive later are the human's.
 - The base branch still gets one commit per issue when squash is allowed, but
   ADR-0003's single created commit no longer holds for the delivery branch.
+
+> **Amended by ADR-0009.** Only a ready pull request makes an issue awaiting
+> merge. A draft that no live run owns is adopted by the next run when every
+> commit on its delivery branch is Ralphie's, and handed off otherwise.
