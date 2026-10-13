@@ -63,10 +63,16 @@ _Avoid_: Job, session, batch
 A queued issue whose blockers are all closed, so a run may start it now.
 _Avoid_: Ready issue, unblocked issue
 
+**Issue settings**:
+The effective settings an issue was started with, fixed for the rest of its
+work in the run. A settings change reaches only issues started after it,
+unless a stall freezes the issue first.
+_Avoid_: Config snapshot, issue config
+
 **Environmental fault**:
 A failure caused by Ralphie's surroundings rather than the issue, such as an
-exhausted quota, an expired login, an unavailable model or an unreadable
-checkout. It never hands an issue off.
+exhausted quota, an expired login, an unavailable model, an unreadable
+checkout or an invalid configuration. It never hands an issue off.
 _Avoid_: Halting failure, transient error
 
 **Stalled run**:
