@@ -24,6 +24,8 @@ const context: SessionEventContext = {
     sessionID: "command-lifecycle-session",
     directory: "/workspace/owner/repository",
     harness: "pi",
+    role: "implementer",
+    issue: 1,
     title: "Command lifecycle",
 };
 

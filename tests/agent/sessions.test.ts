@@ -15,6 +15,7 @@ import { makeFakeHarness } from "../shared/fake-harness.ts";
 const schema = z.object({ ok: z.boolean() });
 
 const base = {
+    issue: 1,
     directory: "/work/repository",
     title: "task",
     prompt: "Do the work.",
@@ -43,6 +44,7 @@ describe("agent sessions over the harness", () => {
         const [request] = fake.requests;
         expect(request).toMatchObject({
             role: "standards-reviewer",
+            issue: 1,
             harness: "claude",
             model: "sonnet",
             effort: "high",
@@ -88,6 +90,7 @@ describe("agent sessions over the harness", () => {
         expect(result).toEqual({ sessionID: "h-1", text: "fixed" });
         expect(fake.requests[0]).toMatchObject({
             role: "fixer",
+            issue: 1,
             access: "safe",
             timeoutMs: EDIT_SESSION_TIMEOUT_MS,
         });
@@ -195,6 +198,7 @@ describe("session limits and approval", () => {
         await requestStructuredOutput(sessions, {
             ...base,
             role: "triager",
+            issue: 1,
             schema,
         });
 

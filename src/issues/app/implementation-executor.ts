@@ -231,6 +231,7 @@ export const makeImplementationExecutorService = (
             () =>
                 requestStructuredOutput(context.agent, {
                     directory: context.repositoryPath,
+                    issue: context.issue.number,
                     title: `Implement issue #${context.issue.number}`,
                     role: "implementer",
 

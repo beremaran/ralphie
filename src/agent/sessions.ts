@@ -48,6 +48,7 @@ export const accessForRole = (
 
 export type SessionInput = {
     readonly role: HarnessRole;
+    readonly issue: number;
     /** Narrow the role's default access, for example a read-only commit message. */
     readonly access?: SessionAccess;
     readonly directory: string;
@@ -69,6 +70,7 @@ export const sessionRequest = (
     const limits = sessions.limits ?? DEFAULT_SESSION_LIMITS;
     return {
         role: input.role,
+        issue: input.issue,
         harness: assignment.harness,
         prompt: input.prompt,
         directory: input.directory,

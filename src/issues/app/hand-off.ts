@@ -136,6 +136,7 @@ const verifyHandoff = async (
     }
     const verified = await requestStructuredOutput(context.agent, {
         directory: context.repositoryPath,
+        issue: context.issue.number,
         title: `Verify hand-off request for issue #${context.issue.number}`,
         prompt: verificationPrompt(context, handoff.request),
         schema: handOffVerificationSchema,

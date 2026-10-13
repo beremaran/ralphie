@@ -139,6 +139,7 @@ const sessionView = async (harness: string, during?: () => Promise<void>) => {
     });
     const outcome = await service.run({
         role: "implementer",
+        issue: 1,
         harness,
         prompt: "go",
         directory: checkout,

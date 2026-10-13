@@ -7,6 +7,9 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Every `session_event` record carries `role` (one of the seven roles) and
+  `issue` (the issue number), so reviewers are told apart and sessions join to
+  issues.
 - `ralphie init` writes a `# yaml-language-server: $schema=...` modeline at
   the top of `config.yaml`, pointing at the committed
   `schema/config.schema.json` for the running version.

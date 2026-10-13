@@ -39,6 +39,8 @@ export const sessionEventRecord = (
     sessionID: context.sessionID,
     directory: context.directory,
     harness: context.harness,
+    role: context.role,
+    issue: context.issue,
     ...(context.title === undefined ? {} : { title: context.title }),
     event,
 });

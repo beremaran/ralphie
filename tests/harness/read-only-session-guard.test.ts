@@ -15,6 +15,7 @@ import { commitCleanGitBase } from "../shared/git-fixture.ts";
 
 const request = (overrides: Partial<SessionRequest> = {}): SessionRequest => ({
     role: "implementer",
+    issue: 1,
     harness: "claude",
     prompt: "work",
     directory: "/work/repo",
@@ -63,6 +64,7 @@ describe("read-only session guard", () => {
             service.run(
                 request({
                     role: "standards-reviewer",
+                    issue: 1,
                     directory: path,
                     access: sessionAccess,
                 }),
