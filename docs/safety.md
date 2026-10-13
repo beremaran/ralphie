@@ -8,7 +8,7 @@ reading map.
 
 > [!CAUTION]
 > Ralphie commits approved work and pushes directly to the branch selected by
-> `repos."owner/repo".branch` (default `main`, otherwise `master`). Test against a disposable repository before enabling mutations.
+> `branch` in `repos/<owner>/<repo>.yaml` (default `main`, otherwise `master`). Test against a disposable repository before enabling mutations.
 
 ## Delivery guardrails
 
@@ -102,7 +102,7 @@ is authorized by the issue text, deferring to a maintainer decision instead of
 silently establishing policy.
 
 Verification runs the checkout's executable pre-commit hook, if any, then the
-commands listed under `repos."owner/repo".verify`; with neither, the gate is
+commands listed under `verify` in `repos/<owner>/<repo>.yaml`; with neither, the gate is
 skipped and review proceeds on the staged diff. A passing hook may restage
 the files it formats, and the gate verifies the tree it leaves. Ralphie's own
 commits use `--no-verify`, so the pre-commit hook runs once, in the gate,

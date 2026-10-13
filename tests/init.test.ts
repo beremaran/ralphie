@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { runCommand, type CommandFactories } from "../src/command.ts";
@@ -49,8 +49,11 @@ const runInit = async (
     return stdout;
 };
 
+const configDirectoryFor = (home: string): string =>
+    join(home, ".config", "ralphie");
+
 const configPathFor = (home: string): string =>
-    join(home, ".config", "ralphie", "config.yaml");
+    join(configDirectoryFor(home), "config.yaml");
 
 describe("ralphie init", () => {
     test("writes a commented config at the default location", async () => {
@@ -65,13 +68,44 @@ describe("ralphie init", () => {
         expect(stdout).toContain("claude, codex");
     });
 
+    test("creates an empty repos directory and says how to track one", async () => {
+        const home = await temporaryDirectory();
+
+        const stdout = await runInit(["claude"], home);
+
+        const repos = join(configDirectoryFor(home), "repos");
+        expect(await readdir(repos)).toEqual([]);
+        expect(stdout).toContain(repos);
+        expect(stdout).toContain(join("<owner>", "<repo>.yaml"));
+    });
+
+    test("writes only global and overridable keys, comments at column 0", async () => {
+        const home = await temporaryDirectory();
+        await runInit(["codex"], home);
+
+        const text = await readFile(configPathFor(home), "utf8");
+
+        for (const line of text.split("\n")) {
+            expect(line).not.toMatch(/^\s+#/);
+        }
+        for (const key of ["branch", "verify", "merge", "concurrency"]) {
+            expect(text).not.toMatch(new RegExp(`^#? ?${key}:`, "m"));
+        }
+        expect(Bun.YAML.parse(text)).toMatchObject({
+            roles: { default: "codex" },
+        });
+    });
+
     test("honors --config", async () => {
         const home = await temporaryDirectory();
-        const path = join(home, "custom.yaml");
+        const directory = join(home, "custom");
 
-        await runInit(["codex"], home, ["--config", path]);
+        await runInit(["codex"], home, ["--config", directory]);
 
-        expect(await readFile(path, "utf8")).toContain("default: codex");
+        expect(
+            await readFile(join(directory, "config.yaml"), "utf8"),
+        ).toContain("default: codex");
+        expect(await readdir(join(directory, "repos"))).toEqual([]);
     });
 
     test("never overwrites an existing config", async () => {
@@ -98,11 +132,19 @@ describe("ralphie init", () => {
         test(`defaults for ${harness} pass the startup checks`, async () => {
             const home = await temporaryDirectory();
             await runInit([harness], home);
+            await mkdir(join(configDirectoryFor(home), "repos", "o"), {
+                recursive: true,
+            });
+            await writeFile(
+                join(configDirectoryFor(home), "repos", "o", "r.yaml"),
+                "",
+            );
 
             const loaded = await loadSettings({
                 reader: yamlConfigDocumentReader,
                 environment: {},
                 homeDirectory: home,
+                currentDirectory: home,
                 overrides: [],
                 repository: parseRepositoryArgument("o/r"),
                 githubLogin: async () => "o",

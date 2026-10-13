@@ -7,24 +7,53 @@ default, and how settings are layered. Return to the
 [CLI reference](cli-reference.md) for the few options that remain on the
 command line.
 
-## File location
+## Files
 
-Ralphie loads the first of these that applies:
+Configuration lives in one directory:
 
-1. The path given with `--config <path>`. A missing file is an error.
-2. `$XDG_CONFIG_HOME/ralphie/config.yaml`, when `XDG_CONFIG_HOME` is an
-   absolute path.
-3. `~/.config/ralphie/config.yaml`.
+```text
+config.yaml                    global settings and defaults for every repository
+repos/<owner>/<repo>.yaml      one file per tracked repository
+```
 
-There is no built-in fallback: when no file exists, Ralphie stops at startup,
-names the path it looked for, and points at `ralphie init`, which writes a
-starter file. An empty file is valid and means "all
-defaults".
+Ralphie uses the first of these directories that applies:
 
-The file is validated with a strict schema before anything else runs. Unknown
-keys, wrong types, and unknown values fail with the offending path, for
-example `limits.reviewRounds: Invalid input: expected number, received string`. Errors caused
-by a `--set` override are marked `(from --set)`.
+1. The directory given with `--config <dir>`.
+2. `$XDG_CONFIG_HOME/ralphie`, when `XDG_CONFIG_HOME` is an absolute path.
+3. `~/.config/ralphie`.
+
+There is no built-in fallback: when `config.yaml` is missing, Ralphie stops at
+startup, names the path it looked for, and points at `ralphie init`. `init`
+writes a commented starter `config.yaml` (global and overridable keys only),
+creates an empty `repos/` directory, and prints how to add repositories. It
+never overwrites an existing `config.yaml`. An empty file is valid and means
+"all defaults".
+
+### Tracked repositories
+
+A repository is tracked exactly when `repos/<owner>/<repo>.yaml` exists. The
+file may be empty. Matching is case-insensitive, so `ralphie ACME/API` uses
+`repos/acme/api.yaml`. Ralphie refuses a repository that is not tracked and
+names the file to create.
+
+- Two files that differ only in case (`repos/Acme/Api.yaml` and
+  `repos/acme/api.yaml`) are an error that blocks both repositories.
+- Any other `.yaml` or `.yml` file under `repos/` (a `.yml` extension, a file
+  nested deeper, a file directly in `repos/`) is an error. Files that are not
+  YAML, such as a `README.md`, are ignored.
+
+### Validation
+
+Each file is validated against its own strict schema, and an error names the
+file's path. Unknown keys, wrong types, and unknown values fail with the
+offending key path, for example
+`limits.reviewRounds: Invalid input: expected number, received string`. A key
+that is valid only in the other kind of file says where it belongs. The merged
+result of the layers below is validated again; errors caused by a `--set`
+override are marked `(from --set)`.
+
+An invalid `config.yaml` fails startup for every repository. An invalid
+repository file fails only that repository.
 
 ## Choosing a repository
 
@@ -34,7 +63,10 @@ current directory.
 | Argument | Resolved to |
 | --- | --- |
 | `owner/repo` or a GitHub HTTPS/SSH clone URL | Used as given. |
-| `repo` | `defaultOwner/repo`, else the login `gh` is authenticated as (`gh api user`, honoring `GH_TOKEN`/`GITHUB_TOKEN`). |
+| `repo` | `<login>/repo`, where the login is the one `gh` is authenticated as (`gh api user`, honoring `GH_TOKEN`/`GITHUB_TOKEN`). |
+
+The resolved repository must be tracked (see
+[Tracked repositories](#tracked-repositories)).
 
 ## Layering
 
@@ -42,14 +74,18 @@ For the selected repository, settings are layered from lowest to highest
 precedence:
 
 1. Built-in defaults.
-2. Top-level settings in the file.
-3. The matching `repos."owner/repo"` entry. Repository keys match
-   case-insensitively.
+2. `config.yaml`.
+3. The repository's file, `repos/<owner>/<repo>.yaml`.
 4. `--set path=value` overrides, in command-line order.
 
 Mappings merge key by key. Lists and scalars replace the lower layer
-entirely: a `repos` entry that sets `intake.requireLabels` does not add to the
-top-level list.
+entirely: a repository file that sets `intake.requireLabels` does not add to
+the list in `config.yaml`.
+
+Relative paths (`skills.dir`, `workspace`) and `~` resolve against the
+directory of the file that sets them, so `skills.dir: ./skills` in
+`config.yaml` means `<config dir>/skills`. A path set with `--set` resolves
+against the current directory.
 
 ### `--set path=value`
 
@@ -60,18 +96,19 @@ is double-quoted, and the value is read as YAML:
 ralphie acme/api \
   --set limits.reviewRounds=3 \
   --set 'intake.requireLabels=[bug, backend]' \
-  --set 'repos."acme/api".branch=develop'
+  --set branch=develop
 ```
 
-A `--set` path under `repos."owner/repo"` applies to that repository like
-any file entry. Quote the whole argument for your shell when the value
-contains spaces or brackets.
+An override may set any key of the merged settings. Quote the whole argument
+for your shell when the value contains spaces or brackets.
 
 ## Keys
 
+`config.yaml`:
+
 ```yaml
-defaultOwner: acme
 workspace: ~/.ralphie
+maxIssuesInFlight: 4
 approval: safe
 harnesses:
   claude:
@@ -104,26 +141,47 @@ limits:
     edit: 60
     readOnly: 15
   maxBudgetUsd: 5
-repos:
-  acme/api:
-    branch: develop
-    verify:
-      - bun run check
-    intake:
-      requireLabels: [bug, backend]
+history:
+  autoCleanup: true
+  keep: 20
 ```
 
-Every key is optional. The example shows the shape of each key, not its
+`repos/acme/api.yaml` (any overridable key may also appear here):
+
+```yaml
+branch: develop
+verify:
+  - bun run check
+merge: auto
+concurrency: 1
+intake:
+  requireLabels: [bug, backend]
+```
+
+Every key is optional. The examples show the shape of each key, not its
 default; the tables below list the defaults.
 
-### Top level
+### Key placement
+
+| Key | Where | Default |
+| --- | --- | --- |
+| `workspace`, `maxIssuesInFlight` | `config.yaml` only | see below |
+| `branch`, `verify`, `merge`, `concurrency` | repository file only | see below |
+| `approval`, `harnesses`, `roles`, `intake`, `triage`, `labels`, `skills`, `limits`, `history` | either; the repository file overrides `config.yaml` | see below |
+
+New keys may be accepted before Ralphie acts on them; `maxIssuesInFlight`,
+`merge`, `concurrency` and `history` are validated and layered today, and a
+later release uses them.
+
+### Global settings
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `defaultOwner` | none | Owner added to a bare `repo` argument. Top level only. |
 | `approval` | `safe` | Approval mode of the editing roles (`implementer`, `fixer`): `safe` or `yolo`. Overridable per repository and per harness. See [Approval modes](safety.md#approval-modes). |
-| `workspace` | `~/.ralphie` | Root directory for repository checkouts. Run state and artifacts live in run history instead (see [Operations and recovery](operations-and-recovery.md#state-and-artifacts)). Ralphie deletes this directory; use a path dedicated to Ralphie (see [Workspace risk](safety.md#workspace-risk)). Overridable per repository. |
-| `repos` | none | Per-repository overrides, keyed by `owner/repo`. Top level only. |
+| `workspace` | `~/.ralphie` | Root directory for repository checkouts. Run state and artifacts live in run history instead (see [Operations and recovery](operations-and-recovery.md#state-and-artifacts)). Ralphie deletes this directory; use a path dedicated to Ralphie (see [Workspace risk](safety.md#workspace-risk)). `config.yaml` only. |
+| `maxIssuesInFlight` | `4` | Positive integer. Cap on issues in flight across all repositories. `config.yaml` only. |
+| `history.autoCleanup` | `true` | Whether run history is pruned automatically. Overridable per repository. |
+| `history.keep` | `20` | Positive integer. Run-history entries kept. Overridable per repository. |
 
 ### `harnesses` and `roles`
 
@@ -213,7 +271,7 @@ name. Two roles may not share one label (compared case-insensitively).
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `skills.dir` | the skills bundled with Ralphie | Directory whose subdirectories are skills (each holds a `SKILL.md`). Relative paths resolve against the current directory. |
+| `skills.dir` | the skills bundled with Ralphie | Directory whose subdirectories are skills (each holds a `SKILL.md`). Relative paths resolve against the directory of the file that sets them. |
 
 Before each session Ralphie copies these skills into the harness's project
 skills directory (`.claude/skills`, `.agents/skills` for Codex, `.pi/skills`,
@@ -242,16 +300,19 @@ All limits are positive; counts are integers.
 | `limits.sessionTimeoutMinutes.readOnly` | `15` | The same limit for read-only roles. |
 | `limits.maxBudgetUsd` | none | Spend cap in US dollars for each session. Only Claude Code enforces it; Codex, pi and OpenCode ignore it, and startup warns for every assigned harness that cannot. |
 
-### Repository entries
+### Repository files
 
-Each `repos."owner/repo"` entry accepts `workspace`, `approval`, `harnesses`, `roles`,
-`intake`, `triage`, `labels`, `skills`, and `limits` (overriding the top level for that repository
-only) plus two keys that exist only here:
+Each `repos/<owner>/<repo>.yaml` accepts the overridable keys (`approval`,
+`harnesses`, `roles`, `intake`, `triage`, `labels`, `skills`, `limits`,
+`history`), overriding `config.yaml` for that repository only, plus four keys
+that exist only here:
 
 | Key | Default | Description |
 | --- | --- | --- |
 | `branch` | `main`, otherwise `master` | Base branch that verified work is pushed to directly. |
 | `verify` | `[]` | Deterministic gate commands run in order after changes are staged (after the checkout's pre-commit hook, if any), each under a 30-minute deadline. With no commands and no hook, the gate is skipped and review proceeds on the staged diff alone. |
+| `merge` | `auto` | `auto` or `human`. |
+| `concurrency` | `1` | Positive integer. |
 
 ## Removed flags
 
@@ -259,8 +320,8 @@ Each former flag now fails with an error naming its replacement.
 
 | Former flag | Config key |
 | --- | --- |
-| `-b`, `--branch` | `repos."owner/repo".branch` |
-| `--verify-command` | `repos."owner/repo".verify` |
+| `-b`, `--branch` | `branch` (repository file) |
+| `--verify-command` | `verify` (repository file) |
 | `--issue-label` | `intake.requireLabels` |
 | `--issue-sort` | `intake.sort` |
 | `--implementation-attempts` | `limits.implementationAttempts` |
@@ -270,3 +331,15 @@ Each former flag now fails with an error naming its replacement.
 | `--thinking` | `harnesses.<harness>.effort` or `roles.<role>.effort` |
 | `--notify-needs-attention` | none: hand-offs are always on |
 | `--needs-attention-label` | `labels.ready-for-human` |
+
+## Removed keys
+
+Configuration loading rejects each removed key with an error naming it.
+
+| Removed key | Replacement |
+| --- | --- |
+| `repos` | One `repos/<owner>/<repo>.yaml` file per repository. |
+| `defaultOwner` | Name the repository as `owner/repo`; a bare name uses the `gh` login. |
+| `roles.preflight` | `roles.hand-off-verifier` |
+| `roles.decomposer` | none |
+| `limits.maxDecompositionDepth` | none |

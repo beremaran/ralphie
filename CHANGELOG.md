@@ -5,6 +5,30 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+### Changed
+
+- Configuration is now a directory: `config.yaml` plus one
+  `repos/<owner>/<repo>.yaml` per tracked repository. A repository is tracked
+  exactly when its file exists (an empty file is valid), and `ralphie` accepts
+  tracked repositories only. Settings layer as built-in defaults,
+  `config.yaml`, the repository file, then `--set`; relative paths resolve
+  against the file that sets them. An invalid repository file fails only that
+  repository.
+- `--config` now takes the directory holding `config.yaml` and `repos/`
+  instead of a file.
+- `ralphie init` writes a commented starter `config.yaml`, creates an empty
+  `repos/`, prints how to add repositories, and still refuses to overwrite an
+  existing `config.yaml`.
+- New keys are validated and layered: `maxIssuesInFlight` (default `4`),
+  `merge` (`auto | human`), `concurrency` (default `1`), `history.autoCleanup`
+  and `history.keep`.
+
+### Removed
+
+- The `repos` and `defaultOwner` config keys. Move each `repos` entry into
+  `repos/<owner>/<repo>.yaml`; a bare repository name now always uses the
+  `gh` login.
+
 ## [0.5.1] - 2026-10-12
 
 ### Fixed

@@ -2,12 +2,13 @@ import { describe, expect, test } from "bun:test";
 
 import { yamlConfigDocumentReader } from "../src/config/adapters/yaml-file.ts";
 import { type ConfigSources, resolveRalphieConfig } from "../src/options.ts";
-import { writeTemporaryFile } from "./shared/config-fixture.ts";
+import { writeConfigDirectory } from "./shared/config-fixture.ts";
 
 const sources: ConfigSources = {
     reader: yamlConfigDocumentReader,
     environment: {},
     homeDirectory: "/nonexistent/ralphie-test-home",
+    currentDirectory: "/nonexistent/ralphie-test-cwd",
     githubLogin: async () => "octocat",
 };
 
@@ -19,16 +20,16 @@ describe("run configuration", () => {
     });
 
     test("maps the canonical triage roles to identical labels by default", async () => {
-        const configPath = await writeTemporaryFile("{}");
+        const configDirectory = await writeConfigDirectory("{}");
 
         const config = await resolveRalphieConfig(
-            { repo: "acme/api", configPath },
+            { repo: "acme/api", configDirectory },
             sources,
         );
 
         expect(config).toMatchObject({
             repo: "acme/api",
-            configPath,
+            configDirectory,
             json: false,
         });
         expect(config.roles.implementer).toEqual({
@@ -45,19 +46,15 @@ describe("run configuration", () => {
     });
 
     test("renames triage labels per repository and per run", async () => {
-        const configPath = await writeTemporaryFile(`
-labels:
-  ready-for-agent: agent-ready
-repos:
-  acme/api:
-    labels:
-      needs-info: waiting
-`);
+        const configDirectory = await writeConfigDirectory(
+            "labels:\n  ready-for-agent: agent-ready\n",
+            { "acme/api": "labels:\n  needs-info: waiting\n" },
+        );
 
         const config = await resolveRalphieConfig(
             {
                 repo: "acme/api",
-                configPath,
+                configDirectory,
                 overrides: ["labels.wontfix=declined"],
             },
             sources,
@@ -73,12 +70,15 @@ repos:
     });
 
     test("rejects an unknown triage role", async () => {
-        const configPath = await writeTemporaryFile(
+        const configDirectory = await writeConfigDirectory(
             "labels:\n  ready-for-robots: robots\n",
         );
 
         await expect(
-            resolveRalphieConfig({ repo: "acme/api", configPath }, sources),
+            resolveRalphieConfig(
+                { repo: "acme/api", configDirectory },
+                sources,
+            ),
         ).rejects.toThrow("  labels.ready-for-robots: unknown key");
     });
 });

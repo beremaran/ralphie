@@ -37,6 +37,32 @@ export const writeTemporaryFile = async (
     return path;
 };
 
+/** Repositories every config directory tracks unless a test says otherwise. */
+const DEFAULT_TRACKED = ["owner/repository", "acme/api", "acme/web"];
+
+/**
+ * A config directory holding `config.yaml` and a `repos/<owner>/<repo>.yaml`
+ * per tracked repository. The default repositories get empty files; the
+ * `repositories` map adds or replaces files by `owner/repo` slug.
+ */
+export const writeConfigDirectory = async (
+    config: string,
+    repositories: Readonly<Record<string, string>> = {},
+): Promise<string> => {
+    const directory = await temporaryDirectory();
+    await writeFile(join(directory, "config.yaml"), config);
+    const files = {
+        ...Object.fromEntries(DEFAULT_TRACKED.map((slug) => [slug, ""])),
+        ...repositories,
+    };
+    for (const [slug, content] of Object.entries(files)) {
+        const path = join(directory, "repos", `${slug}.yaml`);
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, content);
+    }
+    return directory;
+};
+
 /** Fakes for everything after configuration, recording the workflow options. */
 export const recordingFactories = (
     record: (options: WorkflowOptions) => void,

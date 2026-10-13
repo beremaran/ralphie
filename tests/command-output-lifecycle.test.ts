@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -142,8 +142,10 @@ const runNoninteractiveCase = async (
             return {} as never;
         },
     };
-    const config = join(workspace, "config.yaml");
-    await writeFile(config, "{}\n");
+    const config = join(workspace, "config");
+    await mkdir(join(config, "repos", "owner"), { recursive: true });
+    await writeFile(join(config, "config.yaml"), "{}\n");
+    await writeFile(join(config, "repos", "owner", "repository.yaml"), "");
     const args = [
         "owner/repository",
         "--config",
