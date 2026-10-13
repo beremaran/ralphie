@@ -17,8 +17,9 @@ only when explicitly asked to; otherwise an interrupted run blocks it. Someone
 restarting a server has often seen something wrong, and resuming on startup
 would spend quota and write to GitHub before they could look. An interrupted
 run is still its repository's active run: it blocks a new one, is never
-pruned, and keeps its issues. Ending it behaves like Stop: its issues end
-`interrupted`, the workspace is kept, and nothing on GitHub changes.
+pruned, and keeps its issues. Ending it is the same End as on any active run:
+its issues end `interrupted`, the workspace is kept, and nothing on GitHub
+changes.
 
 Saved state is trusted only for what Ralphie alone knows: the run, its queue,
 each issue's step, attempt and review-round budgets, its checkpoint and the
