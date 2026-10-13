@@ -20,9 +20,19 @@ turns or resuming after a stall.
 _Avoid_: Agent, run, conversation
 
 **Role**:
-The purpose a session serves in the workflow, such as implementer or reviewer.
-Each role is assigned a harness.
+The purpose a session serves in the workflow, such as implementer or
+spec-reviewer. There are seven, and each is assigned a harness.
 _Avoid_: Agent, profile, stage
+
+**Shared assignment**:
+A harness assignment that several roles inherit unless they set their own:
+`default` for every role, `reviewer` for both reviewer roles. It is not a role.
+_Avoid_: Alias, role group, reviewer role
+
+**Unverified harness**:
+A harness whose adapter has not been checked against a live model. Roles may
+use it only after the user opts in.
+_Avoid_: Beta harness, unsupported harness
 
 **Read-only session**:
 A session whose role only inspects the checkout, such as a review or a
