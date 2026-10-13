@@ -7,7 +7,7 @@ const safeRunId = (runId: string): string =>
     runId.replace(/[^a-zA-Z0-9_-]/g, "_") || "run";
 
 /**
- * Where run history lives: `$XDG_STATE_HOME/ralphie/runs`, falling back to
+ * Where run history lives (each repository has its own subdirectory): `$XDG_STATE_HOME/ralphie/runs`, falling back to
  * `~/.local/state/ralphie/runs`. It sits outside the workspace so removing
  * the workspace never deletes an earlier run's log or diagnostics.
  */
@@ -15,6 +15,21 @@ export const runHistoryDirectory = (
     environment: Readonly<Record<string, string | undefined>>,
     homeDirectory: string,
 ): string => join(ralphieStateDirectory(environment, homeDirectory), "runs");
+
+const safeSegment = (segment: string): string =>
+    segment.replace(/[^a-z0-9_.-]/g, "_").replace(/^\.+$/, "_") || "_";
+
+/**
+ * `<runs>/<owner>/<repo>`: one repository's run history, owner and repository
+ * lowercased. Flat pre-1.0 `<runs>/<run-id>` directories are never touched.
+ */
+export const repositoryRunsDirectory = (
+    runsRoot: string,
+    repository: string,
+): string => {
+    const [owner = "", name = ""] = repository.toLowerCase().split("/");
+    return join(runsRoot, safeSegment(owner), safeSegment(name));
+};
 
 /** `<state>/ralphie/lock`: the single lock guarding run history. */
 export const runHistoryLockPath = (

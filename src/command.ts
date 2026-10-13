@@ -58,13 +58,15 @@ import { makeRunEventLog } from "./run/adapters/event-log.ts";
 import type { RunEventLog, RunLayout, RunLockStore } from "./run/ports.ts";
 import {
     makeRunLayout,
+    repositoryRunsDirectory,
     runHistoryDirectory,
     runHistoryLockPath,
 } from "./run/adapters/layout.ts";
 import { acquireRunLock } from "./run/app/lock.ts";
 import { makeFileRunLockStore } from "./run/adapters/lock.ts";
 import { systemClock } from "./run/adapters/env.ts";
-import { pruneRunHistory } from "./run/adapters/run-history.ts";
+import { makeFileRunHistory } from "./run/adapters/run-history.ts";
+import { pruneFinishedRuns } from "./run/app/history.ts";
 import { RalphieError, errorMessage } from "./shared/error.ts";
 
 const cliOptions = {
@@ -378,25 +380,38 @@ const configSourcesFor = (
     githubLogin,
 });
 
-/** Lay out this run in run history and prune runs beyond the history limit. */
-const prepareRunHistory = async (
+const runsRootFor = (input: RunCommandInput): string =>
+    runHistoryDirectory(
+        input.environment ?? process.env,
+        input.homeDirectory ?? homedir(),
+    );
+
+/** Lay out this run in the repository's run history. */
+const prepareRunHistory = (
     config: ResolvedRalphieConfig,
     input: RunCommandInput,
     runId: string,
-): Promise<RunLayout> => {
-    const layout = makeRunLayout(
+): RunLayout =>
+    makeRunLayout(
         config.settings.workspace,
         runId,
-        runHistoryDirectory(
-            input.environment ?? process.env,
-            input.homeDirectory ?? homedir(),
-        ),
+        repositoryRunsDirectory(runsRootFor(input), config.repo),
     );
-    await pruneRunHistory({
-        directory: layout.runsDirectory,
-        currentRunId: runId,
+
+/** Auto-cleanup of the repository's finished runs, per its effective settings. */
+const cleanUpRunHistory = async (
+    startConfig: ResolvedRalphieConfig,
+    reload: () => Promise<ResolvedRalphieConfig>,
+    input: RunCommandInput,
+): Promise<void> => {
+    // Settings are read again now, so edits made during the run apply.
+    const config = await reload().catch(() => startConfig);
+    if (!config.settings.history.autoCleanup) return;
+    await pruneFinishedRuns({
+        history: makeFileRunHistory(runsRootFor(input)),
+        repository: config.repo,
+        keep: config.settings.history.keep,
     });
-    return layout;
 };
 
 const eventLogFor = (layout: RunLayout): RunEventLog =>
@@ -626,7 +641,7 @@ const runDrainCommand = async (
 
     try {
         const runId = crypto.randomUUID();
-        const layout = await prepareRunHistory(config, input, runId);
+        const layout = prepareRunHistory(config, input, runId);
         runEventLog = eventLogFor(layout);
         if (!config.json) {
             output.stderr(runStartedLine(runId, layout.runRoot));
@@ -666,7 +681,19 @@ const runDrainCommand = async (
             await disposeCommandResources(runtime, coordinator, commandError);
         } finally {
             runEventLog?.close();
-            await lock.release();
+            try {
+                await cleanUpRunHistory(
+                    config,
+                    () =>
+                        resolveRalphieConfig(
+                            { ...options, repo: config.repo },
+                            configSourcesFor(input, factories.githubLogin),
+                        ),
+                    input,
+                );
+            } finally {
+                await lock.release();
+            }
         }
     }
 };

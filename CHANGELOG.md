@@ -7,6 +7,12 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Run history is per repository, at `<state>/ralphie/runs/<owner>/<repo>/<run-id>/`
+  (lowercased). The fixed prune-to-20 is replaced by `history.autoCleanup` and
+  `history.keep`: when a run finishes, the repository's oldest finished runs
+  beyond `keep` are deleted; active and interrupted runs and other
+  repositories are untouched. Flat pre-1.0 `runs/<run-id>/` directories are
+  ignored and can be deleted by hand.
 - Every `session_event` record carries `role` (one of the seven roles) and
   `issue` (the issue number), so reviewers are told apart and sessions join to
   issues.

@@ -185,7 +185,7 @@ default; the tables below list the defaults.
 | `approval`, `harnesses`, `roles`, `intake`, `triage`, `labels`, `skills`, `limits`, `history` | either; the repository file overrides `config.yaml` | see below |
 
 New keys may be accepted before Ralphie acts on them; `maxIssuesInFlight`,
-`merge`, `concurrency` and `history` are validated and layered today, and a
+`merge` and `concurrency` are validated and layered today, and a
 later release uses them.
 
 ### Global settings
@@ -195,8 +195,8 @@ later release uses them.
 | `approval` | `safe` | Approval mode of the editing roles (`implementer`, `fixer`): `safe` or `yolo`. Overridable per repository and per harness. See [Approval modes](safety.md#approval-modes). |
 | `workspace` | `~/.ralphie` | Root directory for repository checkouts. Run state and artifacts live in run history instead (see [Operations and recovery](operations-and-recovery.md#state-and-artifacts)). Ralphie deletes this directory; use a path dedicated to Ralphie (see [Workspace risk](safety.md#workspace-risk)). `config.yaml` only. |
 | `maxIssuesInFlight` | `4` | Positive integer. Cap on issues in flight across all repositories. `config.yaml` only. |
-| `history.autoCleanup` | `true` | Whether run history is pruned automatically. Overridable per repository. |
-| `history.keep` | `20` | Positive integer. Run-history entries kept. Overridable per repository. |
+| `history.autoCleanup` | `true` | Whether a repository's oldest finished runs are deleted when a run finishes. Overridable per repository. |
+| `history.keep` | `20` | Positive integer. Finished runs kept per repository; active and interrupted runs are never counted. Read when a run finishes. Overridable per repository. |
 
 ### `harnesses` and `roles`
 

@@ -1,13 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, utimes } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import {
     makeRunLayout,
+    repositoryRunsDirectory,
     runHistoryDirectory,
 } from "../../src/run/adapters/layout.ts";
-import { pruneRunHistory } from "../../src/run/adapters/run-history.ts";
+import { HARNESS_ROLES } from "../../src/harness/ports.ts";
+import { RUN_STATE_VERSION } from "../../src/run/state.ts";
+import { makeFileRunHistory } from "../../src/run/adapters/run-history.ts";
+import { pruneFinishedRuns } from "../../src/run/app/history.ts";
 
 describe("run history location", () => {
     test("uses XDG_STATE_HOME when it is an absolute path", () => {
@@ -44,57 +48,112 @@ describe("run history location", () => {
     });
 });
 
-describe("run history pruning", () => {
-    const withRuns = async (
-        count: number,
-        check: (directory: string) => Promise<void>,
+describe("repository run directories", () => {
+    test("lowercases owner and repository", () => {
+        expect(repositoryRunsDirectory("/runs", "Acme/API.js")).toBe(
+            "/runs/acme/api.js",
+        );
+    });
+});
+
+describe("run history", () => {
+    const REPO = "Acme/Api";
+    const write = async (
+        root: string,
+        repository: string,
+        runId: string,
+        status: "active" | "complete",
+        minute: number,
     ): Promise<void> => {
-        const directory = await mkdtemp(join(tmpdir(), "ralphie-history-"));
+        const run = join(repositoryRunsDirectory(root, repository), runId);
+        await mkdir(run, { recursive: true });
+        await writeFile(
+            join(run, "state.json"),
+            JSON.stringify({
+                version: RUN_STATE_VERSION,
+                status,
+                runId,
+                repository,
+                branch: "main",
+                roles: Object.fromEntries(
+                    HARNESS_ROLES.map((role) => [role, { harness: "claude" }]),
+                ),
+                queue: {
+                    pending: [],
+                    completedIssueNumbers: [],
+                    processedCount: 0,
+                },
+                outcomes: [],
+                updatedAt: new Date(
+                    Date.UTC(2026, 0, 1, 0, minute),
+                ).toISOString(),
+            }),
+        );
+    };
+    const withRoot = async (
+        check: (root: string) => Promise<void>,
+    ): Promise<void> => {
+        const root = await mkdtemp(join(tmpdir(), "ralphie-history-"));
         try {
-            for (let index = 0; index < count; index += 1) {
-                const run = join(directory, `run-${index}`);
-                await mkdir(run);
-                // run-0 is the oldest.
-                const time = new Date(Date.UTC(2026, 0, 1, 0, index));
-                await utimes(run, time, time);
-            }
-            await check(directory);
+            await check(root);
         } finally {
-            await rm(directory, { recursive: true, force: true });
+            await rm(root, { recursive: true, force: true });
         }
     };
 
-    test("keeps the newest runs so that, with the current one, the limit holds", async () => {
-        await withRuns(25, async (directory) => {
-            await pruneRunHistory({
-                directory,
-                currentRunId: "current",
-                limit: 20,
-            });
-            const left = (await readdir(directory)).sort(
-                (left, right) => Number(left.slice(4)) - Number(right.slice(4)),
-            );
-            expect(left).toHaveLength(19);
-            expect(left[0]).toBe("run-6");
-            expect(left.at(-1)).toBe("run-24");
+    test("lists one repository's runs newest first", async () => {
+        await withRoot(async (root) => {
+            await write(root, REPO, "a", "complete", 1);
+            await write(root, REPO, "b", "active", 2);
+            await write(root, "acme/other", "c", "complete", 3);
+            const runs = await makeFileRunHistory(root).list("acme/api");
+            expect(runs.map((run) => [run.runId, run.finished])).toEqual([
+                ["b", false],
+                ["a", true],
+            ]);
         });
     });
 
-    test("never removes the current run", async () => {
-        await withRuns(3, async (directory) => {
-            await pruneRunHistory({
-                directory,
-                currentRunId: "run-0",
-                limit: 1,
+    test("refuses to delete an unfinished or unknown run", async () => {
+        await withRoot(async (root) => {
+            await write(root, REPO, "live", "active", 1);
+            const history = makeFileRunHistory(root);
+            await expect(history.delete(REPO, "live")).rejects.toThrow();
+            await expect(history.delete(REPO, "missing")).rejects.toThrow();
+            await expect(history.delete(REPO, "../x")).rejects.toThrow();
+            expect((await history.list(REPO)).length).toBe(1);
+        });
+    });
+
+    test("prunes the oldest finished runs only, within one repository", async () => {
+        await withRoot(async (root) => {
+            await write(root, REPO, "old", "complete", 1);
+            await write(root, REPO, "interrupted", "active", 2);
+            await write(root, REPO, "mid", "complete", 3);
+            await write(root, REPO, "new", "complete", 4);
+            await write(root, "acme/other", "x", "complete", 0);
+            await write(root, "acme/other", "y", "complete", 1);
+            await mkdir(join(root, "flat-run-id"));
+            await pruneFinishedRuns({
+                history: makeFileRunHistory(root),
+                repository: REPO,
+                keep: 2,
             });
-            expect(await readdir(directory)).toEqual(["run-0"]);
+            expect(
+                (await readdir(repositoryRunsDirectory(root, REPO))).sort(),
+            ).toEqual(["interrupted", "mid", "new"]);
+            expect(
+                await readdir(repositoryRunsDirectory(root, "acme/other")),
+            ).toHaveLength(2);
+            expect(await readdir(root)).toContain("flat-run-id");
         });
     });
 
     test("does nothing when there is no history yet", async () => {
-        await pruneRunHistory({
-            directory: join(tmpdir(), "ralphie-no-such-history"),
-            currentRunId: "current",
+        await pruneFinishedRuns({
+            history: makeFileRunHistory(join(tmpdir(), "ralphie-no-history")),
+            repository: REPO,
+            keep: 1,
         });
     });
 });

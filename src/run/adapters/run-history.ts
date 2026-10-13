@@ -1,52 +1,72 @@
-import { readdir, rm, stat } from "node:fs/promises";
+import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
-/** How many runs, the current one included, run history keeps. */
-export const RUN_HISTORY_LIMIT = 20;
+import type { RunHistory, RunHistoryEntry } from "../ports.ts";
+import { runStateSchema, RunStateStatus } from "../state.ts";
+import { RalphieError } from "../../shared/error.ts";
+import { repositoryRunsDirectory } from "./layout.ts";
 
-const modifiedAt = async (path: string): Promise<number | undefined> => {
+const readEntry = async (
+    directory: string,
+    runId: string,
+): Promise<RunHistoryEntry | undefined> => {
+    const runRoot = join(directory, runId);
     try {
-        return (await stat(path)).mtimeMs;
+        if (!(await stat(runRoot)).isDirectory()) return undefined;
     } catch {
         return undefined;
     }
+    try {
+        const state = runStateSchema.parse(
+            JSON.parse(await readFile(join(runRoot, "state.json"), "utf8")),
+        );
+        return {
+            runId,
+            finished: state.status === RunStateStatus.Complete,
+            updatedAt: Date.parse(state.updatedAt),
+        };
+    } catch {
+        // Missing or unreadable state: never finished, so never pruned.
+        const modified = await stat(runRoot).then(
+            (info) => info.mtimeMs,
+            () => 0,
+        );
+        return { runId, finished: false, updatedAt: modified };
+    }
 };
 
-/**
- * Delete the oldest runs so that, with the starting run, at most
- * {@link RUN_HISTORY_LIMIT} remain. Best effort: history that cannot be read
- * or removed never stops a run.
- */
-export const pruneRunHistory = async (input: {
-    readonly directory: string;
-    readonly currentRunId: string;
-    readonly limit?: number;
-}): Promise<void> => {
-    const keep = (input.limit ?? RUN_HISTORY_LIMIT) - 1;
-    let names: string[];
-    try {
-        names = await readdir(input.directory);
-    } catch {
-        return;
-    }
-    const runs = await Promise.all(
-        names
-            .filter((name) => name !== input.currentRunId)
-            .map(async (name) => {
-                const path = join(input.directory, name);
-                return { path, modified: await modifiedAt(path) };
-            }),
-    );
-    const oldestLast = runs
-        .filter((run) => run.modified !== undefined)
-        .sort((left, right) => (right.modified ?? 0) - (left.modified ?? 0));
-    await Promise.all(
-        oldestLast
-            .slice(Math.max(keep, 0))
-            .map((run) =>
-                rm(run.path, { recursive: true, force: true }).catch(
-                    () => undefined,
-                ),
-            ),
-    );
-};
+/** Run history on disk under `<runsRoot>/<owner>/<repo>/<run-id>/`. */
+export const makeFileRunHistory = (runsRoot: string): RunHistory => ({
+    list: async (repository) => {
+        const directory = repositoryRunsDirectory(runsRoot, repository);
+        let names: string[];
+        try {
+            names = await readdir(directory);
+        } catch {
+            return [];
+        }
+        const entries = await Promise.all(
+            names.map((name) => readEntry(directory, name)),
+        );
+        return entries
+            .filter((entry) => entry !== undefined)
+            .sort((left, right) => right.updatedAt - left.updatedAt);
+    },
+    delete: async (repository, runId) => {
+        const directory = repositoryRunsDirectory(runsRoot, repository);
+        const entry = /^[a-zA-Z0-9_-]+$/.test(runId)
+            ? await readEntry(directory, runId)
+            : undefined;
+        if (entry === undefined) {
+            throw new RalphieError({
+                message: `Run ${runId} not found for ${repository}.`,
+            });
+        }
+        if (!entry.finished) {
+            throw new RalphieError({
+                message: `Run ${runId} is active or interrupted and cannot be deleted.`,
+            });
+        }
+        await rm(join(directory, runId), { recursive: true, force: true });
+    },
+});
