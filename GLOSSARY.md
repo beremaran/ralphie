@@ -108,9 +108,18 @@ _Avoid_: Needs attention, notification, escalation
 
 ### Delivery
 
+**Pull request delivery**:
+Delivering an issue's changes through a pull request from its delivery branch
+into the repository's configured branch; the only way Ralphie delivers code.
+_Avoid_: Direct push
+
+**Delivery branch**:
+The one branch Ralphie creates for an issue, named from the issue number alone.
+_Avoid_: Feature branch, PR branch
+
 **Candidate commit**:
-A local commit Ralphie creates from staged session changes so they can be
-reviewed; it is squashed into the created commit and never pushed.
+A commit Ralphie creates from staged session changes so they can be reviewed;
+it is pushed to the delivery branch as part of the pull request's history.
 _Avoid_: WIP commit, review commit
 
 **Created commit**:
@@ -128,3 +137,16 @@ created commit.
 An authoritative remote branch result that matches neither the expected prior
 commit nor the created commit.
 _Avoid_: Ambiguous push (when this remote evidence is available)
+
+**Merge policy**:
+A repository's choice of whether Ralphie merges its own approved pull requests
+or leaves every merge, and every closure, to a person.
+
+**Confirmed merge**:
+A merge for which GitHub reports the pull request merged and the configured
+branch contains its commit.
+
+**Awaiting merge**:
+An issue whose pull request is open; it is neither scheduled nor closed for
+its dependents.
+_Avoid_: Delivered, pending
