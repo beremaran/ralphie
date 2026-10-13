@@ -16,3 +16,7 @@ checkpoint and squashes them into one created commit before delivery.
 > **Superseded in part by ADR-0005.** Sessions now inherit GitHub and git
 > authority, so "never" is a prompt instruction, not an enforced boundary. The
 > candidate-commit and verified-delivery design above still applies.
+
+> **Superseded in part by ADR-0008.** Candidate commits are now pushed to the
+> issue's delivery branch and recorded in its pull request; only the base
+> branch still receives one commit per issue.
