@@ -65,8 +65,8 @@ _Avoid_: Repo entry, project, target
 
 **Run**:
 One pass over one repository's issue queue, ending when nothing eligible is
-left or the user stops it. A repository has at most one active run, which
-works up to its concurrency limit of issues at once.
+left or the user stops or ends it. A repository has at most one active run,
+which works up to its concurrency limit of issues at once.
 _Avoid_: Job, session, batch
 
 **Eligible issue**:
@@ -89,6 +89,22 @@ _Avoid_: Halting failure, transient error
 An active run that has stopped starting issues because of an environmental
 fault and waits, with the affected session frozen, until the fault clears.
 _Avoid_: Halted, blocked, paused
+
+**Paused run**:
+An active run the user has paused. It starts no issues, and its issues in
+flight hold at their next step boundary until the user resumes it.
+_Avoid_: Stalled, suspended, held
+
+**Stop**:
+The user's request to finish a run gracefully: it starts no more issues, lets
+the issues in flight finish, and then the run ends. It cannot be withdrawn.
+_Avoid_: Drain, quit
+
+**End**:
+The user's request to finish a run immediately: its sessions are cut and its
+issues in flight end `interrupted`, leaving the workspace and GitHub as they
+are.
+_Avoid_: Kill, cancel, abort
 
 **Interrupted run**:
 An active run whose server stopped while it was working. It keeps its issues
