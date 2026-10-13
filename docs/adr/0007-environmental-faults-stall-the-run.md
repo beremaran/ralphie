@@ -31,3 +31,8 @@ point waits too, so exit code `75` goes away.
 An unattended run can sit stalled indefinitely instead of failing loudly; the
 UI is responsible for making a stall visible. Runs that share a harness or a
 GitHub login each detect and probe the same fault independently.
+
+> **Amended by ADR-0010.** Invalid settings at an issue's start, or a harness
+> that fails the startup checks then, add a `config` fault. It clears when the
+> settings become valid again. A stalled issue takes the current settings when
+> it resumes, so a configuration change can clear a `model` fault.
