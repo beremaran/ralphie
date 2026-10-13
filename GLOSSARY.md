@@ -50,7 +50,7 @@ _Avoid_: Headless mode, CLI run, batch run
 **Repository**:
 A GitHub repository Ralphie tracks, identified by `owner/repo`, with its own
 settings, including the branch it delivers to. A repository is tracked at
-most once.
+most once. Untracking a repository keeps its run history.
 _Avoid_: Repo entry, project, target
 
 **Run**:
