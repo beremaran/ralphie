@@ -1,3 +1,4 @@
+import { ReportProblem } from "../reports/reports.tsx";
 import { Link, useParams } from "@tanstack/react-router";
 import type { RunView } from "../../../src/server/ports.ts";
 import { useRunReplay } from "../live/hooks.ts";
@@ -18,10 +19,23 @@ const RunWithIssue = ({
     run: RunProjection;
     live?: RunView;
 }) => {
-    const { n } = useParams({ strict: false });
+    const { n, runId } = useParams({ strict: false });
+    const reportId = live?.runId ?? runId ?? run.runId;
     const overview =
         live === undefined ? (
-            <RunScreen run={run} readOnly />
+            <RunScreen
+                run={run}
+                report={
+                    reportId === undefined ? undefined : (
+                        <ReportProblem
+                            runId={reportId}
+                            {...(n === undefined ? {} : { issue: Number(n) })}
+                        />
+                    )
+                }
+                readOnly
+                {...(n === undefined ? {} : { selectedIssue: Number(n) })}
+            />
         ) : (
             <RunScreen run={run} live={live} />
         );
@@ -61,7 +75,12 @@ export const PastRunPage = () => {
     const { runId = "" } = useParams({ strict: false });
     const replay = useRunReplay(runId);
     if (replay.isError)
-        return <Placeholder>Could not load this run.</Placeholder>;
+        return (
+            <div className="p-8">
+                <Placeholder>Could not load this run.</Placeholder>
+                <ReportProblem runId={runId} />
+            </div>
+        );
     if (replay.data === undefined)
         return <Placeholder>Loading the run...</Placeholder>;
     return <RunWithIssue run={replay.data} />;

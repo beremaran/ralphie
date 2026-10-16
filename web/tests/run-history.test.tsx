@@ -186,7 +186,12 @@ test("a finished run opens read-only on the Run screen, replayed from its events
     );
     const run = await view.findByRole("region", { name: "Run" });
     expect(await within(run).findByText(/#7 Seven/)).toBeTruthy();
-    expect(within(run).queryAllByRole("button")).toHaveLength(0);
+    expect(
+        within(run).queryByRole("group", { name: "Run controls" }),
+    ).toBeNull();
+    expect(
+        within(run).getByRole("button", { name: "Report a problem" }),
+    ).toBeTruthy();
 });
 
 test("a past run's issue route replays the same run read-only", async () => {
@@ -199,7 +204,12 @@ test("a past run's issue route replays the same run read-only", async () => {
     });
     const view = renderAt("/repos/acme/one/history/run-9/issues/7");
     const run = await view.findByRole("region", { name: "Run" });
-    expect(within(run).queryAllByRole("button")).toHaveLength(0);
+    expect(
+        within(run).queryByRole("group", { name: "Run controls" }),
+    ).toBeNull();
+    expect(
+        within(run).getByRole("button", { name: "Report a problem" }),
+    ).toBeTruthy();
 });
 
 test("Delete asks for confirmation in the page and removes the run only once confirmed", async () => {

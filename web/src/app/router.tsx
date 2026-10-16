@@ -1,3 +1,4 @@
+import { ReportsPage } from "../reports/reports.tsx";
 import type { QueryClient } from "@tanstack/react-query";
 import {
     createMemoryHistory,
@@ -106,7 +107,14 @@ const globalSettingsRoute = createRoute({
     ),
 });
 
+const reportsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/reports",
+    component: ReportsPage,
+});
+
 const routeTree = rootRoute.addChildren([
+    reportsRoute,
     homeRoute,
     addRepositoryRoute,
     repositoryLayoutRoute.addChildren([

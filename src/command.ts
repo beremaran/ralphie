@@ -1,3 +1,11 @@
+import { makeGitWorkingTreeService } from "./git/adapters/working-tree.ts";
+import { makeProblemReports } from "./reports/app/reports.ts";
+import { makeRepairSession } from "./reports/app/repair-session.ts";
+import { makeReportStore } from "./reports/adapters/store.ts";
+import { makeProblemReportTracker } from "./github/adapters/problem-reports.ts";
+import { makeReportWorkspace } from "./git/adapters/report-workspace.ts";
+import { makeReportsApi } from "./server/app/reports-api.ts";
+import { repositorySettingsSchema } from "./config/settings.ts";
 import { makeRepositoryServerApi } from "./runtime.ts";
 import { intakeFilters } from "./config/app/intake.ts";
 import { startHttpServer } from "./server/adapters/http.ts";
@@ -1167,15 +1175,57 @@ const runServerCommand = async (
         listRepositories: () => trackedRepositories(configDirectory),
         notify: (message) => output.stderr(`${message}\n`),
     });
+    const events = makeRunEventSource((repository, runId) =>
+        join(
+            repositoryRunsDirectory(runsRoot, repository),
+            runId,
+            "events.jsonl",
+        ),
+    );
+    const reportsRoot = join(runsRoot, "..", "reports");
+    const repairRoot = join(runsRoot, "..", "repair-workspaces");
+    const repairWorkspace = makeReportWorkspace(
+        repairRoot,
+        CommandRunnerLive,
+        makeGitWorkingTreeService(CommandRunnerLive),
+    );
+    const reports = makeProblemReports({
+        store: makeReportStore(reportsRoot),
+        tracker: makeProblemReportTracker(CommandRunnerLive),
+        workspace: repairWorkspace,
+        notify: (message) => output.stderr(`${message}\n`),
+        clock: systemClock,
+        ids: makeIdGenerator(),
+        session: async (request) => {
+            const runtime = makeLiveRuntime({
+                progress: { emit: async () => {} },
+                layout: makeRunLayout(
+                    repairRoot,
+                    request.report.id,
+                    reportsRoot,
+                ),
+                skills: {
+                    directory: BUNDLED_SKILLS_DIRECTORY,
+                    labels: repositorySettingsSchema.parse({}).labels,
+                },
+            });
+            return makeRepairSession(
+                runtime.harness,
+                (name) => (name === "opencode" ? "yolo" : "safe"),
+                repairWorkspace.assertUncommitted,
+            )(request);
+        },
+    });
+    const reportsApi = makeReportsApi({
+        reports,
+        runs,
+        events,
+        version: BUILD_INFO.version,
+        commit: BUILD_INFO.commitSha,
+    });
     const runsApi = makeRunsApi({
         runs,
-        events: makeRunEventSource((repository, runId) =>
-            join(
-                repositoryRunsDirectory(runsRoot, repository),
-                runId,
-                "events.jsonl",
-            ),
-        ),
+        events,
         changes: hub,
         clock: systemClock,
     });
@@ -1187,7 +1237,9 @@ const runServerCommand = async (
     });
     const api = async (request: Request): Promise<Response | undefined> => {
         const response =
-            (await runsApi(request)) ?? (await repositoryApi(request));
+            (await reportsApi(request)) ??
+            (await runsApi(request)) ??
+            (await repositoryApi(request));
         const path = new URL(request.url).pathname;
         if (
             response?.ok === true &&
@@ -1217,6 +1269,7 @@ const runServerCommand = async (
             (notice) => output.stderr(`${notice}\n`),
         );
         await runs.recover(await trackedRepositories(configDirectory));
+        await reports.recover();
         const launch = `${server.url}?token=${token}`;
         output.stdout(`${launch}\n`);
         if (parsed.server.open)
@@ -1228,7 +1281,7 @@ const runServerCommand = async (
         await waitForShutdown(input.signal);
     } finally {
         try {
-            await runs.shutdown();
+            await Promise.allSettled([runs.shutdown(), reports.shutdown()]);
         } finally {
             try {
                 await server.stop();
