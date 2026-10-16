@@ -44,13 +44,16 @@ import {
     RunHaltedError,
 } from "../shared/error.ts";
 import type {
+    IssueSlotLease,
     IssueWorkflow,
     IssueWorkflowRuntime,
+    SchedulingLimits,
     WorkflowOptions,
     WorkflowSummary,
     WorkflowTriageOptions,
 } from "./ports.ts";
 import { runTriagePhase } from "./triage-phase.ts";
+import { makeIssueSlotPool } from "./app/issue-slots.ts";
 
 export type { WorkflowOptions, WorkflowSummary } from "./ports.ts";
 
@@ -117,6 +120,17 @@ const isQueuedIssueEligible = (
     filters: IssueFilters,
 ): boolean =>
     isIssueEligible(issue, filters) && (issue.subIssueCount ?? 0) === 0;
+
+/** Serial caps for runtimes that supply no live reader. */
+const fixedSchedulingLimits = (
+    options: WorkflowOptions,
+): (() => Promise<SchedulingLimits>) => {
+    const limits: SchedulingLimits = {
+        concurrency: options.concurrency ?? 1,
+        maxIssuesInFlight: options.maxIssuesInFlight ?? 4,
+    };
+    return () => Promise.resolve(limits);
+};
 
 const checkCancellation = (signal: AbortSignal | undefined): void =>
     throwIfAborted(signal, "Run cancelled before the next operation started.");
@@ -336,11 +350,47 @@ const routeSummary = (
 type WorkflowCheckout = NonNullable<RunState["checkout"]>;
 type WorkflowOutcomeEntry = WorkflowSummary["outcomes"][number];
 
+/** The active stage of one issue that is in flight. */
+type ActiveIssueStage = NonNullable<RunState["activeIssue"]>["stage"];
+
+/**
+ * One issue the scheduler holds from the moment it leaves the queue until its
+ * outcome is final. `restore` rolls the shared checkout back to where this
+ * issue started; it stays set so an interrupted issue can still be restored.
+ */
+type InFlightIssue = {
+    issue: GitHubIssue;
+    stage: ActiveIssueStage;
+    restore?: () => Promise<void>;
+};
+
+/** Runs async operations one at a time, in call order; a failure reaches only its caller. */
+const serialRunner = () => {
+    let tail: Promise<unknown> = Promise.resolve();
+    return <Result>(operation: () => Promise<Result>): Promise<Result> => {
+        const next = tail.then(operation);
+        tail = next.catch(() => undefined);
+        return next;
+    };
+};
+
+const copyIssue = (issue: GitHubIssue) => ({
+    ...issue,
+    labels: [...issue.labels],
+    ...(issue.comments === undefined
+        ? {}
+        : {
+              comments: issue.comments.map((comment) => ({
+                  ...comment,
+              })),
+          }),
+});
+
 type PersistWorkflowStateInput = {
     readonly stateStore: IssueWorkflowRuntime["runStateStore"];
     readonly statePath: string;
     readonly queue: ReturnType<typeof createIssueQueue>;
-    readonly activeQueueIssues: ReadonlyMap<number, GitHubIssue>;
+    readonly inFlight: ReadonlyMap<number, InFlightIssue>;
     readonly actualRunId: string;
     readonly repository: string;
     readonly branch: string;
@@ -350,45 +400,28 @@ type PersistWorkflowStateInput = {
     readonly checkout: WorkflowCheckout;
 };
 
+/**
+ * Every issue in flight is saved as pending exactly once. The stage is saved
+ * only while a single issue is in flight; the stages of several are recovered
+ * from their pending entries, which is the contract run state has today.
+ */
 const persistWorkflowState = async (
     input: PersistWorkflowStateInput,
     status: RunStateStatus,
-    currentIssue?: RunState["activeIssue"],
 ): Promise<void> => {
     const snapshot = input.queue.snapshot();
-    const pending = snapshot.pending.map(({ issue }) => ({
-        ...issue,
-        labels: [...issue.labels],
-        ...(issue.comments === undefined
-            ? {}
-            : {
-                  comments: issue.comments.map((comment) => ({
-                      ...comment,
-                  })),
-              }),
-    }));
-    for (const issue of input.activeQueueIssues.values()) {
+    const pending = snapshot.pending.map(({ issue }) => copyIssue(issue));
+    for (const { issue } of input.inFlight.values()) {
         if (!pending.some(({ number }) => number === issue.number)) {
-            pending.unshift({
-                ...issue,
-                labels: [...issue.labels],
-                ...(issue.comments === undefined
-                    ? {}
-                    : {
-                          comments: issue.comments.map((comment) => ({
-                              ...comment,
-                          })),
-                      }),
-            });
+            pending.unshift(copyIssue(issue));
         }
     }
+    const active = [...input.inFlight.values()];
     const processedCount =
-        input.activeQueueIssues.size > 0
-            ? Math.max(
-                  0,
-                  snapshot.processedCount - input.activeQueueIssues.size,
-              )
+        active.length > 0
+            ? Math.max(0, snapshot.processedCount - active.length)
             : snapshot.processedCount;
+    const [onlyActive] = active;
     await input.stateStore.save(input.statePath, {
         version: RUN_STATE_VERSION,
         status,
@@ -405,7 +438,14 @@ const persistWorkflowState = async (
             issueNumber,
             outcome: copyOutcome(outcome),
         })),
-        ...(currentIssue === undefined ? {} : { activeIssue: currentIssue }),
+        ...(active.length === 1 && onlyActive !== undefined
+            ? {
+                  activeIssue: {
+                      issueNumber: onlyActive.issue.number,
+                      stage: onlyActive.stage,
+                  },
+              }
+            : {}),
         checkout: input.checkout,
         updatedAt: input.clock.now().toISOString(),
     });
@@ -435,10 +475,7 @@ type DependencyBlockedHandlers = {
         issue: GitHubIssue,
         reason: string,
     ) => Promise<void>;
-    readonly persistState: (
-        status: RunStateStatus,
-        currentIssue?: RunState["activeIssue"],
-    ) => Promise<void>;
+    readonly persistState: (status: RunStateStatus) => Promise<void>;
 };
 
 const handleDependencyBlockedQueue = async (
@@ -480,10 +517,8 @@ type WorkflowConfiguration = {
 };
 
 type WorkflowLifecycle = {
-    activeIssue?: RunState["activeIssue"];
-    readonly activeQueueIssues: Map<number, GitHubIssue>;
+    readonly inFlight: ReadonlyMap<number, InFlightIssue>;
     persistCancellationState?: () => Promise<void>;
-    restoreCancellationCheckout?: () => Promise<void>;
 };
 
 const makeWorkflowConfiguration = (
@@ -623,23 +658,29 @@ const emitRunSucceeded = async (
     });
 };
 
+/** Restores every interrupted issue's checkout; returns the first failure. */
+const restoreInFlightCheckouts = async (
+    inFlight: ReadonlyMap<number, InFlightIssue>,
+): Promise<unknown> => {
+    let failure: unknown;
+    for (const { restore } of inFlight.values()) {
+        if (restore === undefined) continue;
+        try {
+            await restore();
+        } catch (error) {
+            failure ??= error;
+        }
+    }
+    return failure;
+};
+
 const cancellationError = async (
     error: unknown,
     config: WorkflowConfiguration,
     lifecycle: WorkflowLifecycle,
 ): Promise<unknown> => {
     if (!config.signal?.aborted) return error;
-    let restoreError: unknown;
-    if (
-        lifecycle.activeIssue !== undefined &&
-        lifecycle.restoreCancellationCheckout !== undefined
-    ) {
-        try {
-            await lifecycle.restoreCancellationCheckout();
-        } catch (failure) {
-            restoreError = failure;
-        }
-    }
+    const restoreError = await restoreInFlightCheckouts(lifecycle.inFlight);
     if (lifecycle.persistCancellationState !== undefined) {
         await lifecycle.persistCancellationState();
     }
@@ -666,6 +707,109 @@ const emitRunFailed = async (
             statePath: config.statePath,
         },
     });
+};
+
+/** Moves an in-flight issue to its next active stage. */
+const stageIssue = (
+    inFlight: ReadonlyMap<number, InFlightIssue>,
+    issueNumber: number,
+    stage: ActiveIssueStage,
+): void => {
+    const record = inFlight.get(issueNumber);
+    if (record !== undefined) record.stage = stage;
+};
+
+/** Rolls back one in-flight issue's checkout, if it has one. */
+const restoreIssue = async (
+    inFlight: ReadonlyMap<number, InFlightIssue>,
+    issueNumber: number,
+): Promise<void> => {
+    const restore = inFlight.get(issueNumber)?.restore;
+    if (restore !== undefined) await restore();
+};
+
+/**
+ * The slot-acquiring function for one run: the process-wide pool and live
+ * limits when the runtime supplies them, otherwise a fresh pool with the
+ * options' caps.
+ */
+const slotAcquirer = (
+    runtime: IssueWorkflowRuntime,
+    options: WorkflowOptions,
+    runId: string,
+    signal: AbortSignal | undefined,
+): (() => Promise<IssueSlotLease>) => {
+    const slots = runtime.issueSlots ?? makeIssueSlotPool();
+    const limits = runtime.schedulingLimits ?? fixedSchedulingLimits(options);
+    return () =>
+        slots.acquire({
+            runId,
+            limits,
+            ...(signal === undefined ? {} : { signal }),
+        });
+};
+
+/** What the issue scheduler needs from one run. */
+type IssueTaskInput = {
+    readonly queue: ReturnType<typeof createIssueQueue>;
+    readonly acquireSlot: () => Promise<IssueSlotLease>;
+    readonly signal: AbortSignal | undefined;
+    readonly processIssue: (issue: GitHubIssue) => Promise<void>;
+    /** True once an issue halted the run; no further issue starts. */
+    readonly stopRequested: () => boolean;
+};
+
+/**
+ * Starts eligible issues in queue order while slots are free. With nothing
+ * eligible it waits for a running issue, since that finish may release blocked
+ * dependents. A fault or halt stops admissions; started issues settle before
+ * this returns, and the first fault is rethrown.
+ */
+const runIssueTasks = async (input: IssueTaskInput): Promise<void> => {
+    const tasks = new Set<Promise<void>>();
+    let fault: { readonly error: unknown } | undefined;
+    const stopped = (): boolean => fault !== undefined || input.stopRequested();
+
+    const startTask = (issue: GitHubIssue, lease: IssueSlotLease): void => {
+        const task: Promise<void> = input
+            .processIssue(issue)
+            .catch((error: unknown) => {
+                fault ??= { error };
+            })
+            .finally(() => {
+                lease.release();
+                tasks.delete(task);
+            });
+        tasks.add(task);
+    };
+
+    /** Returns false when admissions should stop. */
+    const admitNext = async (): Promise<boolean> => {
+        checkCancellation(input.signal);
+        if (input.queue.state() !== IssueQueueState.Ready) {
+            if (tasks.size === 0) return false;
+            await Promise.race(tasks);
+            return true;
+        }
+        const lease = await input.acquireSlot();
+        const next = stopped() ? undefined : input.queue.next();
+        if (next === undefined) {
+            lease.release();
+            return !stopped();
+        }
+        startTask(next, lease);
+        return true;
+    };
+
+    try {
+        while (!stopped() && (await admitNext())) {
+            // Each iteration either starts an issue or waits for one to finish.
+        }
+    } catch (error) {
+        fault ??= { error };
+    }
+    while (tasks.size > 0) await Promise.all([...tasks]);
+    if (fault !== undefined) throw fault.error;
 };
 
 /** Run Ralphie using an explicit dependency object. */
@@ -710,10 +854,8 @@ export const workflow = async (
     } = config;
     await emitRunStarted(progress, config);
 
-    let activeIssue: RunState["activeIssue"] | undefined;
-    const activeQueueIssues = new Map<number, GitHubIssue>();
+    const inFlight = new Map<number, InFlightIssue>();
     let persistCancellationState: (() => Promise<void>) | undefined;
-    let restoreCancellationCheckout: (() => Promise<void>) | undefined;
 
     const run = async (): Promise<WorkflowSummary> => {
         checkCancellation(signal);
@@ -835,30 +977,28 @@ export const workflow = async (
             const { prepared, branch } = preparedInput;
             const outcomes: Array<WorkflowOutcomeEntry> = [];
 
-            const persistState = (
-                status: RunStateStatus,
-                currentIssue?: RunState["activeIssue"],
-            ): Promise<void> =>
-                persistWorkflowState(
-                    {
-                        stateStore,
-                        statePath,
-                        queue,
-                        activeQueueIssues,
-                        actualRunId,
-                        repository: repo,
-                        branch,
-                        roles,
-                        outcomes,
-                        clock,
-                        checkout,
-                    },
-                    status,
-                    currentIssue,
+            const persistQueued = serialRunner();
+            const persistState = (status: RunStateStatus): Promise<void> =>
+                persistQueued(() =>
+                    persistWorkflowState(
+                        {
+                            stateStore,
+                            statePath,
+                            queue,
+                            inFlight,
+                            actualRunId,
+                            repository: repo,
+                            branch,
+                            roles,
+                            outcomes,
+                            clock,
+                            checkout,
+                        },
+                        status,
+                    ),
                 );
-
             persistCancellationState = () =>
-                persistState(RunStateStatus.Active, activeIssue);
+                persistState(RunStateStatus.Active);
             await persistState(RunStateStatus.Active);
             const issueExecutor = normalIssueExecutor;
             return {
@@ -905,6 +1045,14 @@ export const workflow = async (
             return await captureCheckout();
         };
 
+        const acquireSlot = slotAcquirer(runtime, options, actualRunId, signal);
+        /** Worktree creation and removal share one clone, so they run in turn. */
+        const gitQueued = serialRunner();
+        /** Blocker reconciliation rewrites the queue; passes run in turn. */
+        const reconcileQueued = serialRunner();
+        /** Counts finished issues so a blocker closed mid-lookup is rechecked. */
+        let completions = 0;
+
         const queueTotalFor = (current: number): number =>
             current + queue.pendingCount();
 
@@ -925,15 +1073,13 @@ export const workflow = async (
         ): Promise<WorkflowIssueContext> => {
             const current = queue.processedCount();
             const total = queueTotalFor(current);
-            activeQueueIssues.set(issue.number, issue);
-            activeIssue = {
-                issueNumber: issue.number,
-                stage: "issue-execution",
-            };
             const issueBaseCheckout = { ...checkout };
-            restoreCancellationCheckout =
-                restoreIssueCheckout(issueBaseCheckout);
-            await persistState(RunStateStatus.Active, activeIssue);
+            inFlight.set(issue.number, {
+                issue,
+                stage: "issue-execution",
+                restore: restoreIssueCheckout(issueBaseCheckout),
+            });
+            await persistState(RunStateStatus.Active);
             return {
                 issue,
                 current,
@@ -1037,11 +1183,8 @@ export const workflow = async (
         ): Promise<void> => {
             if (outcome.kind !== IssueExecutionOutcomeKind.Completed) return;
             checkout = await captureCheckout();
-            activeIssue = {
-                issueNumber: issueContext.issue.number,
-                stage: "issue-closure",
-            };
-            await persistState(RunStateStatus.Active, activeIssue);
+            stageIssue(inFlight, issueContext.issue.number, "issue-closure");
+            await persistState(RunStateStatus.Active);
             await closeCompletedIssue(issueContext, outcome);
         };
 
@@ -1128,18 +1271,16 @@ export const workflow = async (
             );
         };
 
+        /** Rolls back and forgets only this issue; siblings keep their worktrees. */
         const handleFailedIssue = async (
             issueContext: WorkflowIssueContext,
         ): Promise<void> => {
+            const issueNumber = issueContext.issue.number;
             checkout = await captureCheckout();
-            await persistState(RunStateStatus.Active, {
-                issueNumber: issueContext.issue.number,
-                stage: "issue-execution",
-            });
-            await restoreCancellationCheckout?.();
-            activeQueueIssues.delete(issueContext.issue.number);
-            activeIssue = undefined;
-            restoreCancellationCheckout = undefined;
+            stageIssue(inFlight, issueNumber, "issue-execution");
+            await persistState(RunStateStatus.Active);
+            await restoreIssue(inFlight, issueNumber);
+            inFlight.delete(issueNumber);
             checkout = await captureCheckout();
             await persistState(RunStateStatus.Active);
         };
@@ -1154,18 +1295,14 @@ export const workflow = async (
             checkout = await captureHandOffCheckout(issueContext);
             await emitHandOffEvent(issueContext, outcome);
             await publishHandOff(issueContext.issue.number, outcome);
-            await persistState(RunStateStatus.Active, {
-                issueNumber: issueContext.issue.number,
-                stage: "hand-off",
-            });
+            stageIssue(inFlight, issueContext.issue.number, "hand-off");
+            await persistState(RunStateStatus.Active);
         };
 
         const finishSuccessfulIssue = async (
             issueContext: WorkflowIssueContext,
         ): Promise<void> => {
-            activeIssue = undefined;
-            activeQueueIssues.delete(issueContext.issue.number);
-            restoreCancellationCheckout = undefined;
+            inFlight.delete(issueContext.issue.number);
             checkout = await captureCheckout();
             await persistState(RunStateStatus.Active);
         };
@@ -1245,6 +1382,7 @@ export const workflow = async (
                 githubIssueMutations: issueMutations,
                 githubTriage,
                 triage: triageService,
+                acquireSlot,
                 contextFor: executionContextFor,
                 handOff: async (issue, outcome) => {
                     const current = queue.processedCount();
@@ -1272,12 +1410,14 @@ export const workflow = async (
                 )
             ).reason;
 
-        const reconsiderBlockedIssues = async (): Promise<void> => {
-            for (const { issue, blockedReason } of queue.snapshot().pending) {
-                if (blockedReason === undefined) continue;
-                queue.updateBlock(issue.number, await blockerReason(issue));
-            }
-        };
+        const reconsiderBlockedIssues = (): Promise<void> =>
+            reconcileQueued(async () => {
+                for (const { issue, blockedReason } of queue.snapshot()
+                    .pending) {
+                    if (blockedReason === undefined) continue;
+                    queue.updateBlock(issue.number, await blockerReason(issue));
+                }
+            });
 
         const skipIneligibleIssue = async (
             issue: GitHubIssue,
@@ -1300,9 +1440,7 @@ export const workflow = async (
                 message: reason,
                 issue: { number: issue.number, title: issue.title },
             });
-            activeQueueIssues.delete(issue.number);
-            activeIssue = undefined;
-            restoreCancellationCheckout = undefined;
+            inFlight.delete(issue.number);
             await reconsiderBlockedIssues();
             await persistState(RunStateStatus.Active);
         };
@@ -1332,43 +1470,61 @@ export const workflow = async (
             outcome: IssueExecutionOutcome,
         ): Promise<void> => {
             if (outcome.kind === IssueExecutionOutcomeKind.Deferred) return;
-            await repository.removeWorktree(
-                prepared.path,
-                layout.issueWorktreePath(issueNumber),
+            await gitQueued(() =>
+                repository.removeWorktree(
+                    prepared.path,
+                    layout.issueWorktreePath(issueNumber),
+                ),
             );
         };
 
-        const processNextIssue = async (): Promise<boolean> => {
-            checkCancellation(signal);
-            const queuedIssue = queue.next();
-            if (queuedIssue === undefined) return false;
-            activeQueueIssues.set(queuedIssue.number, queuedIssue);
+        /** Requeues a blocked issue; a blocker closed mid-lookup is rechecked. */
+        const deferBlockedIssue = async (
+            issue: GitHubIssue,
+            blockedReason: string,
+            epoch: number,
+        ): Promise<void> => {
+            queue.defer(issue, blockedReason);
+            inFlight.delete(issue.number);
+            await persistState(RunStateStatus.Active);
+            if (completions !== epoch) await reconsiderBlockedIssues();
+        };
+
+        /** One issue from refresh to finalization; holds its slot throughout. */
+        const processQueuedIssue = async (
+            queuedIssue: GitHubIssue,
+        ): Promise<void> => {
+            inFlight.set(queuedIssue.number, {
+                issue: queuedIssue,
+                stage: "issue-execution",
+            });
             const issue = await githubIssues.refresh(repo, queuedIssue.number);
-            activeQueueIssues.set(issue.number, issue);
+            inFlight.set(issue.number, { issue, stage: "issue-execution" });
             if (!isQueuedIssueEligible(issue, issueFilters)) {
                 await skipIneligibleIssue(issue);
-                return true;
+                return;
             }
-            if (await reconcilePreviousDelivery(issue)) return true;
+            if (await reconcilePreviousDelivery(issue)) return;
+            const epoch = completions;
             const blockedReason = await blockerReason(issue);
             if (blockedReason !== undefined) {
-                queue.defer(issue, blockedReason);
-                activeQueueIssues.delete(issue.number);
-                await persistState(RunStateStatus.Active);
-                return true;
+                await deferBlockedIssue(issue, blockedReason, epoch);
+                return;
             }
-            await repository.createWorktree(
-                prepared.path,
-                layout.issueWorktreePath(issue.number),
-                branch,
+            await gitQueued(() =>
+                repository.createWorktree(
+                    prepared.path,
+                    layout.issueWorktreePath(issue.number),
+                    branch,
+                ),
             );
             const issueContext = await prepareIssue(issue);
             const executed = await executeIssue(issueContext);
             const outcome = noChangeMergePolicy(executed, options.merge);
             await finalizeIssue(issueContext, outcome);
             await removeFinishedWorktree(issue.number, outcome);
+            completions += 1;
             await reconsiderBlockedIssues();
-            return true;
         };
 
         let halted:
@@ -1381,18 +1537,14 @@ export const workflow = async (
               }
             | undefined;
 
-        const processQueue = async (): Promise<void> => {
-            const step = async (): Promise<boolean> => {
-                checkCancellation(signal);
-                return await processNextIssue();
-            };
-            while (queue.state() === IssueQueueState.Ready) {
-                if (!(await step()) || halted !== undefined) break;
-            }
-        };
-
         await triageBeforeQueue();
-        await processQueue();
+        await runIssueTasks({
+            queue,
+            acquireSlot,
+            signal,
+            processIssue: processQueuedIssue,
+            stopRequested: () => halted !== undefined,
+        });
 
         if (
             halted === undefined &&
@@ -1407,9 +1559,7 @@ export const workflow = async (
         }
 
         await persistState(RunStateStatus.Complete);
-        activeIssue = undefined;
-        activeQueueIssues.clear();
-        restoreCancellationCheckout = undefined;
+        inFlight.clear();
         const summary = summarize(actualRunId, outcomes);
         if (halted !== undefined) {
             const HaltError = CONFIGURATION_HALTS.includes(halted.outcome.cause)
@@ -1461,10 +1611,8 @@ export const workflow = async (
         return summary;
     } catch (error) {
         const finalError = await cancellationError(error, config, {
-            activeIssue,
-            activeQueueIssues,
+            inFlight,
             persistCancellationState,
-            restoreCancellationCheckout,
         });
         await emitRunFailed(progress, config, finalError);
         throw finalError;
