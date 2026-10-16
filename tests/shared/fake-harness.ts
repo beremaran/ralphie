@@ -109,7 +109,7 @@ export const makeFakeHarness = (
         };
         const emit = (event: SessionEvent): void =>
             options.listener?.(event, context);
-        emit({ type: "session_started" });
+        emit({ type: "session_started", prompt: request.prompt });
         for (const event of "failure" in outcome
             ? []
             : (outcome.events ?? [])) {

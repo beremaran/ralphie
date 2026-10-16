@@ -3,6 +3,34 @@
 All notable changes to Ralphie are documented here. The project follows
 [Semantic Versioning](https://semver.org/) and the Keep a Changelog structure.
 
+## [Unreleased]
+
+### Added
+
+- Report a problem from a live run or History: preview a redacted diagnostic
+  bundle, then create an issue or start a background repair using Claude Code,
+  Codex or OpenCode. Ralphie fetches its own source, creates a fork when needed,
+  checks and reviews the repair, and returns a PR link in Reports & fixes.
+  Reports persist independently of run history; interrupted repair jobs retain
+  their evidence and issue links without automatically restarting model usage.
+
+### Changed
+
+- Session-start events include the original submitted prompt, so reports can
+  include prompt evidence when the operator opts into transcripts. Older event
+  logs remain readable and may omit that field.
+
+### Fixed
+
+- Background repair reviewers receive the complete staged patch as a readable
+  evidence file, including new and deleted files, so shell-less Claude reviews
+  can compare the change with its base. Evidence is removed after review.
+- Diagnostic limits apply after issue/transcript filtering and cover the full
+  serialized bundle, including large run summaries. Older relevant failures
+  survive unrelated session traffic, and oversized metadata is marked truncated.
+- Existing repair PRs are found using a branch-only GitHub CLI filter and a
+  matching head repository owner instead of an unsupported qualified filter.
+
 ## [1.0.0]
 
 ### Added

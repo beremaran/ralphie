@@ -137,6 +137,7 @@ test("the route tree is exactly the information-architecture tree", () => {
     expect(Object.keys(router.routesByPath).sort()).toEqual(
         [
             "/",
+            "/reports",
             "/repos/new",
             "/repos/$owner/$repo",
             "/repos/$owner/$repo/issues/$n",

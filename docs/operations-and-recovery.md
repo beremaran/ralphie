@@ -574,3 +574,63 @@ cancelled, so the clone and any unfinished issue worktrees remain available.
 Finished issues' worktrees are removed even if another issue failed. Run history is cleaned
 up separately, per repository (see [State and artifacts](#state-and-artifacts)). Use a path dedicated to Ralphie; see
 [Safety](safety.md) for the destructive workspace contract.
+
+## Reporting problems and background repairs
+
+Use **Report a problem** on a live/interrupted run or a History replay. An
+issue selection scopes the diagnostic events to that issue. Collecting a preview
+is local: it does not create an issue or start a model. Add an optional description,
+review the exact bundle, then choose **Report issue** or **Fix in background**.
+
+The bundle includes Ralphie's version and build commit, run/issue identity, run
+summary, harness/model assignments and recent progress records. Config documents,
+environment variables and arbitrary progress details are excluded. Prompts and
+transcripts are excluded unless explicitly selected. New `session_started`
+events include the original submitted prompt; older runs may not contain it. Common credential patterns,
+credential-named fields and home-directory usernames are redacted before saving.
+Redaction is best effort; check the preview before sharing private code or logs.
+The complete serialized bundle is capped at 40,000 characters. The collector
+filters by issue and transcript preference before selecting the newest matching
+records, so unrelated sessions cannot displace the selected issue's evidence.
+Large summaries use a bounded preview; oversized harness assignments are omitted.
+The bundle shows when any evidence or metadata was truncated. Changing the
+description or transcript preference requires a fresh preview.
+
+Report issue needs authenticated `gh`, but no source checkout or harness. It
+creates an issue in `beremaran/ralphie`. Fix in background additionally uses an
+installed, authenticated Claude Code, Codex or OpenCode CLI. The run's implementer
+assignment preselects its harness and model; these can be changed before starting.
+Claude Code and Codex use safe unattended editing. OpenCode requires full
+permissions, stated beside the action. Repair uses the chosen provider and model
+quota; the action explicitly opts into that usage.
+
+A repair creates its issue first, clones Ralphie's current default branch into a
+managed checkout, and creates a fork when the GitHub account lacks upstream push
+access. The harness edits source; deterministic services stage the candidate and write
+its complete binary-capable patch, including new and deleted files, to an excluded
+review evidence file. Separate read-only Standards and Spec sessions read that
+file and the affected source without needing shell access. Evidence is removed
+after review, including when a reviewer rejects the change. Deterministic services run `bun install --frozen-lockfile` and `bun run
+check`, commit and push a dedicated branch without force, and open an upstream PR.
+Repairs never auto-merge or publish a release. Failed repairs preserve their local
+evidence and show the issue link if creation succeeded. Missing credentials or a
+missing harness appear as a failed job rather than a successful repair.
+
+**Reports & fixes** in the sidebar lists persisted stages, errors, issue links and
+PR links. Closing the browser does not stop a repair. The server serializes repair
+jobs separately from repository runs. Stopping the server cancels sessions and
+verification; on restart any queued/running jobs become interrupted, with evidence
+and links retained. They do not silently restart or incur more model usage.
+
+Reports live in `reports/` beside the state directory's `runs/`; managed source
+checkouts live in its sibling `repair-workspaces/<report-id>/`. They are independent
+of run-history deletion and retention. Report-only jobs do not create a checkout.
+Repair checkouts are retained for inspecting failures and can be removed manually
+when no repair job is running.
+
+The authenticated local API exposes `GET /api/reports`, `POST /api/reports/preview`
+(`runId`, optional `issue`, `description`, `includeTranscripts`), and
+`GET /api/reports/:id` / `POST /api/reports/:id` (`action: report|fix`, with `harness`
+and optional `model` for a fix). Action submissions return 202 and are idempotent
+for an already-submitted report. Only a server-generated, persisted preview can
+be submitted; the action body cannot replace its diagnostics.

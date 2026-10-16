@@ -1,3 +1,4 @@
+import { ReportProblem } from "../reports/reports.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { useState } from "react";
@@ -91,6 +92,7 @@ const RunRow = ({
             </td>
             <td className="py-2 pr-4">{usageText(summary.usage)}</td>
             <td className="py-2">
+                <ReportProblem runId={run.runId} />
                 <button
                     type="button"
                     className={CONTROL_CLASS}

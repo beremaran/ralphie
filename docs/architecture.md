@@ -219,3 +219,14 @@ Request and response shapes are plain types in `server/ports.ts`, shared by the
 browser. Run history (`run/`) is never written by the server's routes except
 through the run manager, `RunHistory` port.
 
+
+## Problem reports
+
+The `reports` context owns diagnostic projection/redaction, persisted report and
+repair-job states, serial background execution and repair-session contracts. Its
+filesystem adapter stores local reports independently of run history. The server
+adapts its services at `/api/reports`; the browser previews bundles and polls job
+progress. Report sessions use the ordinary runtime harness, skill injection and
+read-only fingerprint guard. Git adapters prepare and publish managed repair
+checkouts; GitHub adapters create issues, forks and upstream PRs. Models edit and
+review; deterministic services own verification, commits, push and delivery.
