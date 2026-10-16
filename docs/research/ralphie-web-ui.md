@@ -1,5 +1,10 @@
 # Ralphie web UI: library fit
 
+> **Historical, pre-1.0 research.** This file records the state of the code when
+> it was written. The terminal UI, direct push and prune-to-20 it describes as
+> current are history; see `docs/architecture.md` and `docs/workflows.md` for
+> the built 1.0 design.
+
 Research date: 2026-10-13. Builds on `docs/research/ai-web-ui-frameworks.md` (the general survey; not repeated here). Companion file `docs/research/ralphie-web-ui-shell.md` covers the non-AI shell (routing, tables, state, build). Where this file and that one differ on build tooling, see section 5.4.
 
 Repo-relative paths below are relative to `/Users/beremaran/projects/ralphie`. Versions and dates come from the npm registry (`https://registry.npmjs.org/<pkg>`) and GitHub API as read on 2026-10-13. Claims marked **verified** were checked by running code in a scratch directory (outside the repo, since deleted); claims marked **doc** come from a primary doc page; claims marked **source** come from reading published package files or upstream source.

@@ -164,7 +164,7 @@ against the current directory.
 is double-quoted, and the value is read as YAML:
 
 ```bash
-ralphie acme/api \
+ralphie drain acme/api \
   --set limits.reviewRounds=3 \
   --set 'intake.requireLabels=[bug, backend]' \
   --set branch=develop
@@ -399,9 +399,9 @@ that exist only here:
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `branch` | `main`, otherwise `master` | Base branch that verified work is pushed to directly. |
+| `branch` | `main`, otherwise `master` | Base branch the issue's `ralphie/issue-<n>` delivery branch and its draft pull request are created against. Work is never pushed to it directly. |
 | `verify` | `[]` | Deterministic gate commands run in order after changes are staged (after the checkout's pre-commit hook, if any), each under a 30-minute deadline. With no commands and no hook, the gate is skipped and review proceeds on the staged diff alone. |
-| `merge` | `auto` | `auto` or `human`. |
+| `merge` | `auto` | `auto` merges an approved pull request after required checks pass and then closes the issue; `human` leaves every merge, and every closure, to a person. |
 | `concurrency` | `1` | Positive integer. Issues one run has in flight at once, triage included, capped further by `maxIssuesInFlight`. Read at each scheduling decision. See [Queue behavior](workflows.md#queue-behavior). |
 
 ## Removed flags

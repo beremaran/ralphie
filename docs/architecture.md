@@ -13,7 +13,10 @@ makes tests straightforward without a framework-specific execution model.
 ```mermaid
 flowchart LR
     U[Operator] --> CLI["Inbound adapter<br/>command.ts / cli.ts / options.ts"]
-    CLI --> CTX["Bounded contexts<br/>agent · config · git · github · harness · issues<br/>process · progress · run · workflow · workspace"]
+    U --> WEB["Browser app<br/>web/"]
+    WEB --> SRV["Local HTTP server<br/>server context"]
+    CLI --> CTX["Bounded contexts<br/>agent · config · git · github · harness · issues<br/>process · progress · run · server · workflow · workspace"]
+    SRV --> CTX
     CTX --> PORTS["<context>/ports.ts + /domain"]
     PORTS -. implemented by .-> AD["<context>/adapters/"]
     AD --> GH[GitHub API]
@@ -39,10 +42,12 @@ that binds concrete adapters into the runtime bundle.
 | `issues` | `src/issues/` | Domain (`domain/`), executors and artifact/recovery logic (`app/`), filesystem adapters (`adapters/`). |
 | `progress` | `src/progress/` | `ports.ts` contract plus one coordinator adapter that records progress and session events in the run's event log and, with `--output json`, writes the same records to stdout as JSON Lines. The `lifecycle` helpers format the stderr lines. It handles only harness-neutral session events and imports nothing from `agent` or a harness adapter. |
 | `run` | `src/run/` | Versioned run-state schemas, the state/event-log ports, and their adapters. |
+| `server` | `src/server/` | The browser boundary: pure `app/` modules apply the request guard, exchange launch tokens for cookies, and route the repository, config, runs and live-stream APIs, accepting `Request` and producing `Response`; `adapters/http.ts` binds `Bun.serve` and serves the built `dist/ui` assets. |
 | `process` | `src/process/` | Bounded command runner port (timeout, abort, stdin, streamed stdout lines), the helper, and its adapter. |
 | `workspace` | `src/workspace/` | Path expansion, the workspace port, and the protected-removal adapter. |
 | `workflow` | `src/workflow/` | Issue-workflow orchestration, the runtime bundle port, and exit-code policy. |
-| Inbound adapter | `src/command.ts`, `src/cli.ts`, `src/options.ts` | CLI parsing, terminal detection, and the top-level error boundary. |
+| Browser app | `web/` | The React 19 operator UI over the server API: repository rail, Run and History tabs, transcript pane, and the config editor. Browser code uses `fetch`/`EventSource` only in `web/src/api/` and imports `src/` types only. |
+| Inbound adapter | `src/command.ts`, `src/cli.ts`, `src/options.ts` | CLI parsing, terminal detection, the `ralphie run` server assembly, and the top-level error boundary. |
 | Composition root | `src/runtime.ts` | Builds concrete adapters and exposes them as the workflow runtime bundle. |
 | Shared kernel | `src/shared/` | Errors and terminal-control sanitization used by every context. |
 
@@ -172,11 +177,11 @@ and `EventSource`) belongs in `web/src/api/`. Projection code in
 `web/src/projection/` receives time and identity as inputs. Architecture tests
 enforce these boundaries.
 
-The placeholder is bundled ahead of time. UI dependencies are development
-dependencies because the browser consumes emitted assets. Tailwind v4 and the
-hand-written shadcn `radix-nova` configuration live in `web/`; complexity checks
-are disabled only for copied components under `components/ui` and
-`components/ai-elements`.
+The browser bundle is built ahead of time into `dist/ui`. UI dependencies are
+development dependencies because the browser consumes emitted assets. Tailwind
+v4 and the hand-written shadcn `radix-nova` configuration live in `web/`;
+complexity checks are disabled only for copied components under `components/ui`
+and `components/ai-elements`.
 
 ## Local HTTP server
 
