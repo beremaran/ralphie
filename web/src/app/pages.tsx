@@ -16,13 +16,6 @@ export const HomePage = () => (
     </section>
 );
 
-export const AddRepositoryPage = () => (
-    <section className="p-8">
-        <h1 className="text-2xl font-semibold">Add a repository</h1>
-        <Placeholder>Adding repositories arrives in a later slice.</Placeholder>
-    </section>
-);
-
 export const RunTab = () => (
     <Placeholder>Runs arrive in a later slice.</Placeholder>
 );
