@@ -15,7 +15,8 @@ import type { RunLayout } from "../../run/ports.ts";
  * (ADR-0009): its delivery head is the candidate under review.
  */
 export type DeliveryAdoption = {
-    readonly pullRequest: GitHubPullRequest;
+    /** The draft, when it opened before the run stopped; absent when only the branch was pushed. */
+    readonly pullRequest?: GitHubPullRequest;
     /** The adopted delivery head on origin. */
     readonly head: string;
     /** The merge base with the base branch, where the review range starts. */

@@ -121,6 +121,10 @@ const testRuntime = (
     progressEvents: ProgressUpdate[] = [],
 ): IssueWorkflowRuntime => {
     let listIndex = 0;
+    const artifactStores = new Map<
+        number,
+        Awaited<ReturnType<typeof makeIssueArtifactStore>>
+    >();
     let refreshIndex = 0;
     let outcomeIndex = 0;
     const closedIssues = new Set<number>();
@@ -317,6 +321,15 @@ const testRuntime = (
         clock: fixedClock(),
         ids: countingIds("test"),
         workspace,
+        issueArtifactStore: {
+            forIssue: async (issueNumber) => {
+                const existing = artifactStores.get(issueNumber);
+                if (existing !== undefined) return existing;
+                const created = await makeIssueArtifactStore(issueNumber);
+                artifactStores.set(issueNumber, created);
+                return created;
+            },
+        },
     };
 };
 
@@ -626,6 +639,7 @@ describe("workflow", () => {
             "listIssues:owner/repo:bug:created:asc",
             "refreshIssue:42",
             "executeIssue:42:/tmp/ralphie/test-run/issues/42:develop:codex",
+            "refreshIssue:42",
             "closeIssue:42",
             "removeWorkspace:/tmp/ralphie/test-run",
         ]);
@@ -2875,6 +2889,87 @@ describe("orphaned draft adoption (ADR-0009)", () => {
             false,
         );
         expect(handOffs[0]?.body).toContain(draft.url);
+    });
+});
+
+describe("pushed branch without its draft (ADR-0009)", () => {
+    const ralphieRun = (sha: string) => ({
+        sha,
+        parents: 1,
+        message: "Candidate\n\nRalphie-Run: earlier-run",
+    });
+
+    test("a Ralphie-only branch with no draft is adopted without a pull request", async () => {
+        const calls: string[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            executionContexts: contexts,
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created" };
+                },
+            },
+        });
+        await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: { lookupByBranch: async () => undefined },
+            gitDeliveryBranches: {
+                prepare: async () => "unused",
+                inspect: async () => ({
+                    head: "e".repeat(40),
+                    fixedPoint: "f".repeat(40),
+                    commits: [ralphieRun("1".repeat(40))],
+                }),
+            },
+        });
+        expect(handOffs).toEqual([]);
+        expect(contexts[0]?.adoption).toEqual({
+            head: "e".repeat(40),
+            fixedPoint: "f".repeat(40),
+        });
+        expect(calls.some((call) => call.startsWith("executeIssue:42"))).toBe(
+            true,
+        );
+    });
+
+    test("a branch with commits Ralphie did not write and no draft is handed off, linking the branch", async () => {
+        const calls: string[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created" };
+                },
+            },
+        });
+        await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: { lookupByBranch: async () => undefined },
+            gitDeliveryBranches: {
+                prepare: async () => "unused",
+                inspect: async () => ({
+                    head: "e".repeat(40),
+                    fixedPoint: "f".repeat(40),
+                    commits: [
+                        {
+                            sha: "h".repeat(40),
+                            parents: 1,
+                            message: "Hand edit",
+                        },
+                    ],
+                }),
+            },
+        });
+        expect(calls.some((call) => call.startsWith("executeIssue:"))).toBe(
+            false,
+        );
+        expect(handOffs[0]?.label).toBe("ready-for-human");
+        expect(handOffs[0]?.body).toContain(
+            "https://github.com/owner/repo/tree/ralphie/issue-42",
+        );
     });
 });
 
