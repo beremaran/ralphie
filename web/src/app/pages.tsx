@@ -1,8 +1,32 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
+import { useRunReplay } from "../live/hooks.ts";
+import type { RunProjection } from "../projection/run.ts";
+import { RunOverview } from "../run/run-overview.tsx";
+import { RunTab as LiveRunTab } from "../run/run-tab.tsx";
+import { TranscriptPane } from "../transcript/transcript-pane.tsx";
 
 const Placeholder = ({ children }: { children: string }) => (
     <p className="text-muted-foreground">{children}</p>
 );
+
+/** The run beside the transcript of the issue `/issues/$n` selects, when one is. */
+const RunWithIssue = ({
+    run,
+    live,
+}: {
+    run: RunProjection;
+    live?: Parameters<typeof RunOverview>[0]["live"];
+}) => {
+    const { n } = useParams({ strict: false });
+    const overview = <RunOverview run={run} live={live} />;
+    if (n === undefined) return overview;
+    return (
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            {overview}
+            <TranscriptPane run={run} issue={Number(n)} />
+        </div>
+    );
+};
 
 export const HomePage = () => (
     <section className="p-8">
@@ -16,24 +40,26 @@ export const HomePage = () => (
     </section>
 );
 
-export const AddRepositoryPage = () => (
-    <section className="p-8">
-        <h1 className="text-2xl font-semibold">Add a repository</h1>
-        <Placeholder>Adding repositories arrives in a later slice.</Placeholder>
-    </section>
-);
+const transcriptFor = (run: RunProjection, issue: number | undefined) =>
+    issue === undefined ? undefined : (
+        <TranscriptPane run={run} issue={issue} />
+    );
 
-export const RunTab = () => (
-    <Placeholder>Runs arrive in a later slice.</Placeholder>
-);
+/** The repository's live or interrupted run with the selected issue's transcript, or the start panel. */
+export const RunTab = () => <LiveRunTab renderDetail={transcriptFor} />;
 
-export const HistoryTab = () => (
-    <Placeholder>History arrives in a later slice.</Placeholder>
-);
+export { HistoryTab } from "../history/history-tab.tsx";
 
-export const PastRunPage = () => (
-    <Placeholder>Past runs arrive in a later slice.</Placeholder>
-);
+/** A finished run, replayed read-only from its recorded events. */
+export const PastRunPage = () => {
+    const { runId = "" } = useParams({ strict: false });
+    const replay = useRunReplay(runId);
+    if (replay.isError)
+        return <Placeholder>Could not load this run.</Placeholder>;
+    if (replay.data === undefined)
+        return <Placeholder>Loading the run...</Placeholder>;
+    return <RunWithIssue run={replay.data} />;
+};
 
 export const NotFoundPage = () => (
     <section className="p-8">
