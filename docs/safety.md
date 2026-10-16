@@ -60,8 +60,11 @@ and recovery artifacts live in run history under `$XDG_STATE_HOME/ralphie/runs`
 Harness credentials and settings belong to each harness CLI and are never
 written to either; keep provider configuration outside the workspace.
 
-Ralphie removes the entire workspace recursively before preparing a run and
-again after a successful run, after protected-path checks. The retained
+The configured `workspace` is a root shared by runs. Ralphie removes only
+`<workspace>/<run-id>/` recursively before preparing that run and again after
+a successful run, after the same protected-path checks. Each run holds one
+clone and one worktree per issue in flight; finishing an issue removes its
+worktree. Other runs have separate directories. The retained
 workspace after a failure is
 [documented with cleanup and recovery](operations-and-recovery.md#cleanup). Use
 a path dedicated to Ralphie:

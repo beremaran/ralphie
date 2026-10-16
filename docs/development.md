@@ -258,3 +258,19 @@ landing page, and place changes in the page that owns the fact:
 
 Update the [documentation index](README.md)
 when pages or reading paths change.
+
+## Browser build and development
+
+Use Bun 1.4.3, matching CI. Earlier Bun releases can emit incorrect HTML entry
+references when code splitting is enabled. `bun run build` bundles the CLI and
+`web/index.html`; the browser assets go to `dist/ui`. The browser build uses
+`Bun.build`, code splitting and `bun-plugin-tailwind`, and rejects HTML whose
+asset references are missing from the output.
+
+`bun run dev:web` performs the browser build and watches `web/` for changes,
+serializing rebuilds. It writes static files to `dist/ui`; it starts no HTTP
+server. Use the server's static asset delivery when available to view changes.
+`bun run typecheck` checks server code, browser code and browser tests separately.
+`bun run test` includes `web/tests`; the source audit treats `web/src/main.tsx`
+as a production root and audits browser source modules as well as server source.
+CI runs this audit too.
