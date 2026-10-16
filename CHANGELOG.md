@@ -13,6 +13,8 @@ All notable changes to Ralphie are documented here. The project follows
   resume or end only on request, and stopping the server interrupts live runs.
   `GET /api/runs`, `GET /api/runs/:id`, `GET /api/runs/:id/events` and
   `DELETE /api/runs/:id` expose run state, paged records and history deletion.
+  Finished runs in the run list carry a `summary` (outcome, start and end time,
+  delivered, awaiting-merge and hand-off counts, usage total) for the History tab.
   `DELETE /api/repositories/:owner/:repo` returns `409` while the repository has
   an unfinished run.
 - `GET /api/stream?run=<id>` streams server-level changes and the viewed run's

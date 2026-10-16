@@ -20,6 +20,8 @@ import {
     type RunState,
 } from "../../src/run/state.ts";
 import { HARNESS_ROLES } from "../../src/harness/ports.ts";
+import { IssueExecutionOutcomeKind } from "../../src/issues/app/execution-model.ts";
+import { HandOffReason } from "../../src/issues/domain/decisions.ts";
 import { systemClock } from "../../src/run/adapters/env.ts";
 
 const REPO = "owner/repository";
@@ -128,6 +130,128 @@ test("the run list needs a repository and reports its runs", async () => {
     expect(missing?.status).toBe(400);
     const list = await api(request(`/api/runs?repository=${REPO}`));
     expect(await list?.json()).toEqual({ runs: [] });
+});
+
+const eventLines = (records: ReadonlyArray<unknown>): string =>
+    records.map((record) => `${JSON.stringify(record)}\n`).join("");
+
+const usageRecord = (usage: Record<string, number>) => ({
+    type: "session_event",
+    sessionID: "s-1",
+    directory: "/work",
+    harness: "claude",
+    role: "implementer",
+    issue: 10,
+    event: { type: "usage", ...usage },
+});
+
+const finishedState = (): RunState => ({
+    ...savedState("done-1", RunStateStatus.Complete),
+    runOutcome: { kind: "stopped" },
+    updatedAt: "2026-10-14T10:00:00.000Z",
+    outcomes: [
+        {
+            issueNumber: 10,
+            outcome: {
+                kind: IssueExecutionOutcomeKind.Completed,
+                completion: "pushed-commit",
+                commitSha: "abc",
+            },
+        },
+        {
+            issueNumber: 11,
+            outcome: {
+                kind: IssueExecutionOutcomeKind.AwaitingMerge,
+                pullRequestUrl: "https://github.com/owner/repository/pull/5",
+                pullRequestNumber: 5,
+                commitSha: "def",
+                reviewCount: 1,
+            },
+        },
+        {
+            issueNumber: 12,
+            outcome: {
+                kind: IssueExecutionOutcomeKind.HandOff,
+                reason: HandOffReason.MissingInformation,
+                summary: "Unclear.",
+                evidence: ["e"],
+                questions: ["q?"],
+                route: "hand-off",
+            },
+        },
+        {
+            issueNumber: 13,
+            outcome: {
+                kind: IssueExecutionOutcomeKind.Skipped,
+                reason: "Not eligible.",
+            },
+        },
+    ],
+});
+
+test("the run list summarizes each finished run from its state and events", async () => {
+    const { api } = make(
+        [finishedState(), savedState("open-1", RunStateStatus.Interrupted)],
+        {
+            "done-1": `${eventLines([
+                {
+                    stage: "run",
+                    status: "info",
+                    message: "Ralphie started.",
+                    runId: "done-1",
+                    timestamp: "2026-10-14T09:00:00.000Z",
+                },
+                usageRecord({ inputTokens: 100, outputTokens: 20 }),
+                usageRecord({
+                    inputTokens: 5,
+                    outputTokens: 1,
+                    cacheReadTokens: 7,
+                    costUsd: 0.25,
+                }),
+            ])}not json\n`,
+        },
+    );
+    const list = await api(request(`/api/runs?repository=${REPO}`));
+    const { runs } = (await list?.json()) as {
+        runs: Array<{ runId: string; summary?: unknown }>;
+    };
+    expect(runs.find((run) => run.runId === "done-1")?.summary).toEqual({
+        outcome: { kind: "stopped" },
+        startedAt: "2026-10-14T09:00:00.000Z",
+        endedAt: "2026-10-14T10:00:00.000Z",
+        delivered: 1,
+        awaitingMerge: 1,
+        handOffs: 1,
+        usage: {
+            inputTokens: 105,
+            outputTokens: 21,
+            cacheReadTokens: 7,
+            cacheWriteTokens: 0,
+            costUsd: 0.25,
+        },
+    });
+    expect(runs.find((run) => run.runId === "open-1")?.summary).toBeUndefined();
+});
+
+test("a finished run without events or readable state still lists with what is known", async () => {
+    const { api } = make([finishedState()]);
+    const list = await api(request(`/api/runs?repository=${REPO}`));
+    const { runs } = (await list?.json()) as {
+        runs: Array<{ summary?: Record<string, unknown> }>;
+    };
+    expect(runs[0]?.summary).toEqual({
+        outcome: { kind: "stopped" },
+        endedAt: "2026-10-14T10:00:00.000Z",
+        delivered: 1,
+        awaitingMerge: 1,
+        handOffs: 1,
+        usage: {
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+        },
+    });
 });
 
 test("starting a run returns 201 and a second start for the repository is refused with 409", async () => {
