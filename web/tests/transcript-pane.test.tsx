@@ -3,7 +3,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, render, within } from "@testing-library/react";
-import type { EventSourceLike } from "../src/api/stream.ts";
 import { App } from "../src/app/app.tsx";
 import { createAppRouter } from "../src/app/router.tsx";
 import { createLiveClient, offlineLiveClient } from "../src/live/client.ts";
@@ -13,7 +12,7 @@ import {
     type RunProjection,
 } from "../src/projection/run.ts";
 import { TranscriptPane } from "../src/transcript/transcript-pane.tsx";
-import { repositoryList, stubApi } from "./support.ts";
+import { FakeSource, repositoryList, stubApi } from "./support.ts";
 
 afterEach(() => {
     cleanup();
@@ -158,6 +157,27 @@ describe("TranscriptPane", () => {
         expect(view.getByText(/needs-info/)).toBeTruthy();
     });
 
+    test("links the exact hand-off comment once the run recorded its id", async () => {
+        const run = withRecords(await delivered(), [
+            {
+                stage: "hand-off",
+                status: "succeeded",
+                message:
+                    "Issue #12 handed off to needs-info (created comment).",
+                issue: { number: 12, title: "Hand-off" },
+                details: { commentId: 7 },
+                runId: "run-1",
+                timestamp: "2026-10-14T09:22:31.000Z",
+            },
+        ]);
+        const view = render(<TranscriptPane run={run} issue={12} />);
+        expect(
+            view
+                .getByRole("link", { name: "Hand-off comment" })
+                .getAttribute("href"),
+        ).toBe("https://github.com/acme/widgets/issues/12#issuecomment-7");
+    });
+
     test("discloses the issue settings, highlighting keys changed since run start", async () => {
         const view = render(
             <TranscriptPane run={await delivered()} issue={12} />,
@@ -199,34 +219,6 @@ describe("TranscriptPane", () => {
     });
 });
 
-class FakeSource implements EventSourceLike {
-    readyState = 1;
-    readonly listeners = new Map<
-        string,
-        Array<(event: MessageEvent) => void>
-    >();
-
-    addEventListener(type: string, listener: (event: MessageEvent) => void) {
-        this.listeners.set(type, [
-            ...(this.listeners.get(type) ?? []),
-            listener,
-        ]);
-    }
-
-    close() {}
-
-    emit(type: string, data: unknown, lastEventId = "") {
-        const event = {
-            data: JSON.stringify(data),
-            lastEventId,
-        } as MessageEvent;
-        act(() => {
-            for (const listener of this.listeners.get(type) ?? [])
-                listener(event);
-        });
-    }
-}
-
 const stubRepositories = (extra?: (url: URL) => Response | undefined) =>
     stubApi((request) => {
         const url = new URL(request.url);
@@ -251,8 +243,8 @@ describe("the issue route", () => {
         });
         const live = createLiveClient({
             queryClient,
-            connect: () => {
-                const source = new FakeSource();
+            connect: (url) => {
+                const source = new FakeSource(url);
                 sources.push(source);
                 return source;
             },

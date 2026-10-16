@@ -71,6 +71,8 @@ export type HandOffView = {
     readonly evidence: ReadonlyArray<string>;
     readonly questions: ReadonlyArray<string>;
     readonly at: string;
+    /** The published comment's id, once the publish record reported one. */
+    readonly commentId?: number;
 };
 
 export type StallView = {
@@ -314,8 +316,18 @@ const applyHandOff = (
     number: number,
     event: ProgressEvent,
 ): RunProjection => {
-    if (event.status !== "hand-off") return run;
     const details = detailsOf(event);
+    const commentId =
+        typeof details.commentId === "number" ? details.commentId : undefined;
+    if (event.status !== "hand-off") {
+        // The publish record that reports the posted comment follows the hand-off record.
+        if (commentId === undefined) return run;
+        return updateIssue(run, number, (issue) =>
+            issue.handOff === undefined
+                ? issue
+                : { ...issue, handOff: { ...issue.handOff, commentId } },
+        );
+    }
     const handOff: HandOffView = {
         label: /handed off to ([\w-]+)/.exec(event.message)?.[1] ?? "",
         reason: typeof details.reason === "string" ? details.reason : "",
@@ -323,6 +335,7 @@ const applyHandOff = (
         evidence: stringsIn(details.evidence),
         questions: stringsIn(details.questions),
         at: event.timestamp,
+        ...(commentId === undefined ? {} : { commentId }),
     };
     return updateIssue(run, number, (issue) => ({
         ...settle(issue, "hand-off", event),

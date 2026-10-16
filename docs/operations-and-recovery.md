@@ -69,7 +69,10 @@ the issue number and title and show the current/total queue position. JSON
 output retains the complete event payload, including the structured details
 field; human-readable output never renders that field. A
 `hand-off` event includes its reason, summary, evidence, questions,
-diagnostic or artifact path, and queue position.
+diagnostic or artifact path, and queue position. The record that reports the
+posted hand-off comment carries its `commentId`, so the browser links that
+exact comment (`#issuecomment-<id>`); a run recorded before this links its
+issue thread instead.
 Depending on the event, it may also include the repository, review attempt,
 session ID, commit SHA, created issue numbers, or diagnostic paths. Supplied
 progress-event values are preserved as-is; session transcripts are never

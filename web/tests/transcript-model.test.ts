@@ -144,6 +144,17 @@ describe("the issue header", () => {
         );
         expect(handOffCommentUrl(run, run.issues[10]!)).toBeUndefined();
     });
+
+    test("links the exact comment once its publish record named one", async () => {
+        const run = await delivered();
+        const issue = {
+            ...run.issues[12]!,
+            handOff: { ...run.issues[12]!.handOff!, commentId: 7 },
+        };
+        expect(handOffCommentUrl(run, issue)).toBe(
+            "https://github.com/acme/widgets/issues/12#issuecomment-7",
+        );
+    });
 });
 
 describe("the settings disclosure", () => {

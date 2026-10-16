@@ -6,6 +6,7 @@ import {
     repositoryParams,
     trackRepository,
 } from "../api/repositories.ts";
+import { CONTROL_CLASS } from "../components/ui/control.ts";
 
 /** `/repos/new`: tracks `owner/repo`, then opens its Settings tab under GitHub's casing. */
 export const AddRepositoryPage = () => {
@@ -60,7 +61,7 @@ export const AddRepositoryPage = () => {
                 )}
                 <button
                     type="submit"
-                    className="self-start rounded border px-3 py-1 disabled:opacity-50"
+                    className={`self-start ${CONTROL_CLASS}`}
                     disabled={track.isPending}
                 >
                     Add repository
