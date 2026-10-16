@@ -35,3 +35,24 @@ export const repositoryParams = (
     const [owner = "", repo = ""] = slug.split("/");
     return { owner, repo };
 };
+/** Tracks a repository by writing its `repos/<owner>/<repo>.yaml`. Resolves GitHub's casing of the slug. */
+export const trackRepository = async (slug: string): Promise<string> =>
+    (
+        await requestJson<{ readonly repository: string }>(
+            "/api/repositories",
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ repository: slug }),
+            },
+        )
+    ).repository;
+
+/** Stops tracking a repository by deleting its file. Run history and GitHub are left alone. */
+export const untrackRepository = async (slug: string): Promise<void> => {
+    const { owner, repo } = repositoryParams(slug);
+    await requestJson<void>(
+        `/api/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+        { method: "DELETE" },
+    );
+};

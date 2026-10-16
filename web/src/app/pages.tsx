@@ -18,13 +18,6 @@ export const HomePage = () => (
     </section>
 );
 
-export const AddRepositoryPage = () => (
-    <section className="p-8">
-        <h1 className="text-2xl font-semibold">Add a repository</h1>
-        <Placeholder>Adding repositories arrives in a later slice.</Placeholder>
-    </section>
-);
-
 /** The repository's live or interrupted run, streamed; the start panel arrives in a later slice. */
 export const RunTab = () => {
     const { owner = "", repo = "" } = useParams({ strict: false });
