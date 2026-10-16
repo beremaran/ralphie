@@ -33,6 +33,7 @@ import type {
 } from "../run/ports.ts";
 import type { WorkspaceService } from "../workspace/ports.ts";
 import type { IssueExecutorService } from "../issues/app/issue-routing.ts";
+import type { RunControlService } from "../run/ports.ts";
 
 /**
  * The focused dependency bundle consumed by the issue workflow.
@@ -74,6 +75,11 @@ export type IssueWorkflowRuntime = {
      * decision. Absent means the workflow options (or serial defaults) apply.
      */
     readonly schedulingLimits?: () => Promise<SchedulingLimits>;
+    /**
+     * The run's controls, driven by the server or the terminal. Absent means a
+     * fresh control for this run; Ctrl-C/SIGTERM on the signal is End.
+     */
+    readonly runControl?: RunControlService;
 };
 
 /** Opt-in AFK triage of issues that are not agent-ready yet. */

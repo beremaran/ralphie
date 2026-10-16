@@ -144,6 +144,7 @@ const runNoninteractiveCase = async (
                     completed: 0,
                     "awaiting-merge": 0,
                     "hand-off": 0,
+                    interrupted: 0,
                     skipped: 0,
                     deferred: 0,
                     failed: 0,
