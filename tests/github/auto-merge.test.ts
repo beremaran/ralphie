@@ -204,40 +204,72 @@ test("native auto-merge preserves the reviewed head and implementer message", as
 const checkHarness = (
     nodes: ReadonlyArray<unknown>,
     required: ReadonlyArray<unknown> = [],
+    options: {
+        rulesError?: Error;
+        privateRepository?: boolean;
+        branchRequired?: ReadonlyArray<unknown>;
+        repositoryError?: Error;
+        graphqlError?: Error;
+    } = {},
 ) => {
     const client = {
-        rest: { repos: { getBranchRules: async () => ({ data: [] }) } },
-        paginate: async () =>
-            required.length
+        rest: {
+            repos: {
+                getBranchRules: async () => ({ data: [] }),
+                get: async () => {
+                    if (options.repositoryError) throw options.repositoryError;
+                    return {
+                        data: { private: options.privateRepository ?? true },
+                    };
+                },
+            },
+        },
+        paginate: async () => {
+            if (options.rulesError) throw options.rulesError;
+            return required.length
                 ? [
                       {
                           type: "required_status_checks",
                           parameters: { required_status_checks: required },
                       },
                   ]
-                : [],
-        graphql: async () => ({
-            repository: {
-                pullRequest: {
-                    baseRef: null,
-                    commits: {
-                        nodes: [
-                            {
-                                commit: {
-                                    oid: "candidate",
-                                    statusCheckRollup: {
-                                        contexts: {
-                                            nodes,
-                                            pageInfo: { hasNextPage: false },
+                : [];
+        },
+        graphql: async () => {
+            if (options.graphqlError) throw options.graphqlError;
+            return {
+                repository: {
+                    pullRequest: {
+                        baseRef:
+                            options.branchRequired === undefined
+                                ? null
+                                : {
+                                      branchProtectionRule: {
+                                          requiredStatusChecks:
+                                              options.branchRequired,
+                                      },
+                                  },
+                        commits: {
+                            nodes: [
+                                {
+                                    commit: {
+                                        oid: "candidate",
+                                        statusCheckRollup: {
+                                            contexts: {
+                                                nodes,
+                                                pageInfo: {
+                                                    hasNextPage: false,
+                                                },
+                                            },
                                         },
                                     },
                                 },
-                            },
-                        ],
+                            ],
+                        },
                     },
                 },
-            },
-        }),
+            };
+        },
     } as unknown as Octokit;
     return makeGitHubMergeService({ client: () => client });
 };
@@ -325,3 +357,93 @@ test("legacy required status failures include their log URL", async () => {
         failures: ["CI: FAILURE (https://checks/42)"],
     });
 });
+const unavailableRulesetsMessage =
+    "Upgrade to GitHub Pro or make this repository public to enable this feature. - https://docs.github.com/rest/repos/rules#get-rules-for-a-branch";
+
+test("private repositories without ruleset support still evaluate their checks", async () => {
+    const service = checkHarness([], [], {
+        rulesError: Object.assign(new Error(unavailableRulesetsMessage), {
+            status: 403,
+        }),
+    });
+    expect(
+        await service.requiredChecks("owner/repo", pr, "candidate", "develop"),
+    ).toEqual({ state: "passed", failures: [] });
+});
+
+test("unavailable rulesets do not hide missing classic branch-protection checks", async () => {
+    const service = checkHarness([], [], {
+        rulesError: Object.assign(new Error(unavailableRulesetsMessage), {
+            status: 403,
+        }),
+        branchRequired: [{ context: "CI", app: { databaseId: 42 } }],
+    });
+    expect(
+        await service.requiredChecks("owner/repo", pr, "candidate", "develop"),
+    ).toEqual({ state: "pending", failures: [] });
+});
+
+test("unavailable rulesets do not hide failed required checks in the rollup", async () => {
+    const service = checkHarness(
+        [
+            {
+                __typename: "CheckRun",
+                name: "CI",
+                isRequired: true,
+                status: "COMPLETED",
+                conclusion: "FAILURE",
+            },
+        ],
+        [],
+        {
+            rulesError: Object.assign(new Error(unavailableRulesetsMessage), {
+                status: 403,
+            }),
+        },
+    );
+    expect(
+        await service.requiredChecks("owner/repo", pr, "candidate", "develop"),
+    ).toEqual({ state: "failed", failures: ["CI: FAILURE"] });
+});
+
+test.each([
+    [403, "Resource not accessible by integration"],
+    [403, "API rate limit exceeded"],
+    [401, unavailableRulesetsMessage],
+    [429, unavailableRulesetsMessage],
+    [500, unavailableRulesetsMessage],
+])("ruleset HTTP %s with %s fails closed", async (status, message) => {
+    const service = checkHarness([], [], {
+        rulesError: Object.assign(new Error(message), { status }),
+    });
+    await expect(
+        service.requiredChecks("owner/repo", pr, "candidate", "develop"),
+    ).rejects.toThrow("GitHub delivery failed");
+});
+
+test("the plan-unavailable fallback requires a confirmed private repository", async () => {
+    const service = checkHarness([], [], {
+        rulesError: Object.assign(new Error(unavailableRulesetsMessage), {
+            status: 403,
+        }),
+        privateRepository: false,
+    });
+    await expect(
+        service.requiredChecks("owner/repo", pr, "candidate", "develop"),
+    ).rejects.toThrow("GitHub delivery failed");
+});
+
+test.each(["repositoryError", "graphqlError"] as const)(
+    "an unavailable ruleset does not hide a subsequent %s",
+    async (failure) => {
+        const service = checkHarness([], [], {
+            rulesError: Object.assign(new Error(unavailableRulesetsMessage), {
+                status: 403,
+            }),
+            [failure]: new Error("Still cannot verify requirements"),
+        });
+        await expect(
+            service.requiredChecks("owner/repo", pr, "candidate", "develop"),
+        ).rejects.toThrow("Still cannot verify requirements");
+    },
+);

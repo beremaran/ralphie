@@ -69,6 +69,19 @@ const httpStatus = (error: unknown): number | undefined =>
     typeof error.status === "number"
         ? error.status
         : undefined;
+// GitHub Free private repositories cannot have rulesets. Match only the
+// endpoint's explicit plan refusal; permission and rate-limit errors stay fatal.
+const rulesetsUnavailable = (error: unknown): boolean => {
+    const message =
+        "Upgrade to GitHub Pro or make this repository public to enable this feature.";
+    return (
+        httpStatus(error) === 403 &&
+        [
+            message,
+            `${message} - https://docs.github.com/rest/repos/rules#get-rules-for-a-branch`,
+        ].includes(errorMessage(error))
+    );
+};
 const checkName = (check: Check): string =>
     check.name ?? check.context ?? "Unnamed required check";
 const checkState = (check: Check): "passed" | "pending" | "failed" => {
@@ -151,6 +164,14 @@ export const makeGitHubMergeService = (
                 ...parameters(repository),
                 branch: base,
                 per_page: 100,
+            })
+            .catch(async (error: unknown) => {
+                if (!rulesetsUnavailable(error)) throw error;
+                const { data } = await session
+                    .client()
+                    .rest.repos.get(parameters(repository));
+                if (data.private !== true) throw error;
+                return [];
             });
         const required: RequiredCheck[] = rules.flatMap((rule) =>
             rule.type === "required_status_checks"

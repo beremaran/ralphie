@@ -224,6 +224,9 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Fixed
 
+- Automatic delivery supports private repositories whose GitHub plan has no
+  rulesets. Only GitHub's explicit feature-unavailable response is accepted;
+  classic branch protection and required checks remain enforced.
 - Sessions and review evidence resolve Git excludes through linked worktree metadata,
   so issue worktrees can inject skills and publish evidence without `ENOTDIR` failures.
 

@@ -33,7 +33,14 @@ Candidates and review fixes are committed and pushed individually with
 confirmed by reading the remote SHA. The configured base branch is never a
 delivery push target. Approval retains all candidate commits and marks the PR
 ready for review. With `merge: human`, it stays awaiting merge. With `auto`,
-Ralphie waits for required checks and merges only after verification. An issue
+Ralphie waits for required checks and merges only after verification.
+Required-check discovery reads rulesets, classic branch protection and the PR's
+check rollup. If GitHub explicitly reports that the repository's plan cannot use
+rulesets and a separate repository read confirms it is private, Ralphie treats
+only the ruleset requirements as empty. Classic protection and check-rollup
+requirements still apply; permission, authentication, rate-limit and other
+errors stop delivery. GitHub documents which plans support private-repository
+rulesets in [Managing rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets). An issue
 closes and releases its dependents only after a fresh PR read reports merged
 and a comparison proves its base contains the merge commit.
 A proven no-change resolution opens no PR: `auto` posts the evidence and
