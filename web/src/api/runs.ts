@@ -3,6 +3,7 @@ import type { RunControlCommand } from "../projection/run-status.ts";
 import type {
     RunEventsPage,
     RunResponse,
+    RunsListResponse,
     RunView,
 } from "../../../src/server/ports.ts";
 import type { IndexedRecord } from "../projection/records.ts";
@@ -97,6 +98,25 @@ export const controlRun = async (
             { method: "POST" },
         )
     ).run;
+
+/** A repository's runs, newest first; finished ones carry their summary. Owned by TanStack Query. */
+export const runListQuery = (repository: string) =>
+    queryOptions({
+        queryKey: runKeys.list(repository),
+        queryFn: async () =>
+            (
+                await requestJson<RunsListResponse>(
+                    `/api/runs?repository=${encodeURIComponent(repository)}`,
+                )
+            ).runs,
+    });
+
+/** Deletes a finished run's history; the server refuses active and interrupted runs. */
+export const deleteRun = async (runId: string): Promise<void> => {
+    await requestJson<void>(`/api/runs/${encodeURIComponent(runId)}`, {
+        method: "DELETE",
+    });
+};
 
 /** A finished run's records for replay. Owned by TanStack Query. */
 export const runEventsQuery = (runId: string) =>

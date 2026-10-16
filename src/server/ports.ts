@@ -93,7 +93,38 @@ export type RunEventSource = {
         runId: string,
     ) => Promise<string | undefined>;
 };
+/** Token totals summed over a run's `usage` session events; `costUsd` only when one was reported. */
+export type UsageTotal = {
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+    readonly cacheReadTokens: number;
+    readonly cacheWriteTokens: number;
+    readonly costUsd?: number;
+};
+
+/**
+ * What the History tab shows for a finished run. The outcome and counts come
+ * from the saved state and are absent when it cannot be read; `startedAt` is
+ * the first record's timestamp and `endedAt` the state's last update.
+ */
+export type RunSummary = {
+    readonly outcome?: {
+        readonly kind: "drained" | "stopped" | "ended";
+        readonly reason?: string;
+    };
+    readonly startedAt?: string;
+    readonly endedAt?: string;
+    /** Issues completed with a pushed commit; awaiting-merge issues are counted apart. */
+    readonly delivered?: number;
+    readonly awaitingMerge?: number;
+    readonly handOffs?: number;
+    readonly usage: UsageTotal;
+};
+
+/** One `/api/runs` entry: a finished (`complete`) run also carries its summary. */
+export type RunListEntry = RunView & { readonly summary?: RunSummary };
+
 /** Response bodies of the runs API, as plain types shared with the browser. */
-export type RunsListResponse = { readonly runs: ReadonlyArray<RunView> };
+export type RunsListResponse = { readonly runs: ReadonlyArray<RunListEntry> };
 export type RunResponse = { readonly run: RunView };
 export type RunDetailResponse = { readonly run: RunDetailView };
