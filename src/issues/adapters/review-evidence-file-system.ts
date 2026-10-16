@@ -1,7 +1,8 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { ReviewEvidenceFiles } from "../app/review-evidence.ts";
+import { gitExcludePath } from "../../shared/git-exclude-path.ts";
 import { hasErrorCode } from "../../shared/error.ts";
 
 const EVIDENCE_DIRECTORY = ".ralphie-review";
@@ -10,8 +11,15 @@ const EVIDENCE_DIRECTORY = ".ralphie-review";
 const excludeEvidenceDirectory = async (
     repositoryPath: string,
 ): Promise<void> => {
-    const infoDirectory = join(repositoryPath, ".git", "info");
-    const file = join(infoDirectory, "exclude");
+    const file = await gitExcludePath(repositoryPath, async (path) => {
+        try {
+            return await readFile(path, "utf8");
+        } catch (error) {
+            if (hasErrorCode(error, "ENOENT")) return undefined;
+            throw error;
+        }
+    });
+    const infoDirectory = dirname(file);
     const entry = `/${EVIDENCE_DIRECTORY}/`;
     let current = "";
     try {

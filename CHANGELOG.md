@@ -222,6 +222,11 @@ All notable changes to Ralphie are documented here. The project follows
   `repos/<owner>/<repo>.yaml`; a bare repository name now always uses the
   `gh` login.
 
+### Fixed
+
+- Sessions and review evidence resolve Git excludes through linked worktree metadata,
+  so issue worktrees can inject skills and publish evidence without `ENOTDIR` failures.
+
 ## [0.5.1] - 2026-10-12
 
 ### Fixed

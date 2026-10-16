@@ -17,6 +17,7 @@ import {
     skillInvocation,
     skillLocation,
 } from "../../src/harness/app/skill-injection.ts";
+import { CommandRunnerLive } from "../../src/process/adapters/command-runner.ts";
 import { HARNESS_NAMES } from "../../src/harness/ports.ts";
 import { makeScriptedAdapter } from "./scripted-adapter.ts";
 
@@ -148,6 +149,46 @@ const sessionView = async (harness: string, during?: () => Promise<void>) => {
     });
     return { outcome, seen, location };
 };
+
+test("sessions inject skills in a linked worktree without staging their files", async () => {
+    const repository = join(root, "main");
+    await CommandRunnerLive.run("git", ["init", "-q", repository]);
+    await CommandRunnerLive.run("git", [
+        "-C",
+        repository,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "initial",
+    ]);
+    await rm(checkout, { recursive: true, force: true });
+    await CommandRunnerLive.run("git", [
+        "-C",
+        repository,
+        "worktree",
+        "add",
+        "-qb",
+        "session",
+        checkout,
+    ]);
+    const { outcome, seen } = await sessionView("opencode", async () => {
+        const status = await CommandRunnerLive.run("git", [
+            "-C",
+            checkout,
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        ]);
+        expect(status.stdout).toBe("");
+    });
+    expect(outcome.ok).toBe(true);
+    expect(seen["tdd"]).toBe("ralphie tdd");
+    expect(await exists(join(checkout, ".opencode/skills/tdd"))).toBe(false);
+});
 
 describe("skill injection per harness", () => {
     for (const harness of HARNESS_NAMES) {

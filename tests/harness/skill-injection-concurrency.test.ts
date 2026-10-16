@@ -67,6 +67,7 @@ const makeFake = (): Fake => {
         }
     };
     const fileSystem: SkillFileSystem = {
+        localExcludePath: async (directory) => `${directory}/.git/info/exclude`,
         exists: async (path) => files.has(path) || directories.has(path),
         listDirectories: async (path) =>
             [...directories]

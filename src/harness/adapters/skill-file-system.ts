@@ -10,10 +10,13 @@ import {
 } from "node:fs/promises";
 
 import type { SkillFileSystem } from "../app/skill-injection.ts";
+import { gitExcludePath } from "../../shared/git-exclude-path.ts";
 import { hasErrorCode } from "../../shared/error.ts";
 
 /** Node file-system adapter for skill injection. */
 export const nodeSkillFileSystem: SkillFileSystem = {
+    localExcludePath: async (directory) =>
+        await gitExcludePath(directory, nodeSkillFileSystem.readText),
     exists: async (path) => {
         try {
             await stat(path);
