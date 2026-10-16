@@ -224,16 +224,13 @@ A session failure that is environmental is not a hand-off either. A rate,
 usage, session or quota limit (for example Claude's "You've hit your session
 limit"), an overloaded or unavailable provider (429, 5xx), a network error,
 exhausted credits, an expired login, an unknown or unavailable model, or a
-session reporting that it cannot read the checkout says nothing about the issue, and every
-further session would fail the same way. Ralphie restores the checkout,
-leaves the issue's labels and comments untouched, records a `deferred`
-outcome and stops the rest of the queue (exit status in
-[Operations and recovery](operations-and-recovery.md#failure-cancellation-and-exit-status)),
-with a message naming the failure and, when the harness reports it, the reset
-time. Rerun once the limit
-clears, the login is renewed, or the model configuration or harness access is
-corrected. Model and unreadable-checkout failures during AFK triage also stop
-the run immediately without promoting or handing off the affected issue.
+session reporting that it cannot read the checkout says nothing about the issue.
+The run stalls: the issue freezes with its checkout and harness session, nothing
+new starts, and the run clears the fault and resumes the session once it can.
+Labels and comments stay untouched, and no attempt is used. See
+[Stalls](operations-and-recovery.md#stalls) for how each kind clears. Model and
+unreadable-checkout faults during AFK triage stall the run in the same way,
+before any decision is applied to the affected issue.
 
 Every structured session may set `checkoutUnreadable` in its result to report
 that it could not read the checkout's files at all. Ralphie treats that as the

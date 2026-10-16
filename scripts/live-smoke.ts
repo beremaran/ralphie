@@ -14,11 +14,6 @@ import { parseArgs } from "node:util";
 export const HARNESSES = ["claude", "codex", "pi", "opencode"] as const;
 export type SmokeHarness = (typeof HARNESSES)[number];
 
-/**
- * Ralphie's exit code when a limit, outage or expired login halted the run
- * (RalphieExitCode.Halted). The run proved nothing, so it is inconclusive.
- */
-export const HALTED_EXIT_CODE = 75;
 export const HAND_OFF_MARKER = "ralphie:hand-off";
 const HUMAN_LABELS = ["ready-for-human", "needs-info"];
 /** Wording of a hand-off that blames the harness instead of the issue. */
@@ -197,16 +192,17 @@ export const judgeHandOff = (issue: SmokeIssue | undefined): string[] => {
 export const smokeExitCode = (failed: number, ran: number): number =>
     failed === 0 && ran > 0 ? 0 : 1;
 
-export type SmokeVerdict = "PASS" | "FAIL" | "INCONCLUSIVE";
+export type SmokeVerdict = "PASS" | "FAIL";
 
-/** A transient halt proves nothing either way; any other problem fails. */
+/**
+ * Any problem fails the smoke run. A limit, outage or expired login no longer
+ * exits: it stalls the run until it clears (ADR-0007), so a smoke run must be
+ * stopped by hand and judged then.
+ */
 export const smokeVerdict = (
     exitCode: number,
     problems: readonly string[],
-): SmokeVerdict => {
-    if (exitCode === HALTED_EXIT_CODE) return "INCONCLUSIVE";
-    return exitCode === 0 && problems.length === 0 ? "PASS" : "FAIL";
-};
+): SmokeVerdict => (exitCode === 0 && problems.length === 0 ? "PASS" : "FAIL");
 
 /** True once every created issue shows up in a label-filtered listing. */
 export const allIssuesListed = (
@@ -684,11 +680,9 @@ const smokeOne = async (
         const { exitCode, problems } = await smokeHarness(options, harness);
         const verdict = smokeVerdict(exitCode, problems);
         console.log(
-            verdict === "INCONCLUSIVE"
-                ? `INCONCLUSIVE ${harness}: ralphie halted on a limit, outage or expired login; rerun when it clears (${problems.join("; ")})`
-                : verdict === "PASS"
-                  ? `PASS ${harness}`
-                  : `FAIL ${harness}: ${problems.join("; ")}`,
+            verdict === "PASS"
+                ? `PASS ${harness}`
+                : `FAIL ${harness}: ${problems.join("; ")}`,
         );
         return verdict === "FAIL" ? "failed" : "ok";
     } catch (error) {
