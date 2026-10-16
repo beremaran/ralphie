@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useParams } from "@tanstack/react-router";
-import { RawEditor } from "./raw-editor.tsx";
+import { ConfigDraftEditor } from "./draft-editor.tsx";
 
 type Tab = "form" | "raw";
 
@@ -16,6 +16,11 @@ const SettingsPage = ({
     readonly title: string;
 }) => {
     const [tab, setTab] = useState<Tab>("raw");
+    const [focusField, setFocusField] = useState<string>();
+    const showField = (id: string) => {
+        setFocusField(id);
+        setTab("form");
+    };
     return (
         <section className="p-8">
             <h1 className="text-2xl font-semibold">{title}</h1>
@@ -43,13 +48,13 @@ const SettingsPage = ({
                     Raw
                 </button>
             </div>
-            {tab === "form" ? (
-                <p className="mt-4 text-muted-foreground">
-                    The form editor arrives in the next slice.
-                </p>
-            ) : (
-                <RawEditor file={file} title={title} />
-            )}
+            <ConfigDraftEditor
+                file={file}
+                title={title}
+                tab={tab}
+                focusField={focusField}
+                onShowField={showField}
+            />
         </section>
     );
 };
