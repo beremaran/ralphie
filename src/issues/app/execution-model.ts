@@ -127,6 +127,7 @@ export type IssueExecutionContext = {
     readonly repositoryPath: string;
     readonly targetBranch: string;
     readonly baseBranch?: string;
+    readonly merge?: "auto" | "human";
     readonly workspace: string;
     readonly runId: string;
     /** Run filesystem layout resolved by the composition root. */

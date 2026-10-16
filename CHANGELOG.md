@@ -7,6 +7,11 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Reconcile earlier delivery PRs before scheduling: ready PRs await merge,
+  merged PRs close issues, and drafts or closed unmerged PRs hand off. Human
+  merge policy hands proven no-change resolutions off as `already_resolved`.
+  Open PR hand-offs link the PR; foreign delivery pushes hand off safely.
+
 - Inline PR review findings preserve their diff side, so findings on deleted
   lines attach to the old (`LEFT`) side instead of the new (`RIGHT`) side.
 

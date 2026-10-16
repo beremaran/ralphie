@@ -1,3 +1,5 @@
+import type { GitHubDeliveryPullRequest } from "../github/ports.ts";
+import { HandOffReason } from "../issues/domain/decisions.ts";
 import { createNativeDependencyResolver } from "../issues/app/native-dependencies.ts";
 import type { SessionLimits } from "../agent/sessions.ts";
 import type { RoleAssignments } from "../harness/app/roles.ts";
@@ -5,6 +7,7 @@ import {
     CANONICAL_HAND_OFF_LABELS,
     handOffTarget,
     renderHandOffComment,
+    withDisclaimer,
     type HandOffLabels,
 } from "../issues/domain/hand-off.ts";
 import {
@@ -56,6 +59,64 @@ const unreachableOutcome = (outcome: never): never => {
         message: `Unsupported issue execution outcome: ${String(outcome)}.`,
     });
 };
+
+const previousDeliveryOutcome = (
+    previous: GitHubDeliveryPullRequest,
+): IssueExecutionOutcome => {
+    if (previous.state === "merged")
+        return {
+            kind: IssueExecutionOutcomeKind.Completed,
+            completion: "already-resolved",
+            resolutionSummary: "The issue's delivery pull request was merged.",
+            evidence: [previous.url],
+        };
+    if (previous.state === "open" && !previous.draft)
+        return {
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+            pullRequestUrl: previous.url,
+            pullRequestNumber: previous.number,
+            commitSha: previous.headSha,
+            reviewCount: 0,
+        };
+    return {
+        kind: IssueExecutionOutcomeKind.HandOff,
+        reason: HandOffReason.NeedsHumanJudgment,
+        summary: previous.draft
+            ? "An earlier run left a draft pull request."
+            : "The delivery pull request was closed without merging.",
+        evidence: [previous.url],
+        questions: [
+            "Review the existing pull request and decide how to complete this issue.",
+        ],
+        route: "hand-off",
+    };
+};
+
+const noChangeMergePolicy = (
+    outcome: IssueExecutionOutcome,
+    merge: "auto" | "human" | undefined,
+): IssueExecutionOutcome => {
+    return outcome.kind === IssueExecutionOutcomeKind.Completed &&
+        outcome.completion === "already-resolved" &&
+        merge === "human"
+        ? {
+              kind: IssueExecutionOutcomeKind.HandOff as const,
+              reason: HandOffReason.AlreadyResolved,
+              summary: outcome.resolutionSummary,
+              evidence: outcome.evidence,
+              questions: [
+                  "Review the evidence and close the issue if it is resolved.",
+              ],
+              route: "hand-off" as const,
+          }
+        : outcome;
+};
+
+const isQueuedIssueEligible = (
+    issue: GitHubIssue,
+    filters: IssueFilters,
+): boolean =>
+    isIssueEligible(issue, filters) && (issue.subIssueCount ?? 0) === 0;
 
 const checkCancellation = (signal: AbortSignal | undefined): void =>
     throwIfAborted(signal, "Run cancelled before the next operation started.");
@@ -882,6 +943,7 @@ export const workflow = async (
             issue: GitHubIssue,
         ): IssueExecutionContext => ({
             issue,
+            merge: options.merge ?? "auto",
             repository: repo,
             repositoryPath: prepared.path,
             targetBranch: branch,
@@ -934,6 +996,17 @@ export const workflow = async (
                 { readonly kind: IssueExecutionOutcomeKind.Completed }
             >,
         ): Promise<void> => {
+            if (outcome.completion === "already-resolved") {
+                await githubTriage.explainImplemented(
+                    repo,
+                    issueContext.issue.number,
+                    withDisclaimer(
+                        [outcome.resolutionSummary, ...outcome.evidence].join(
+                            "\n\n",
+                        ),
+                    ),
+                );
+            }
             await track(
                 progress,
                 "issue-closure",
@@ -1010,6 +1083,12 @@ export const workflow = async (
             outcome: HandOffOutcome,
         ): Promise<void> => {
             const target = handOffTarget(outcome.reason);
+            const delivery = await runtime.githubPullRequests?.lookupByBranch(
+                repo,
+                `ralphie/issue-${issueNumber}`,
+            );
+            const openPullRequest =
+                delivery?.state === "open" ? delivery : undefined;
             await track(
                 progress,
                 "hand-off",
@@ -1019,12 +1098,22 @@ export const workflow = async (
                         body: renderHandOffComment({
                             reason: outcome.reason,
                             summary: outcome.summary,
-                            evidence: outcome.evidence,
+                            evidence:
+                                openPullRequest === undefined
+                                    ? outcome.evidence
+                                    : [
+                                          ...outcome.evidence,
+                                          `Pull request: ${openPullRequest.url}`,
+                                      ],
                             questions: outcome.questions,
-                            diagnosticsPath:
-                                outcome.diagnosticsPath ??
-                                outcome.artifactPath ??
-                                statePath,
+                            ...(openPullRequest === undefined
+                                ? {
+                                      diagnosticsPath:
+                                          outcome.diagnosticsPath ??
+                                          outcome.artifactPath ??
+                                          statePath,
+                                  }
+                                : {}),
                         }),
                         label: handOffLabels[target],
                         replaceLabels: handOffLabels.replaces,
@@ -1237,6 +1326,25 @@ export const workflow = async (
             await persistState(RunStateStatus.Active);
         };
 
+        const reconcilePreviousDelivery = async (
+            issue: GitHubIssue,
+        ): Promise<boolean> => {
+            const previous = await runtime.githubPullRequests?.lookupByBranch(
+                repo,
+                `ralphie/issue-${issue.number}`,
+            );
+            if (previous !== undefined) {
+                const issueContext = await prepareIssue(issue);
+                await finalizeIssue(
+                    issueContext,
+                    previousDeliveryOutcome(previous),
+                );
+                await reconsiderBlockedIssues();
+                return true;
+            }
+            return false;
+        };
+
         const processNextIssue = async (): Promise<boolean> => {
             checkCancellation(signal);
             const queuedIssue = queue.next();
@@ -1244,13 +1352,11 @@ export const workflow = async (
             activeQueueIssues.set(queuedIssue.number, queuedIssue);
             const issue = await githubIssues.refresh(repo, queuedIssue.number);
             activeQueueIssues.set(issue.number, issue);
-            if (
-                !isIssueEligible(issue, issueFilters) ||
-                (issue.subIssueCount ?? 0) > 0
-            ) {
+            if (!isQueuedIssueEligible(issue, issueFilters)) {
                 await skipIneligibleIssue(issue);
                 return true;
             }
+            if (await reconcilePreviousDelivery(issue)) return true;
             const blockedReason = await blockerReason(issue);
             if (blockedReason !== undefined) {
                 queue.defer(issue, blockedReason);
@@ -1259,7 +1365,8 @@ export const workflow = async (
                 return true;
             }
             const issueContext = await prepareIssue(issue);
-            const outcome = await executeIssue(issueContext);
+            const executed = await executeIssue(issueContext);
+            const outcome = noChangeMergePolicy(executed, options.merge);
             await finalizeIssue(issueContext, outcome);
             await reconsiderBlockedIssues();
             return true;
