@@ -28,6 +28,8 @@ export type ProgressCoordinatorOptions = {
     readonly eventLog?: RunEventLog;
     /** Receives each persisted record as one JSON Lines line; absent for none. */
     readonly json?: (text: string) => void;
+    /** Receives the stall lines of the default lifecycle output; absent for none. */
+    readonly lifecycle?: (text: string) => void;
 };
 
 /** The `session_event` record of one session event. */
@@ -51,6 +53,7 @@ export const makeProgressCoordinator = ({
     now = () => new Date(),
     eventLog,
     json,
+    lifecycle,
 }: ProgressCoordinatorOptions): ProgressCoordinator => ({
     progress: {
         emit: async (update) => {
@@ -61,6 +64,8 @@ export const makeProgressCoordinator = ({
             };
             eventLog?.append(event);
             json?.(`${JSON.stringify(event)}\n`);
+            // A stall is the one thing an unattended run must make visible.
+            if (update.stage === "stall") lifecycle?.(`${update.message}\n`);
         },
     },
     sessionListener: (event, context) => {

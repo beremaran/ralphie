@@ -31,6 +31,7 @@ export type ProgressStage =
     | "review-fix"
     | "review-exhaustion"
     | "checkout-restore"
+    | "stall"
     | "commit"
     | "push"
     | "issue-closure"

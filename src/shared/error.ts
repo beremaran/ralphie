@@ -7,14 +7,6 @@ export class RalphieError extends Error {
         }
     }
 }
-
-/** The run stopped early because the environment, not an issue, failed. */
-export class RunHaltedError extends RalphieError {
-    constructor(input: { readonly message: string; readonly cause?: unknown }) {
-        super(input);
-        this.name = "RunHaltedError";
-    }
-}
 /** The message of an error, or the thrown value itself as text. */
 export const errorMessage = (error: unknown): string =>
     error instanceof Error ? error.message : String(error);

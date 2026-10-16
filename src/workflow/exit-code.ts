@@ -1,23 +1,15 @@
-import { causesOf, RunHaltedError } from "../shared/error.ts";
-
 export enum RalphieExitCode {
     Success = 0,
     Failure = 1,
-    /** A limit, outage or expired login halted the run (EX_TEMPFAIL). */
-    Halted = 75,
     Cancelled = 130,
 }
 
+/**
+ * Environmental faults stall the run instead of exiting (ADR-0007), so every
+ * error that reaches the boundary is a failure, and End or Ctrl-C is a cancel.
+ */
 export const exitCodeForError = (
-    error: unknown,
+    _error: unknown,
     signal: AbortSignal,
-): RalphieExitCode => {
-    if (signal.aborted) return RalphieExitCode.Cancelled;
-    return isHalt(error) ? RalphieExitCode.Halted : RalphieExitCode.Failure;
-};
-
-/** The command boundary wraps errors, so look through the cause chain. */
-const isHalt = (error: unknown): boolean =>
-    [error, ...causesOf(error)].some(
-        (current) => current instanceof RunHaltedError,
-    );
+): RalphieExitCode =>
+    signal.aborted ? RalphieExitCode.Cancelled : RalphieExitCode.Failure;

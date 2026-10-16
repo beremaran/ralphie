@@ -64,6 +64,7 @@ export const makeRunControl = (
     let state = initial;
     const abort = new AbortController();
     const listeners = new Set<(state: RunControlState) => void>();
+    const resumeListeners = new Set<() => void>();
     let resumeWaiters: Array<() => void> = [];
 
     const releaseWaiters = (): void => {
@@ -72,16 +73,23 @@ export const makeRunControl = (
         for (const release of waiters) release();
     };
 
+    const notify = (previous: RunControlState, command: RunControlCommand) => {
+        const changed =
+            state.phase !== previous.phase ||
+            state.stopRequested !== previous.stopRequested;
+        if (changed) for (const listener of listeners) listener(state);
+        if (command === "resume")
+            for (const listener of resumeListeners) listener();
+    };
+
     const apply = (command: RunControlCommand): RunControlResult => {
         const result = reduceRunControl(state, command);
         if (!result.ok) return result;
-        const changed =
-            result.state.phase !== state.phase ||
-            result.state.stopRequested !== state.stopRequested;
+        const previous = state;
         state = result.state;
         if (state.phase !== "paused") releaseWaiters();
         if (command === "end") abort.abort();
-        if (changed) for (const listener of listeners) listener(state);
+        notify(previous, command);
         return result;
     };
 
@@ -102,6 +110,12 @@ export const makeRunControl = (
             listeners.add(listener);
             return () => {
                 listeners.delete(listener);
+            };
+        },
+        subscribeResume: (listener) => {
+            resumeListeners.add(listener);
+            return () => {
+                resumeListeners.delete(listener);
             };
         },
     };

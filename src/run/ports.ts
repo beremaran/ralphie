@@ -153,4 +153,9 @@ export type RunControlService = {
     readonly subscribe: (
         listener: (state: RunControlState) => void,
     ) => () => void;
+    /**
+     * Notified each time Resume is accepted, even on a running run, so a
+     * stalled issue probes its fault at once. Returns the unsubscribe.
+     */
+    readonly subscribeResume: (listener: () => void) => () => void;
 };
