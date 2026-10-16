@@ -82,6 +82,20 @@ import { systemClock } from "./run/adapters/env.ts";
 import { makeFileRunHistory } from "./run/adapters/run-history.ts";
 import { pruneFinishedRuns } from "./run/app/history.ts";
 import { RalphieError, errorMessage } from "./shared/error.ts";
+import {
+    makeRunManager,
+    type RunExecutionInput,
+    type RunStarter,
+} from "./server/app/runs.ts";
+import { makeRunsApi } from "./server/app/runs-api.ts";
+import { makeServerChangeHub } from "./server/app/changes.ts";
+import { makeRunEventSource } from "./server/adapters/run-events.ts";
+import { makeYamlDocumentStore } from "./config/adapters/yaml-document-store.ts";
+import { discoverRepositories } from "./config/repositories.ts";
+import { makeIdGenerator } from "./run/adapters/env.ts";
+import type { RunControlService } from "./run/ports.ts";
+import type { ProgressEvent } from "./progress/ports.ts";
+import type { WorkflowSummary } from "./workflow/ports.ts";
 
 const cliOptions = {
     config: { type: "string" },
@@ -918,24 +932,17 @@ const runDrainCommand = async (
             sessionListener: coordinator.sessionListener,
             skills: skillSettingsFor(config),
         });
-        const summary = await factories.runWorkflow(
-            { ...workflowOptionsFor(config, input, runId), resume },
+        const summary = await runWorkflowFor(
+            factories,
+            config,
+            options,
+            input,
             {
-                ...runtime,
-                schedulingLimits: liveSchedulingLimits(
-                    config,
-                    options,
-                    input,
-                    factories,
-                ),
-                issueSettings: issueSettingsReader(
-                    config,
-                    options,
-                    input,
-                    factories,
-                    checks,
-                    coordinator.progress,
-                ),
+                runtime,
+                runId,
+                resume,
+                progress: coordinator.progress,
+                checks,
             },
         );
         process.exitCode = RalphieExitCode.Success;
@@ -980,6 +987,159 @@ const waitForShutdown = (signal?: AbortSignal): Promise<void> =>
         signal?.addEventListener("abort", () => resolve(), { once: true });
     });
 
+/**
+ * One run's workflow, with the live readers every run takes: the scheduling
+ * limits, the issue-scoped settings and, for the server, its run control.
+ */
+const runWorkflowFor = (
+    factories: Required<CommandFactories>,
+    config: ResolvedRalphieConfig,
+    options: RalphieCliOptions,
+    input: RunCommandInput,
+    run: {
+        readonly runtime: CommandRuntime;
+        readonly runId: string;
+        readonly resume: RunState | undefined;
+        readonly progress: ProgressReporterService;
+        readonly checks: (
+            config: ResolvedRalphieConfig,
+        ) => Promise<StartupReport>;
+        readonly control?: RunControlService;
+        readonly signal?: AbortSignal;
+    },
+): Promise<WorkflowSummary> => {
+    const scoped: RunCommandInput =
+        run.signal === undefined ? input : { ...input, signal: run.signal };
+    return factories.runWorkflow(
+        {
+            ...workflowOptionsFor(config, scoped, run.runId),
+            resume: run.resume,
+        },
+        {
+            ...run.runtime,
+            ...(run.control === undefined ? {} : { runControl: run.control }),
+            schedulingLimits: liveSchedulingLimits(
+                config,
+                options,
+                input,
+                factories,
+            ),
+            issueSettings: issueSettingsReader(
+                config,
+                options,
+                input,
+                factories,
+                run.checks,
+                run.progress,
+            ),
+        },
+    );
+};
+
+/** Copies each progress event to the run log and reports stalls as they start and clear. */
+const withStallObserver = (
+    log: RunEventLog,
+    onStall: (message: string) => void,
+): RunEventLog => ({
+    ...log,
+    append: (event: ProgressEvent) => {
+        log.append(event);
+        if (event.stage === "stall") onStall(event.message);
+    },
+});
+
+/**
+ * Executes one server run, from its layout to the end of the workflow, with no
+ * terminal output: the run log and the server's streams carry its progress.
+ */
+const executeServerRun = async (
+    factories: Required<CommandFactories>,
+    config: ResolvedRalphieConfig,
+    options: RalphieCliOptions,
+    input: RunCommandInput,
+    checks: (config: ResolvedRalphieConfig) => Promise<StartupReport>,
+    run: RunExecutionInput,
+): Promise<void> => {
+    const layout = prepareRunHistory(config, input, run.runId);
+    const eventLog = withStallObserver(eventLogFor(layout), run.onStall);
+    const silent: CommandOutput = { stdout: () => {}, stderr: () => {} };
+    const coordinator = makeCommandCoordinator(
+        config,
+        run.runId,
+        factories.makeCoordinator,
+        silent,
+        eventLog,
+    );
+    let runtime: CommandRuntime | undefined;
+    try {
+        runtime = factories.makeRuntime({
+            progress: coordinator.progress,
+            layout,
+            sessionListener: coordinator.sessionListener,
+            skills: skillSettingsFor(config),
+        });
+        await runWorkflowFor(factories, config, options, input, {
+            runtime,
+            runId: run.runId,
+            resume: run.resume,
+            progress: coordinator.progress,
+            checks,
+            control: run.control,
+            signal: run.signal,
+        });
+    } finally {
+        try {
+            await disposeCommandResources(runtime, coordinator, undefined);
+        } finally {
+            eventLog.close();
+            await cleanUpRunHistory(
+                config,
+                () =>
+                    resolveRalphieConfig(
+                        { ...options, repo: config.repo },
+                        configSourcesFor(input, factories.githubLogin),
+                    ),
+                input,
+            );
+        }
+    }
+};
+
+/**
+ * The server's run starter: checks the repository's configuration and harnesses
+ * before a run is registered, then runs it through the same path as `drain`.
+ */
+const serverRunStarter = (
+    factories: Required<CommandFactories>,
+    options: RalphieCliOptions,
+    input: RunCommandInput,
+): RunStarter => ({
+    prepare: async (repository) => {
+        const config = await resolveRalphieConfig(
+            { ...options, repo: repository },
+            configSourcesFor(input, factories.githubLogin),
+        );
+        const checks = makeStartupChecks(factories.checkHarnesses);
+        const report = await checks(config);
+        if (report.errors.length > 0)
+            throw new RalphieError({
+                message: `Harness startup checks failed:\n${report.errors
+                    .map((error) => `  - ${error}`)
+                    .join("\n")}`,
+            });
+        return (run) =>
+            executeServerRun(factories, config, options, input, checks, run);
+    },
+});
+
+/** The slugs of the repositories tracked in the configuration directory. */
+const trackedRepositories = async (
+    configDirectory: string,
+): Promise<string[]> =>
+    discoverRepositories(
+        await makeYamlDocumentStore(configDirectory).listRepositories(),
+    ).tracked.map((entry) => entry.slug);
+
 const runServerCommand = async (
     parsed: ParsedCli,
     factories: Required<CommandFactories>,
@@ -996,11 +1156,48 @@ const runServerCommand = async (
     const configDirectory =
         parsed.options.configDirectory ??
         defaultConfigDirectory(input.environment ?? process.env, homeDirectory);
-    const api = makeRepositoryServerApi({
+    const runsRoot = runsRootFor(input);
+    const hub = makeServerChangeHub();
+    const runs = makeRunManager({
+        history: makeFileRunHistory(runsRoot),
+        starter: serverRunStarter(factories, parsed.options, input),
+        ids: makeIdGenerator(),
+        clock: systemClock,
+        changes: hub,
+        listRepositories: () => trackedRepositories(configDirectory),
+        notify: (message) => output.stderr(`${message}\n`),
+    });
+    const runsApi = makeRunsApi({
+        runs,
+        events: makeRunEventSource((repository, runId) =>
+            join(
+                repositoryRunsDirectory(runsRoot, repository),
+                runId,
+                "events.jsonl",
+            ),
+        ),
+        changes: hub,
+        clock: systemClock,
+    });
+    const repositoryApi = makeRepositoryServerApi({
         configDirectory,
         homeDirectory,
         version: BUILD_INFO.version,
+        hasUnfinishedRun: (repository) => runs.hasUnfinishedRun(repository),
     });
+    const api = async (request: Request): Promise<Response | undefined> => {
+        const response =
+            (await runsApi(request)) ?? (await repositoryApi(request));
+        const path = new URL(request.url).pathname;
+        if (
+            response?.ok === true &&
+            request.method !== "GET" &&
+            path.startsWith("/api/repositories") &&
+            !path.endsWith("/runs")
+        )
+            hub.publish({ type: "repositories" });
+        return response;
+    };
     const server = startHttpServer({ ...parsed.server, token, api });
     let lock: Awaited<ReturnType<typeof acquireRunLock>> | undefined;
     try {
@@ -1019,6 +1216,7 @@ const runServerCommand = async (
             },
             (notice) => output.stderr(`${notice}\n`),
         );
+        await runs.recover(await trackedRepositories(configDirectory));
         const launch = `${server.url}?token=${token}`;
         output.stdout(`${launch}\n`);
         if (parsed.server.open)
@@ -1030,9 +1228,13 @@ const runServerCommand = async (
         await waitForShutdown(input.signal);
     } finally {
         try {
-            await server.stop();
+            await runs.shutdown();
         } finally {
-            await lock?.release();
+            try {
+                await server.stop();
+            } finally {
+                await lock?.release();
+            }
         }
     }
 };

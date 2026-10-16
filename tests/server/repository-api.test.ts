@@ -274,3 +274,12 @@ test("validation names an unverified harness that a role uses until it opts in",
     );
     expect(opted.valid).toBe(true);
 });
+test("untracking is refused with 409 while the repository has an unfinished run", async () => {
+    const { call, store } = make({}, { hasUnfinishedRun: async () => true });
+    const refused = await call("repositories/owner/repo", "DELETE");
+    expect(refused.status).toBe(409);
+    expect(await json(refused)).toMatchObject({
+        error: { code: "run_unfinished" },
+    });
+    expect(await store.read("repos/Owner/Repo")).toBeDefined();
+});
