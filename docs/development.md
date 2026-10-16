@@ -28,9 +28,9 @@ Useful individual commands:
 | `bun run format` | Format the repository with Biome. |
 | `bun run format:check` | Verify formatting without modifying files. |
 | `bun run lint` | Check TypeScript cognitive complexity (maximum 12). |
-| `bun run build` | Build the publishable package bundle at `dist/ralphie.js` (local builds use the `local` commit sentinel). |
+| `bun run build` | Build the CLI at `dist/ralphie.js` and browser assets at `dist/ui` (local builds use the `local` commit sentinel). |
 | `bun run build -- --commit-sha <sha> [--version <version>]` | Build with explicit release metadata. |
-| `bun run build:package` | Same as `bun run build`; the package bundle at `dist/ralphie.js`. |
+| `bun run build:package` | Same as `bun run build`; includes the CLI and browser assets. |
 | `bun run package:check` | Pack, inspect, install, and run the local package in isolated temporary directories. |
 | `bun run package:inspect` | Inspect the local package-manager pack file list without installing it. |
 | `bun run source:audit` | Run the deterministic, offline source/module/export reachability audit as sorted JSON. |
@@ -38,7 +38,12 @@ Useful individual commands:
 
 The package check builds an actual tarball, verifies its allowlist, installs it
 with `npm install --omit=dev` in a fresh project, and invokes the installed bin
-with Bun. Its isolated install does not use the checkout's lockfile or `node_modules`;
+with Bun. It also starts `ralphie run --port 0` through `bunx --no-install`
+from the temporary install directory, exchanges its launch token for a cookie,
+and fetches `index.html` and a hashed JavaScript asset from the packed `dist/ui`.
+The spawned server and its process group are stopped on success or failure. CI
+runs this check after building. Its isolated install does not use the checkout's
+lockfile or `node_modules`;
 all temporary pack, install, cache, and home directories are created outside the
 checkout.
 For an explicitly opt-in registry check, pass a package spec:
