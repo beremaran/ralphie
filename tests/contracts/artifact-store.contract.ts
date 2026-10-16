@@ -147,3 +147,76 @@ export const issueArtifactStoreContract = (
         });
     });
 };
+/** The GitHub intent records every adapter keeps until a mutation completes (ADR-0009). */
+export const issueArtifactIntentContract = (
+    harness: ArtifactStoreHarness,
+): void => {
+    const intent = {
+        kind: "pr-review" as const,
+        pullRequest: 12,
+        commitSha: "a".repeat(40),
+        round: 1,
+    };
+    describe(`${harness.name} GitHub intents`, () => {
+        test("an intent is recorded, replaced by the next one, and cleared", async () => {
+            const { store, cleanup } = await harness.make();
+            try {
+                expect(store.has(IssueArtifactKind.GitHubIntent)).toBe(false);
+                await store.beginGitHubIntent(intent);
+                expect(store.has(IssueArtifactKind.GitHubIntent)).toBe(true);
+                expect(
+                    await store.read(IssueArtifactKind.GitHubIntent),
+                ).toEqual(intent);
+
+                const next = {
+                    kind: "issue-close" as const,
+                    issueNumber: 42,
+                    reason: "completed" as const,
+                };
+                await store.beginGitHubIntent(next);
+                expect(
+                    await store.read(IssueArtifactKind.GitHubIntent),
+                ).toEqual(next);
+
+                await store.clearGitHubIntent();
+                expect(store.has(IssueArtifactKind.GitHubIntent)).toBe(false);
+                await store.clearGitHubIntent();
+            } finally {
+                await cleanup();
+            }
+        });
+
+        if (harness.loadSaved !== undefined) {
+            const loadSaved = harness.loadSaved;
+            test("a saved intent survives a reload, and a malformed one is dropped", async () => {
+                const saved = await loadSaved({
+                    version: ISSUE_ARTIFACT_VERSION,
+                    issueNumber: 42,
+                    repository: "owner/repo",
+                    artifacts: { "github-intent": intent },
+                });
+                try {
+                    expect(
+                        await saved.store.read(IssueArtifactKind.GitHubIntent),
+                    ).toEqual(intent);
+                } finally {
+                    await saved.cleanup();
+                }
+
+                const malformed = await loadSaved({
+                    version: ISSUE_ARTIFACT_VERSION,
+                    issueNumber: 42,
+                    repository: "owner/repo",
+                    artifacts: { "github-intent": { kind: "pr-review" } },
+                });
+                try {
+                    expect(
+                        malformed.store.has(IssueArtifactKind.GitHubIntent),
+                    ).toBe(false);
+                } finally {
+                    await malformed.cleanup();
+                }
+            });
+        }
+    });
+};
