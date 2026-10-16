@@ -270,6 +270,7 @@ export const makeLiveRuntime = ({
             baseMerge: makeGitBaseMergeService(commandRunner),
             clock,
         },
+        githubPullRequests,
     );
     const triage = makeTriageService({ progress, resolutionVerification });
     const issueExecutor = makeIssueExecutorService(

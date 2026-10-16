@@ -217,3 +217,44 @@ test("prior merge confirmation uses the configured base after external PR retarg
         calls.find((call) => call.operation === "compare")?.input,
     ).toMatchObject({ basehead: "merged...release" });
 });
+test("reviewPosted finds the review of this round and head by its marker", async () => {
+    const marker = (round: number, commit: string) =>
+        `<!-- ralphie:review round=${round} commit=${commit} -->`;
+    const reviews = [
+        {
+            commit_id: "b".repeat(40),
+            body: `text\n\n${marker(1, "b".repeat(40))}`,
+        },
+        { commit_id: "a".repeat(40), body: "a human review" },
+    ];
+    const client = {
+        rest: { pulls: { listReviews: async () => ({ data: reviews }) } },
+        paginate: async (_method: unknown, _input: unknown) => reviews,
+    } as unknown as Octokit;
+    const service = makeGitHubPullRequestService({ client: () => client });
+
+    expect(
+        await service.reviewPosted({
+            repository: "owner/repo",
+            pullRequest: pr,
+            commitSha: "b".repeat(40),
+            round: 1,
+        }),
+    ).toBe(true);
+    expect(
+        await service.reviewPosted({
+            repository: "owner/repo",
+            pullRequest: pr,
+            commitSha: "b".repeat(40),
+            round: 2,
+        }),
+    ).toBe(false);
+    expect(
+        await service.reviewPosted({
+            repository: "owner/repo",
+            pullRequest: pr,
+            commitSha: "c".repeat(40),
+            round: 1,
+        }),
+    ).toBe(false);
+});

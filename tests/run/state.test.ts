@@ -36,7 +36,7 @@ describe("run outcome and controls in run state", () => {
     };
 
     test("bumps the run-state version for the in-flight and interrupted contract", () => {
-        expect(RUN_STATE_VERSION).toBe(19);
+        expect(RUN_STATE_VERSION).toBe(20);
     });
 
     test("saves every in-flight issue with its step, base, worktree head and sessions", () => {

@@ -1,4 +1,5 @@
 import type { GitHubDeliveryLookupService } from "../github/ports.ts";
+import type { IssueArtifactStoreService } from "../issues/app/artifacts.ts";
 import type { GitHubConnectionService } from "../github/ports.ts";
 import type { SessionLimits } from "../agent/sessions.ts";
 import type { RoleAssignments } from "../harness/app/roles.ts";
@@ -59,6 +60,8 @@ export type IssueWorkflowRuntime = {
     /** Posts Agent Briefs and already-implemented comments for AFK triage. */
     readonly githubTriage: GitHubTriageService;
     readonly githubPullRequests?: GitHubDeliveryLookupService;
+    /** Per-issue artifacts, where GitHub mutations record their write-ahead intents (ADR-0009). */
+    readonly issueArtifactStore: IssueArtifactStoreService;
     /** Reads an issue's delivery branch from origin, to adopt an open draft (ADR-0009). */
     readonly gitDeliveryBranches?: GitDeliveryBranchService;
     /** The read-only triager; only used when `WorkflowOptions.triage` is set. */

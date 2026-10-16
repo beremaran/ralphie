@@ -187,3 +187,33 @@ test("cancellation interrupts check polling", async () => {
         }).deliver({ ...input, signal: controller.signal }),
     ).rejects.toThrow("cancelled");
 });
+test("merge and auto-merge requests are recorded as intents before they are sent", async () => {
+    const recorded: string[] = [];
+    const github = fakeMerge({
+        merge: async () => {
+            recorded.push("sent:merge");
+            return "policy-blocked";
+        },
+        enableAutoMerge: async () => {
+            recorded.push("sent:auto-merge");
+            return true;
+        },
+    });
+    const delivery = makeAutoMergeService(github, {
+        now: () => new Date(0),
+        sleep: async () => {},
+    });
+    await delivery.deliver({
+        ...input,
+        record: async (intent, mutate) => {
+            recorded.push(`intent:${intent.kind}`);
+            return mutate();
+        },
+    });
+    expect(recorded).toEqual([
+        "intent:pr-merge",
+        "sent:merge",
+        "intent:pr-auto-merge",
+        "sent:auto-merge",
+    ]);
+});
