@@ -16,9 +16,11 @@ export const makeReportWorkspace = (
         command: string,
         args: readonly string[],
         signal?: AbortSignal,
+        trimStdout = true,
     ) => {
         const result = await runner.run(command, args, {
             cwd: directory,
+            trimStdout,
             ...(signal === undefined ? {} : { signal }),
             timeoutMs: 20 * 60 * 1000,
             processGroup: true,
@@ -27,7 +29,7 @@ export const makeReportWorkspace = (
             throw new Error(
                 `${command} failed: ${result.stderr.slice(-6000)}\n${result.stdout.slice(-6000)}`,
             );
-        return result.stdout.trim();
+        return trimStdout ? result.stdout.trim() : result.stdout;
     };
     const assertUncommitted = async (
         directory: string,
@@ -45,6 +47,26 @@ export const makeReportWorkspace = (
     };
     return {
         assertUncommitted,
+        reviewDiff: async (directory, signal) => {
+            await assertUncommitted(directory, signal);
+            await run(directory, "git", ["add", "--all"], signal);
+            const patch = await run(
+                directory,
+                "git",
+                [
+                    "diff",
+                    "--cached",
+                    "--binary",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "HEAD",
+                ],
+                signal,
+                false,
+            );
+            if (patch === "") throw new Error("Repair produced no changes.");
+            return patch;
+        },
         prepare: async (id, base, signal) => {
             if (!/^[a-zA-Z0-9_-]+$/.test(id))
                 throw new Error("Invalid report id.");

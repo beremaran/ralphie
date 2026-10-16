@@ -68,6 +68,11 @@ export type ReportTracker = {
     }) => Promise<string>;
 };
 export type ReportWorkspace = {
+    /** Stage and read the full candidate patch, including new and deleted files. */
+    readonly reviewDiff: (
+        directory: string,
+        signal: AbortSignal,
+    ) => Promise<string>;
     readonly assertUncommitted: (
         directory: string,
         signal: AbortSignal,

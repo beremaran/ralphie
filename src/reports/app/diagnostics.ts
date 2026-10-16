@@ -69,6 +69,73 @@ const selectedRecord = (
     };
 };
 
+/** Bound serialized evidence without dropping JSON escaping or returning invalid JSON. */
+const boundedSnapshot = (
+    value: unknown,
+    limit: number,
+): { readonly value: unknown; readonly truncated: boolean } => {
+    const serialized = JSON.stringify(value) ?? "null";
+    if (serialized.length <= limit) return { value, truncated: false };
+    let low = 0;
+    let high = Math.min(limit, serialized.length);
+    while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        const length = JSON.stringify({
+            truncated: true,
+            preview: serialized.slice(0, middle),
+        }).length;
+        if (length <= limit) low = middle;
+        else high = middle - 1;
+    }
+    return {
+        value: { truncated: true, preview: serialized.slice(0, low) },
+        truncated: true,
+    };
+};
+const readSelected = (
+    line: string,
+    issue: number | undefined,
+    transcripts: boolean,
+): unknown | undefined => {
+    try {
+        return selectedRecord(JSON.parse(line), issue, transcripts);
+    } catch {
+        return undefined;
+    }
+};
+const recentEvents = (
+    input: {
+        readonly text: string;
+        readonly issue?: number;
+        readonly includeTranscripts: boolean;
+    },
+    available: number,
+) => {
+    const lines = input.text.split("\n");
+    const events: unknown[] = [];
+    let size = 0;
+    let truncated = false;
+    for (let index = lines.length - 1; index >= 0; index--) {
+        const selected = readSelected(
+            lines[index]!,
+            input.issue,
+            input.includeTranscripts,
+        );
+        if (selected === undefined) continue;
+        const snapshot = boundedSnapshot(sanitize(selected), 12000);
+        const length =
+            JSON.stringify(snapshot.value).length + Number(events.length > 0);
+        if (events.length === 2000 || size + length > available) {
+            truncated = true;
+            break;
+        }
+        events.push(snapshot.value);
+        size += length;
+        truncated ||= snapshot.truncated;
+    }
+    return { events: events.reverse(), truncated };
+};
+
 export const collectDiagnostics = (input: {
     readonly version: string;
     readonly commit: string;
@@ -80,47 +147,30 @@ export const collectDiagnostics = (input: {
     readonly assignments?: DiagnosticBundle["assignments"];
     readonly text: string;
 }): DiagnosticBundle => {
-    const lines = input.text.split("\n").filter(Boolean);
-    const events: unknown[] = [];
-    let bytes = 0;
-    let truncated = false;
-    for (const line of lines.slice(-2000).reverse()) {
-        let parsed: unknown;
-        try {
-            parsed = JSON.parse(line);
-        } catch {
-            continue;
-        }
-        const selected = selectedRecord(
-            parsed,
-            input.issue,
-            input.includeTranscripts,
-        );
-        if (selected === undefined) continue;
-        const safe = JSON.stringify(sanitize(selected)).slice(0, 12000);
-        if (bytes + safe.length > 35000) {
-            truncated = true;
-            break;
-        }
-        try {
-            events.push(JSON.parse(safe));
-        } catch {
-            events.push({ truncatedRecord: safe });
-        }
-        bytes += safe.length;
-    }
-    return sanitize({
+    const summary = boundedSnapshot(sanitize(input.summary), 6000);
+    const assignments = sanitize(
+        input.assignments,
+    ) as DiagnosticBundle["assignments"];
+    const assignmentsTooLarge = JSON.stringify(assignments ?? {}).length > 4000;
+    const bundle: DiagnosticBundle = {
         version: input.version,
         commit: input.commit,
         repository: input.repository,
         runId: input.runId,
         ...(input.issue === undefined ? {} : { issue: input.issue }),
         includeTranscripts: input.includeTranscripts,
-        summary: input.summary,
-        ...(input.assignments === undefined
+        summary: summary.value,
+        ...(assignments === undefined || assignmentsTooLarge
             ? {}
-            : { assignments: input.assignments }),
-        events: events.reverse(),
-        truncated: truncated || lines.length > 2000,
-    }) as DiagnosticBundle;
+            : { assignments }),
+        events: [],
+        truncated: summary.truncated || assignmentsTooLarge,
+    };
+    const safe = sanitize(bundle) as DiagnosticBundle;
+    const recent = recentEvents(input, 40000 - JSON.stringify(safe).length);
+    return {
+        ...safe,
+        events: recent.events,
+        truncated: safe.truncated || recent.truncated,
+    };
 };

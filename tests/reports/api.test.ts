@@ -32,6 +32,7 @@ const setup = () => {
         },
         workspace: {
             assertUncommitted: async () => {},
+            reviewDiff: async () => "patch",
             prepare: async () => {
                 throw new Error("not used");
             },

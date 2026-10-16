@@ -1,3 +1,4 @@
+import { nodeReviewEvidenceFiles } from "./issues/adapters/review-evidence-file-system.ts";
 import { makeGitWorkingTreeService } from "./git/adapters/working-tree.ts";
 import { makeProblemReports } from "./reports/app/reports.ts";
 import { makeRepairSession } from "./reports/app/repair-session.ts";
@@ -1212,7 +1213,8 @@ const runServerCommand = async (
             return makeRepairSession(
                 runtime.harness,
                 (name) => (name === "opencode" ? "yolo" : "safe"),
-                repairWorkspace.assertUncommitted,
+                repairWorkspace.reviewDiff,
+                nodeReviewEvidenceFiles,
             )(request);
         },
     });

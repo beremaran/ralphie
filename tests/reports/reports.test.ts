@@ -51,6 +51,7 @@ const make = (failure = "") => {
     };
     const workspace: ReportWorkspace = {
         assertUncommitted: async () => {},
+        reviewDiff: async () => "patch",
         prepare: async () => {
             calls.push("clone");
             return { directory: "/managed/source", branch: "report-1" };
@@ -283,4 +284,92 @@ test("submitted prompt evidence is opt-in and redacted like other transcript con
     );
     expect(included).toContain("Fix parsing");
     expect(included).not.toContain("hunter2");
+});
+test("issue-scoped diagnostics retain evidence before unrelated session traffic", () => {
+    const failure = {
+        stage: "implementation",
+        status: "failed",
+        issue: { number: 4 },
+        message: "Selected issue failed",
+    };
+    const other = Array.from({ length: 2001 }, () => ({
+        type: "session_event",
+        issue: 5,
+        event: { type: "assistant_text", text: "unrelated" },
+    }));
+    const result = collectDiagnostics({
+        version: "1",
+        commit: "sha",
+        repository: "owner/repo",
+        runId: "one",
+        issue: 4,
+        includeTranscripts: false,
+        summary: {},
+        text: [failure, ...other]
+            .map((record) => JSON.stringify(record))
+            .join("\n"),
+    });
+    expect(result.events).toEqual([
+        {
+            stage: "implementation",
+            status: "failed",
+            issue: 4,
+            message: "Selected issue failed",
+        },
+    ]);
+    expect(result.truncated).toBe(false);
+});
+test("default reports retain progress before more than 2000 excluded transcript records", () => {
+    const progress = {
+        stage: "implementation",
+        status: "failed",
+        message: "Failure before transcript",
+    };
+    const transcript = Array.from({ length: 2001 }, () => ({
+        type: "session_event",
+        issue: 4,
+        event: { type: "assistant_text", text: "private source" },
+    }));
+    const result = collectDiagnostics({
+        version: "1",
+        commit: "sha",
+        repository: "owner/repo",
+        runId: "one",
+        includeTranscripts: false,
+        summary: {},
+        text: [progress, ...transcript]
+            .map((record) => JSON.stringify(record))
+            .join("\n"),
+    });
+    expect(result.events).toEqual([progress]);
+    expect(JSON.stringify(result)).not.toContain("private source");
+});
+test("the complete bundle stays within budget when run summaries or assignments are oversized", () => {
+    const result = collectDiagnostics({
+        version: "1",
+        commit: "sha",
+        repository: "owner/repo",
+        runId: "one",
+        includeTranscripts: false,
+        summary: {
+            status: "complete",
+            progress: {
+                outcomes: Array.from({ length: 2000 }, (_, index) => ({
+                    issueNumber: index + 1,
+                    kind: "completed",
+                })),
+            },
+        },
+        assignments: {
+            implementer: { harness: "claude", model: '"\\'.repeat(30000) },
+        },
+        text: JSON.stringify({
+            stage: "run",
+            status: "failed",
+            message: "Latest failure",
+        }),
+    });
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(40000);
+    expect(result.truncated).toBe(true);
+    expect(result.events.at(-1)).toMatchObject({ message: "Latest failure" });
 });
