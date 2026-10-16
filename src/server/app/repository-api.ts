@@ -238,13 +238,17 @@ const untrackRepository = async (
     return new Response(null, { status: 204 });
 };
 
-const queuePreview = async (
+type ResolvedSettings = Awaited<
+    ReturnType<typeof resolveEditorSettings>
+>["settings"];
+
+/** The repository's resolved settings, or the `422` that says why they do not resolve. */
+const resolveRepositorySettings = async (
     repository: string,
     input: RepositoryApiDependencies,
-): Promise<Response> => {
-    let settings;
+): Promise<ResolvedSettings | Response> => {
     try {
-        settings = (await resolveEditorSettings(input, repository)).settings;
+        return (await resolveEditorSettings(input, repository)).settings;
     } catch (error) {
         return Response.json(
             {
@@ -262,6 +266,27 @@ const queuePreview = async (
             { status: 422 },
         );
     }
+};
+
+/** The scheduling caps a run of the repository reads now. Makes no GitHub calls. */
+const schedulingLimits = async (
+    repository: string,
+    input: RepositoryApiDependencies,
+): Promise<Response> => {
+    const settings = await resolveRepositorySettings(repository, input);
+    if (settings instanceof Response) return settings;
+    return Response.json({
+        concurrency: settings.concurrency,
+        maxIssuesInFlight: settings.maxIssuesInFlight,
+    });
+};
+
+const queuePreview = async (
+    repository: string,
+    input: RepositoryApiDependencies,
+): Promise<Response> => {
+    const settings = await resolveRepositorySettings(repository, input);
+    if (settings instanceof Response) return settings;
     const filters = intakeFilters(settings);
     const discovered = await input.issues.listOpen(repository, filters);
     const issues = await Promise.all(
@@ -306,15 +331,16 @@ const repositoryRequest = async (
             "Use GET or POST for repositories.",
         );
     }
-    const match = /^\/api\/repositories\/([^/]+)\/([^/]+)(\/queue)?$/.exec(
-        path,
-    );
+    const match =
+        /^\/api\/repositories\/([^/]+)\/([^/]+)(\/queue|\/limits)?$/.exec(path);
     if (match === null) return undefined;
     const repository = parseRepositorySlug(
         `${decodeURIComponent(match[1]!)}/${decodeURIComponent(match[2]!)}`,
     ).slug;
-    if (match[3] !== undefined && request.method === "GET")
+    if (match[3] === "/queue" && request.method === "GET")
         return queuePreview(repository, input);
+    if (match[3] === "/limits" && request.method === "GET")
+        return schedulingLimits(repository, input);
     if (match[3] === undefined && request.method === "DELETE")
         return untrackRepository(repository, input);
     return undefined;

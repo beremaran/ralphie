@@ -1,7 +1,8 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { useLiveRun, useOpenRun, useRunReplay } from "../live/hooks.ts";
+import { useRunReplay } from "../live/hooks.ts";
 import type { RunProjection } from "../projection/run.ts";
 import { RunOverview } from "../run/run-overview.tsx";
+import { RunTab as LiveRunTab } from "../run/run-tab.tsx";
 import { TranscriptPane } from "../transcript/transcript-pane.tsx";
 
 const Placeholder = ({ children }: { children: string }) => (
@@ -39,17 +40,13 @@ export const HomePage = () => (
     </section>
 );
 
-/** The repository's live or interrupted run, streamed; the start panel arrives in a later slice. */
-export const RunTab = () => {
-    const { owner = "", repo = "" } = useParams({ strict: false });
-    const open = useOpenRun(`${owner}/${repo}`);
-    const run = useLiveRun(open?.runId);
-    if (open === undefined)
-        return <Placeholder>No run is active for this repository.</Placeholder>;
-    if (run === undefined)
-        return <Placeholder>Connecting to the run...</Placeholder>;
-    return <RunWithIssue run={run} live={open} />;
-};
+const transcriptFor = (run: RunProjection, issue: number | undefined) =>
+    issue === undefined ? undefined : (
+        <TranscriptPane run={run} issue={issue} />
+    );
+
+/** The repository's live or interrupted run with the selected issue's transcript, or the start panel. */
+export const RunTab = () => <LiveRunTab renderDetail={transcriptFor} />;
 
 export { HistoryTab } from "../history/history-tab.tsx";
 
