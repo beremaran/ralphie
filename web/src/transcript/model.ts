@@ -93,8 +93,9 @@ export const progressLabel = (issue: IssueView): string | undefined => {
 };
 
 /**
- * Where the hand-off comment lives. Records carry no comment URL, so this is
- * the issue's thread, on the pull request's host when one is known.
+ * Where the hand-off comment lives: the exact comment when its publish record
+ * reported one, else the issue's thread, on the pull request's host when one
+ * is known.
  */
 export const handOffCommentUrl = (
     run: RunProjection,
@@ -106,7 +107,10 @@ export const handOffCommentUrl = (
         issue.pullRequest === undefined
             ? "https://github.com"
             : new URL(issue.pullRequest.url).origin;
-    return `${origin}/${run.repository}/issues/${issue.number}`;
+    const thread = `${origin}/${run.repository}/issues/${issue.number}`;
+    return issue.handOff.commentId === undefined
+        ? thread
+        : `${thread}#issuecomment-${issue.handOff.commentId}`;
 };
 
 export type SettingsRow = {

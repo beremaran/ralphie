@@ -77,6 +77,8 @@ export type GitHubHandOffInput = {
 
 export type GitHubHandOffResult = {
     readonly comment: "created" | "updated" | "unchanged";
+    /** The posted comment's id, so callers can link it exactly. */
+    readonly commentId: number;
 };
 
 export type GitHubHandOffService = {
