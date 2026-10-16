@@ -148,6 +148,23 @@ const validate = <Schema extends z.ZodType>(
     });
 };
 
+/** Shared per-file shape and migration diagnostics for CLI and editor. */
+export const validateConfigLayer = (
+    content: unknown,
+    kind: "config" | "repository",
+    source: string,
+): ConfigMapping => {
+    const mapping = documentMapping(content, source);
+    validate(
+        kind === "config" ? configFileSchema : repositoryFileSchema,
+        mapping,
+        source,
+        [],
+        kind === "config" ? configFileHints : repositoryFileHints,
+    );
+    return mapping;
+};
+
 const resolveRepository = async (
     argument: RepositoryArgument,
     githubLogin: () => Promise<string>,
@@ -249,13 +266,7 @@ export const loadSettings = async (
     const overrides = input.overrides.map((text) =>
         parseSetOverride(text, reader.parseValue),
     );
-    validate(
-        configFileSchema,
-        global.mapping,
-        global.path,
-        [],
-        configFileHints,
-    );
+    validateConfigLayer(global.mapping, "config", global.path);
     const repository = await resolveRepository(
         input.repository,
         input.githubLogin,
@@ -271,13 +282,7 @@ export const loadSettings = async (
     if (local === undefined) {
         throw missingConfiguration(repositoryPath, true);
     }
-    validate(
-        repositoryFileSchema,
-        local.mapping,
-        local.path,
-        [],
-        repositoryFileHints,
-    );
+    validateConfigLayer(local.mapping, "repository", local.path);
     const layered = mergeMappings(
         resolvePaths(global.mapping, configDirectory, homeDirectory),
         resolvePaths(local.mapping, dirname(repositoryPath), homeDirectory),

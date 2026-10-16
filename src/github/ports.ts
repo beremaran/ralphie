@@ -163,3 +163,7 @@ export type GitHubDeliveryLookupService = {
         branch: string,
     ) => Promise<GitHubDeliveryPullRequest | undefined>;
 };
+/** Resolve the canonical owner/repository spelling without mutating GitHub. */
+export type GitHubRepositoryService = {
+    readonly resolve: (repository: string) => Promise<string>;
+};

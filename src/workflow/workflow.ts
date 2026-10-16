@@ -1,6 +1,6 @@
 import type { GitHubDeliveryPullRequest } from "../github/ports.ts";
 import { HandOffReason } from "../issues/domain/decisions.ts";
-import { createNativeDependencyResolver } from "../issues/app/native-dependencies.ts";
+import { readNativeBlockers } from "../issues/app/native-dependencies.ts";
 import type { SessionLimits } from "../agent/sessions.ts";
 import type { RoleAssignments } from "../harness/app/roles.ts";
 import {
@@ -1259,40 +1259,17 @@ export const workflow = async (
             if (promoted.length > 0) await refreshQueue();
         };
 
-        const nativeDependencies = createNativeDependencyResolver(
-            githubIssueRelationships,
-            () => checkCancellation(signal),
-        );
-
         const blockerReason = async (
             issue: GitHubIssue,
-        ): Promise<string | undefined> => {
-            try {
-                const blockers = await githubIssueRelationships.listBlockedBy(
+        ): Promise<string | undefined> =>
+            (
+                await readNativeBlockers(
+                    githubIssueRelationships,
                     repo,
-                    issue.number,
-                );
-                checkCancellation(signal);
-                const unreadable = blockers.filter(
-                    (blocker) =>
-                        blocker.state !== "open" && blocker.state !== "closed",
-                );
-                if (unreadable.length > 0)
-                    return `Cannot determine native blocker states: ${unreadable.map((blocker) => blocker.url).join(", ")}.`;
-                const open = await nativeDependencies.openLeaves(blockers);
-                if (open.length === 0) return undefined;
-                const names = open.map((blocker) =>
-                    blocker.url ===
-                    `https://github.com/${repo}/issues/${blocker.number}`
-                        ? `#${blocker.number}`
-                        : blocker.url,
-                );
-                return `Blocked by open ${open.length === 1 ? "issue" : "issues"} ${names.join(", ")}.`;
-            } catch (error) {
-                checkCancellation(signal);
-                return `Cannot read native blockers for #${issue.number}: ${errorMessage(error)}`;
-            }
-        };
+                    issue,
+                    () => checkCancellation(signal),
+                )
+            ).reason;
 
         const reconsiderBlockedIssues = async (): Promise<void> => {
             for (const { issue, blockedReason } of queue.snapshot().pending) {
