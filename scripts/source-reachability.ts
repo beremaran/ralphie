@@ -70,6 +70,7 @@ export type SourceReachabilityModule = {
 export type SourceReachabilityReport = {
     readonly roots: {
         readonly production: string;
+        readonly web: string;
         readonly build: string;
     };
     readonly modules: readonly SourceReachabilityModule[];
@@ -94,8 +95,11 @@ const resolveRelativeSource = (
     from: string,
     specifier: string,
 ): string | undefined => {
-    if (!isRelativeSpecifier(specifier)) return undefined;
-    const raw = resolve(dirname(from), specifier);
+    if (!isRelativeSpecifier(specifier) && !specifier.startsWith("@/"))
+        return undefined;
+    const raw = specifier.startsWith("@/")
+        ? resolve(root, "web/src", specifier.slice(2))
+        : resolve(dirname(from), specifier);
     const candidates = [
         raw,
         `${raw}.ts`,
@@ -233,7 +237,7 @@ const parseModule = (
         sourceText,
         ts.ScriptTarget.Latest,
         true,
-        ts.ScriptKind.TS,
+        path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
     );
     const exports = new Map<string, ExportRecord["kind"]>();
     const mappings: ExportMapping[] = [];
@@ -410,11 +414,17 @@ const addReachability = (
 
 const sourceFiles = async (root: string): Promise<readonly string[]> => {
     const files: string[] = [];
-    for await (const file of new Bun.Glob("src/**/*.ts").scan({
-        cwd: root,
-        absolute: true,
-    })) {
-        files.push(resolve(file));
+    for (const pattern of [
+        "src/**/*.ts",
+        "web/src/**/*.ts",
+        "web/src/**/*.tsx",
+    ]) {
+        for await (const file of new Bun.Glob(pattern).scan({
+            cwd: root,
+            absolute: true,
+        })) {
+            files.push(resolve(file));
+        }
     }
     return files.sort();
 };
@@ -436,8 +446,14 @@ export const analyzeSourceReachability = async (
 ): Promise<SourceReachabilityReport> => {
     const root = resolve(repositoryRoot);
     const productionRoot = resolve(root, "index.ts");
+    const webRoot = resolve(root, "web/src/main.tsx");
     const buildRoot = resolve(root, "scripts/build.ts");
-    const files = [productionRoot, buildRoot, ...(await sourceFiles(root))];
+    const files = [
+        productionRoot,
+        webRoot,
+        buildRoot,
+        ...(await sourceFiles(root)),
+    ];
     const parsedByPath = new Map<string, ParsedModule>();
     const unresolved: string[] = [];
     for (const path of files) {
@@ -461,6 +477,7 @@ export const analyzeSourceReachability = async (
         readonly mode: "production-value" | "production-type" | "build";
     }> = [
         { path: productionRootPath, mode: "production-value" },
+        { path: relativePath(root, webRoot), mode: "production-value" },
         { path: buildRootPath, mode: "build" },
     ];
     while (queue.length > 0) {
@@ -561,7 +578,9 @@ export const analyzeSourceReachability = async (
     }
 
     const modules = [...parsedByPath.entries()]
-        .filter(([path]) => path.startsWith("src/"))
+        .filter(
+            ([path]) => path.startsWith("src/") || path.startsWith("web/src/"),
+        )
         .map(([path, module]) => {
             const state = reachability.get(path) as Reachability;
             const usageByName = exportUsage.get(path) ?? new Map();
@@ -598,6 +617,7 @@ export const analyzeSourceReachability = async (
     return {
         roots: {
             production: productionRootPath,
+            web: relativePath(root, webRoot),
             build: buildRootPath,
         },
         modules,

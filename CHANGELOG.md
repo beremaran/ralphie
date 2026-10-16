@@ -10,6 +10,7 @@ All notable changes to Ralphie are documented here. The project follows
 - Each run uses its own `<workspace>/<run-id>/` directory with one clone and
   isolated issue worktrees, removed as issues finish. Cleanup deletes only the
   current run's directory; other runs and run history are preserved.
+- Add the React browser app toolchain, split UI asset build and `dev:web` watch command.
 
 - Inline PR review findings preserve their diff side, so findings on deleted
   lines attach to the old (`LEFT`) side instead of the new (`RIGHT`) side.

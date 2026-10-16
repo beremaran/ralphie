@@ -57,6 +57,12 @@
     "@biomejs/biome": "^2.5.10",
     "@types/bun": "latest",
     "@types/proper-lockfile": "^4.1.4",
+    "@types/react": "19",
+    "@types/react-dom": "19",
+    "bun-plugin-tailwind": "0.1.2",
+    "react": "19",
+    "react-dom": "19",
+    "tailwindcss": "4",
     "typescript": "^5"
   },
   "dependencies": {
@@ -80,7 +86,8 @@
     "smoke:live": "bun run scripts/live-smoke.ts",
     "schema:generate": "bun run scripts/schema-generate.ts",
     "skills:sync": "bun run scripts/skills-sync.ts",
-    "test": "bun test tests",
-    "typecheck": "bunx tsc --noEmit"
+    "test": "bun test tests web/tests",
+    "typecheck": "bunx tsc --noEmit && bunx tsc --project web/tsconfig.json && bunx tsc --project web/tsconfig.test.json",
+    "dev:web": "bun run scripts/build.ts --watch-web"
   }
 }
