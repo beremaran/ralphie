@@ -38,7 +38,7 @@ export const RunBannerView = ({
     return (
         <p
             role="status"
-            className={`rounded border px-3 py-2 ${banner.kind === "stalled" || banner.kind === "interrupted" ? "border-red-300 bg-red-50" : "border-yellow-300 bg-yellow-50"}`}
+            className={`rounded border px-3 py-2 ${banner.kind === "stalled" || banner.kind === "interrupted" ? "border-destructive/40 bg-destructive/10" : "border-amber-500/40 bg-amber-500/10"}`}
         >
             {bannerText(banner)}
         </p>
@@ -114,7 +114,7 @@ export const RunSummary = ({
             {counts !== "" && <span>{counts}</span>}
             {cap !== undefined && (
                 <span
-                    className="text-neutral-500"
+                    className="text-muted-foreground"
                     title="The run's concurrency, held under the global maxIssuesInFlight."
                 >{`Concurrency cap ${cap}`}</span>
             )}
@@ -158,7 +158,10 @@ export const RunScreen = ({
     detail,
     report,
 }: RunScreenProps) => (
-    <section aria-label="Run" className="flex flex-col gap-4 p-8">
+    <section
+        aria-label="Run"
+        className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-4"
+    >
         <div className="flex flex-wrap items-center justify-between gap-4">
             <RunSummary
                 run={run}
@@ -177,20 +180,24 @@ export const RunScreen = ({
             )}
         </div>
         {!readOnly && commandError !== undefined && (
-            <p role="alert" className="text-red-700">
+            <p role="alert" className="text-destructive">
                 {commandError}
             </p>
         )}
         {report}
         <RunBannerView run={run} {...(live === undefined ? {} : { live })} />
-        <div className="grid gap-6 md:grid-cols-[minmax(16rem,1fr)_2fr]">
-            <IssueTree
-                run={run}
-                nodes={blockerTree(run)}
-                {...(selectedIssue === undefined ? {} : { selectedIssue })}
-                {...(onSelectIssue === undefined ? {} : { onSelectIssue })}
-            />
-            {detail !== undefined && <div className="min-w-0">{detail}</div>}
+        <div className="grid min-h-0 flex-1 gap-4 md:grid-cols-[minmax(16rem,24rem)_minmax(0,1fr)]">
+            <div className="min-h-0 overflow-y-auto rounded-md border p-2">
+                <IssueTree
+                    run={run}
+                    nodes={blockerTree(run)}
+                    {...(selectedIssue === undefined ? {} : { selectedIssue })}
+                    {...(onSelectIssue === undefined ? {} : { onSelectIssue })}
+                />
+            </div>
+            {detail !== undefined && (
+                <div className="min-h-0 min-w-0">{detail}</div>
+            )}
         </div>
     </section>
 );

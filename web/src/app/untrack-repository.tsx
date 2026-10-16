@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -58,8 +59,10 @@ const UntrackDialog = ({
 /** The repository header's title, its Untrack button and the in-UI confirmation. */
 export const RepositoryTitle = ({
     repository,
+    children,
 }: {
     readonly repository: string;
+    readonly children?: ReactNode;
 }) => {
     const [confirming, setConfirming] = useState(false);
     const queryClient = useQueryClient();
@@ -81,11 +84,12 @@ export const RepositoryTitle = ({
     };
     return (
         <div>
-            <div className="flex items-start justify-between gap-4">
-                <h1 className="text-2xl font-semibold">{repository}</h1>
+            <div className="flex flex-wrap items-center gap-4">
+                <h1 className="py-3 font-semibold">{repository}</h1>
+                {children}
                 <button
                     type="button"
-                    className={CONTROL_CLASS}
+                    className={`${CONTROL_CLASS} ml-auto`}
                     onClick={() => setConfirming(true)}
                 >
                     Untrack

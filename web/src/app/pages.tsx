@@ -1,8 +1,7 @@
 import { ReportProblem } from "../reports/reports.tsx";
-import { Link, useParams } from "@tanstack/react-router";
-import type { RunView } from "../../../src/server/ports.ts";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useRunReplay } from "../live/hooks.ts";
-import type { RunProjection } from "../projection/run.ts";
+import { defaultIssueNumber, type RunProjection } from "../projection/run.ts";
 import { RunScreen } from "../run/run-screen.tsx";
 import { RunTab as LiveRunTab } from "../run/run-tab.tsx";
 import { TranscriptPane } from "../transcript/transcript-pane.tsx";
@@ -12,39 +11,38 @@ const Placeholder = ({ children }: { children: string }) => (
 );
 
 /** The run beside the transcript of the issue `/issues/$n` selects, when one is. */
-const RunWithIssue = ({
-    run,
-    live,
-}: {
-    run: RunProjection;
-    live?: RunView;
-}) => {
-    const { n, runId } = useParams({ strict: false });
-    const reportId = live?.runId ?? runId ?? run.runId;
-    const overview =
-        live === undefined ? (
-            <RunScreen
-                run={run}
-                report={
-                    reportId === undefined ? undefined : (
-                        <ReportProblem
-                            runId={reportId}
-                            {...(n === undefined ? {} : { issue: Number(n) })}
-                        />
-                    )
-                }
-                readOnly
-                {...(n === undefined ? {} : { selectedIssue: Number(n) })}
-            />
-        ) : (
-            <RunScreen run={run} live={live} />
-        );
-    if (n === undefined) return overview;
+const RunWithIssue = ({ run }: { run: RunProjection }) => {
+    const {
+        owner = "",
+        repo = "",
+        n,
+        runId = "",
+    } = useParams({ strict: false });
+    const navigate = useNavigate();
+    const issue = n === undefined ? defaultIssueNumber(run) : Number(n);
     return (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-            {overview}
-            <TranscriptPane run={run} issue={Number(n)} />
-        </div>
+        <RunScreen
+            run={run}
+            readOnly
+            report={
+                <ReportProblem
+                    runId={runId}
+                    {...(issue === undefined ? {} : { issue })}
+                />
+            }
+            {...(issue === undefined ? {} : { selectedIssue: issue })}
+            onSelectIssue={(number) =>
+                void navigate({
+                    to: "/repos/$owner/$repo/history/$runId/issues/$n",
+                    params: { owner, repo, runId, n: String(number) },
+                })
+            }
+            detail={
+                issue === undefined ? undefined : (
+                    <TranscriptPane run={run} issue={issue} />
+                )
+            }
+        />
     );
 };
 
