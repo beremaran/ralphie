@@ -5,6 +5,20 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+### Fixed
+
+- History replay keeps the selectable blocker tree beside the transcript,
+  and live runs select a working issue automatically until one is chosen.
+- Restore the approved compact dark workspace: a fixed repository rail, inline
+  repository tabs, bounded queue preview and independently scrolling issue and
+  transcript panes.
+
+- Starting a run, Pause/Resume/Stop/End, history deletion and repository
+  untracking send the JSON content type required by the local server guard,
+  including requests without bodies.
+- Refreshing or directly opening a repository, history or settings route loads
+  the browser bundle and styles from the server root.
+
 ## [1.1.0] - 2026-10-17
 
 ### Added

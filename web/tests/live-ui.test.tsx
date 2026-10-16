@@ -120,8 +120,10 @@ test("the Run tab streams the open run's records into its issue tree", async () 
     expect(within(run).getByRole("status").textContent).toContain(
         "stall started for #12",
     );
-    expect(within(run).getByText(/#10 Add the widget API/)).toBeTruthy();
-    expect(within(run).getByText(/#12 Unclear request/)).toBeTruthy();
+    const tree = within(within(run).getByRole("tree", { name: "Issues" }));
+    expect(tree.getByText(/#10 Add the widget API/)).toBeTruthy();
+    expect(tree.getByText(/#12 Unclear request/)).toBeTruthy();
+    expect(within(run).getByRole("region", { name: /Issue #/ })).toBeTruthy();
 });
 
 test("a past run replays from its paged events", async () => {

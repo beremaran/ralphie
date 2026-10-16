@@ -52,6 +52,8 @@ const buildWeb = async (): Promise<void> => {
             "./web/src/settings/yaml.worker.ts",
         ],
         target: "browser",
+        // History routes must load assets from the server root on refresh.
+        publicPath: "/",
         outdir: "./dist/ui",
         splitting: true,
         plugins: [tailwind],

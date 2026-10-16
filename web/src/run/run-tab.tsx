@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import type { RunView } from "../../../src/server/ports.ts";
 import { controlRun, schedulingLimitsQuery } from "../api/runs.ts";
 import { useLiveRun, useOpenRun } from "../live/hooks.ts";
-import type { RunProjection } from "../projection/run.ts";
+import { defaultIssueNumber, type RunProjection } from "../projection/run.ts";
 import {
     effectiveCap,
     type RunControlCommand,
@@ -43,7 +43,12 @@ export const LiveRunScreen = ({
         mutationFn: (name: RunControlCommand) => controlRun(open.runId, name),
     });
     if (run === undefined)
-        return <p className="p-8 text-neutral-500">Connecting to the run...</p>;
+        return (
+            <p className="p-8 text-muted-foreground">
+                Connecting to the run...
+            </p>
+        );
+    const issue = selectedIssue ?? defaultIssueNumber(run);
     return (
         <RunScreen
             run={run}
@@ -66,9 +71,9 @@ export const LiveRunScreen = ({
                 ? { commandError: command.error.message }
                 : {})}
             onCommand={(name) => command.mutate(name)}
-            {...(selectedIssue === undefined ? {} : { selectedIssue })}
+            {...(issue === undefined ? {} : { selectedIssue: issue })}
             {...(onSelectIssue === undefined ? {} : { onSelectIssue })}
-            detail={renderDetail?.(run, selectedIssue)}
+            detail={renderDetail?.(run, issue)}
         />
     );
 };

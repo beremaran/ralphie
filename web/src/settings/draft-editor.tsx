@@ -377,9 +377,9 @@ const ReviewDialog = ({
                     key={index}
                     className={
                         line.kind === "added"
-                            ? "text-green-700"
+                            ? "text-emerald-300"
                             : line.kind === "removed"
-                              ? "text-red-700 line-through"
+                              ? "text-destructive line-through"
                               : undefined
                     }
                 >
