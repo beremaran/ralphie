@@ -3,10 +3,22 @@ import type { Octokit } from "octokit";
 import { makeGitHubPullRequestService } from "../../src/github/adapters/pull-requests.ts";
 import { withDisclaimer } from "../../src/issues/domain/hand-off.ts";
 
-const harness = (draft = false, previous: ReadonlyArray<unknown> = []) => {
+const harness = (
+    draft = false,
+    previous: ReadonlyArray<unknown> = [],
+    contained = true,
+) => {
     const calls: Array<{ operation: string; input: unknown }> = [];
     const client = {
         rest: {
+            repos: {
+                compareCommitsWithBasehead: async (input: unknown) => {
+                    calls.push({ operation: "compare", input });
+                    return {
+                        data: { status: contained ? "ahead" : "diverged" },
+                    };
+                },
+            },
             pulls: {
                 list: async (input: unknown) => {
                     calls.push({ operation: "list", input });
@@ -27,7 +39,14 @@ const harness = (draft = false, previous: ReadonlyArray<unknown> = []) => {
                 },
                 get: async (input: unknown) => {
                     calls.push({ operation: "get", input });
-                    return { data: { draft } };
+                    return {
+                        data: {
+                            draft,
+                            merged: previous.length > 0,
+                            merge_commit_sha: "merged",
+                            base: { ref: "develop" },
+                        },
+                    };
                 },
             },
         },
@@ -158,4 +177,43 @@ test("finds a delivery pull request by exact owner branch and re-reads its merge
             per_page: 1,
         },
     });
+});
+
+test("an earlier merged PR cannot close its issue without base containment", async () => {
+    const { service } = harness(
+        false,
+        [
+            {
+                number: 12,
+                html_url: pr.url,
+                node_id: pr.nodeId,
+                state: "closed",
+                merged_at: "2026-10-01",
+                draft: false,
+                head: { sha: "abc" },
+            },
+        ],
+        false,
+    );
+    await expect(
+        service.lookupByBranch("owner/repo", "ralphie/issue-42"),
+    ).rejects.toThrow("not confirmed");
+});
+
+test("prior merge confirmation uses the configured base after external PR retargeting", async () => {
+    const { service, calls } = harness(false, [
+        {
+            number: 12,
+            html_url: pr.url,
+            node_id: pr.nodeId,
+            state: "closed",
+            merged_at: "2026-10-01",
+            draft: false,
+            head: { sha: "abc" },
+        },
+    ]);
+    await service.lookupByBranch("owner/repo", "ralphie/issue-42", "release");
+    expect(
+        calls.find((call) => call.operation === "compare")?.input,
+    ).toMatchObject({ basehead: "merged...release" });
 });

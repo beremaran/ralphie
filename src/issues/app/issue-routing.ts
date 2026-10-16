@@ -1,3 +1,4 @@
+import { GitHubDeliveryError } from "../../github/ports.ts";
 import { type ProgressReporterService } from "../../progress/ports.ts";
 import { RalphieError } from "../../shared/error.ts";
 import {
@@ -99,6 +100,16 @@ export const makeIssueExecutorService = (
         context: IssueExecutionContext,
         error: RalphieError,
     ): IssueExecutionOutcome | undefined => {
+        if (
+            error instanceof GitHubDeliveryError &&
+            context.signal?.aborted !== true
+        ) {
+            return {
+                kind: IssueExecutionOutcomeKind.Deferred,
+                reason: error.message,
+                cause: "transient",
+            };
+        }
         const failure = haltingFailure(error);
         if (failure === undefined || context.signal?.aborted === true) {
             return undefined;

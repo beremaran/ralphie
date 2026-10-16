@@ -7,6 +7,12 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- `merge: auto` waits for required checks, repairs failing checks within the
+  review-round budget, and verifies base merges before non-force delivery.
+  Approved PRs are squash-merged (or merge-committed when squash is disabled),
+  with native auto-merge or human fallback for policy refusals. Issues close
+  only after the merged commit is confirmed in the base.
+
 - Reconcile earlier delivery PRs before scheduling: ready PRs await merge,
   merged PRs close issues, and drafts or closed unmerged PRs hand off. Human
   merge policy hands proven no-change resolutions off as `already_resolved`.
@@ -23,7 +29,7 @@ All notable changes to Ralphie are documented here. The project follows
   with one combined COMMENT review per round and separate non-force fix pushes.
   All delivery commits carry `Ralphie-Run` trailers. Approved PRs become ready
   for review and are reported as `awaiting-merge`; issues remain open and
-  dependents queued. Both `merge: human` and, temporarily, `auto` stop here.
+  dependents queued. `merge: human` stops here; `auto` continues through checks and merge.
   Direct delivery pushes to the configured branch are removed.
 - Run-state version 16 persists awaiting-merge outcomes with PR number, URL,
   commit SHA and review count. Summary counts include `awaiting-merge`.
