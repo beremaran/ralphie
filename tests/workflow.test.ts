@@ -140,6 +140,8 @@ const testRuntime = (
         },
     };
     const repository: GitRepositoryService = {
+        createWorktree: async () => {},
+        removeWorktree: async () => {},
         verifyInstalled: async () => {
             calls.push("verifyGitInstalled");
             if (options.gitFailure) throw options.gitFailure;
@@ -420,6 +422,58 @@ const baseOptions = {
 } as const;
 
 describe("workflow", () => {
+    test("isolates each run and executes issues in disposable worktrees", async () => {
+        const calls: string[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        const runtime = testRuntime(calls, [], { executionContexts: contexts });
+        const worktrees: string[] = [];
+        const removed: string[] = [];
+        const isolatedRuntime = {
+            ...runtime,
+            gitRepository: {
+                ...runtime.gitRepository,
+                createWorktree: async (_clone: string, path: string) => {
+                    worktrees.push(path);
+                },
+                removeWorktree: async (_clone: string, path: string) => {
+                    removed.push(path);
+                },
+            },
+        };
+        await workflow(baseOptions, isolatedRuntime);
+        expect(calls).toContain("removeWorkspace:/tmp/ralphie/test-run");
+        expect(worktrees).toEqual(["/tmp/ralphie/test-run/issues/42"]);
+        expect(contexts[0]?.repositoryPath).toBe(
+            "/tmp/ralphie/test-run/issues/42",
+        );
+        expect(removed).toEqual(worktrees);
+    });
+
+    test("retains the issue worktree when an environmental fault defers it", async () => {
+        const runtime = testRuntime([], [], {
+            outcomes: [
+                {
+                    kind: IssueExecutionOutcomeKind.Deferred,
+                    reason: "quota exhausted",
+                    cause: "transient",
+                },
+            ],
+        });
+        const removed: string[] = [];
+        await expect(
+            workflow(baseOptions, {
+                ...runtime,
+                gitRepository: {
+                    ...runtime.gitRepository,
+                    removeWorktree: async (_clone, path) => {
+                        removed.push(path);
+                    },
+                },
+            }),
+        ).rejects.toThrow("Run halted");
+        expect(removed).toEqual([]);
+    });
+
     test("executes an issue, persists completion, releases the agent, and cleans up", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
@@ -493,16 +547,16 @@ describe("workflow", () => {
         });
         expect(states.at(-1)?.queue.completedIssueNumbers).toEqual([42]);
         expect(calls).toEqual([
-            "removeWorkspace:/tmp/ralphie",
-            "prepareWorkspace:/tmp/ralphie",
+            "removeWorkspace:/tmp/ralphie/test-run",
+            "prepareWorkspace:/tmp/ralphie/test-run",
             "initializeGitHub",
             "verifyGitInstalled",
-            "prepareRepository:owner/repo:develop:/tmp/ralphie",
+            "prepareRepository:owner/repo:develop:/tmp/ralphie/test-run",
             "listIssues:owner/repo:bug:created:asc",
             "refreshIssue:42",
-            "executeIssue:42:/tmp/ralphie/repo:develop:codex",
+            "executeIssue:42:/tmp/ralphie/test-run/issues/42:develop:codex",
             "closeIssue:42",
-            "removeWorkspace:/tmp/ralphie",
+            "removeWorkspace:/tmp/ralphie/test-run",
         ]);
         expect(events.some(({ stage }) => stage === "issue-execution")).toBe(
             true,
@@ -1320,7 +1374,7 @@ describe("workflow", () => {
                 }),
             ),
         ).rejects.toThrow("cleanup failed");
-        expect(calls).toEqual(["removeWorkspace:/tmp/ralphie"]);
+        expect(calls).toEqual(["removeWorkspace:/tmp/ralphie/test-run"]);
     });
 
     test("stops when preflight authentication fails", async () => {
@@ -1336,30 +1390,33 @@ describe("workflow", () => {
             ),
         ).rejects.toThrow("not logged in");
         expect(calls).toEqual([
-            "removeWorkspace:/tmp/ralphie",
-            "prepareWorkspace:/tmp/ralphie",
+            "removeWorkspace:/tmp/ralphie/test-run",
+            "prepareWorkspace:/tmp/ralphie/test-run",
             "initializeGitHub",
         ]);
     });
 
     test.each([
-        ["github", ["prepareWorkspace:/tmp/ralphie", "initializeGitHub"]],
+        [
+            "github",
+            ["prepareWorkspace:/tmp/ralphie/test-run", "initializeGitHub"],
+        ],
         [
             "repository",
             [
-                "prepareWorkspace:/tmp/ralphie",
+                "prepareWorkspace:/tmp/ralphie/test-run",
                 "initializeGitHub",
                 "verifyGitInstalled",
-                "prepareRepository:owner/repo:develop:/tmp/ralphie",
+                "prepareRepository:owner/repo:develop:/tmp/ralphie/test-run",
             ],
         ],
         [
             "issues",
             [
-                "prepareWorkspace:/tmp/ralphie",
+                "prepareWorkspace:/tmp/ralphie/test-run",
                 "initializeGitHub",
                 "verifyGitInstalled",
-                "prepareRepository:owner/repo:develop:/tmp/ralphie",
+                "prepareRepository:owner/repo:develop:/tmp/ralphie/test-run",
                 "listIssues:owner/repo:bug:created:asc",
             ],
         ],
@@ -1382,11 +1439,13 @@ describe("workflow", () => {
                 ),
             ).rejects.toThrow("Run cancelled");
             expect(calls).toEqual([
-                "removeWorkspace:/tmp/ralphie",
+                "removeWorkspace:/tmp/ralphie/test-run",
                 ...expectedCalls,
             ]);
             expect(
-                calls.filter((call) => call === "removeWorkspace:/tmp/ralphie"),
+                calls.filter(
+                    (call) => call === "removeWorkspace:/tmp/ralphie/test-run",
+                ),
             ).toHaveLength(1);
             expect(states).toHaveLength(0);
         },
@@ -1412,9 +1471,11 @@ describe("workflow", () => {
         ).rejects.toThrow("Run cancelled");
         expect(
             calls.filter((call) => call.startsWith("executeIssue:")),
-        ).toEqual(["executeIssue:42:/tmp/ralphie/repo:develop:claude"]);
+        ).toEqual([
+            "executeIssue:42:/tmp/ralphie/test-run/issues/42:develop:claude",
+        ]);
         expect(calls).not.toContain(
-            "executeIssue:51:/tmp/ralphie/repo:develop:claude",
+            "executeIssue:51:/tmp/ralphie/test-run/issues/51:develop:claude",
         );
         expect(states.at(-1)?.status).toBe(RunStateStatus.Active);
         expect(
@@ -1436,7 +1497,9 @@ describe("workflow", () => {
         expect(states.at(-1)?.activeIssue?.issueNumber).toBe(42);
         expect(calls).toContain("restoreCheckout");
         expect(
-            calls.filter((call) => call === "removeWorkspace:/tmp/ralphie"),
+            calls.filter(
+                (call) => call === "removeWorkspace:/tmp/ralphie/test-run",
+            ),
         ).toHaveLength(1);
     });
 
@@ -2304,7 +2367,7 @@ describe("workflow AFK triage", () => {
         expect(input.replaceLabels).toEqual(Object.values(stateLabels));
         expectCallOrder(calls, [
             "promote:50",
-            "executeIssue:50:/tmp/ralphie/repo:develop:claude",
+            "executeIssue:50:/tmp/ralphie/test-run/issues/50:develop:claude",
             "closeIssue:50",
         ]);
         expect(summary.counts.completed).toBe(1);

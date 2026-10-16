@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
+import * as ts from "typescript";
 import { dirname, join, relative, resolve } from "node:path";
 
 const SRC = resolve(import.meta.dir, "..", "src");
@@ -206,3 +207,127 @@ describe("hexagonal boundaries", () => {
         expect(found).toEqual([]);
     });
 });
+const WEB = resolve(import.meta.dir, "..", "web");
+
+const webSources = async (): Promise<readonly string[]> =>
+    (await readdir(WEB, { recursive: true }))
+        .filter((entry) => /\.tsx?$/.test(entry))
+        .map((entry) => join(WEB, entry));
+
+describe("browser boundaries", () => {
+    test("browser code uses browser dependencies and only server port or domain types", async () => {
+        const found: string[] = [];
+        for (const file of await webSources()) {
+            const text = await readFile(file, "utf8");
+            const source = ts.createSourceFile(
+                file,
+                text,
+                ts.ScriptTarget.Latest,
+                true,
+                file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+            );
+            const check = (node: ts.Node): void => {
+                const edge = browserImport(node);
+                if (edge !== undefined && forbiddenBrowserImport(file, edge)) {
+                    found.push(`${relative(WEB, file)} -> ${edge.specifier}`);
+                }
+                ts.forEachChild(node, check);
+            };
+            check(source);
+        }
+        expect(found).toEqual([]);
+    });
+
+    test("server code never imports the browser tree", async () => {
+        const found: string[] = [];
+        for (const file of await sourceFiles()) {
+            for (const specifier of await importSpecifiers(file)) {
+                if (resolve(dirname(file), specifier).startsWith(`${WEB}/`)) {
+                    found.push(`${relativePath(file)} -> ${specifier}`);
+                }
+            }
+        }
+        expect(found).toEqual([]);
+    });
+
+    test("network access stays in api and projection has deterministic inputs", async () => {
+        const found: string[] = [];
+        for (const file of await webSources()) {
+            const path = relative(WEB, file);
+            const source = await readFile(file, "utf8");
+            if (
+                !path.startsWith("src/api/") &&
+                /\b(?:fetch\s*\(|EventSource\b)/.test(source)
+            )
+                found.push(path);
+            if (
+                path.startsWith("src/projection/") &&
+                /\b(?:Date\.now\s*\(|new\s+Date\s*\(\s*\)|Math\.random\s*\()/.test(
+                    source,
+                )
+            )
+                found.push(path);
+        }
+        expect(found).toEqual([]);
+    });
+});
+
+type BrowserImport = { specifier: string; typeOnly: boolean };
+
+const browserImport = (node: ts.Node): BrowserImport | undefined => {
+    if (
+        (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+        node.moduleSpecifier !== undefined &&
+        ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+        const typeOnly = ts.isImportDeclaration(node)
+            ? node.importClause?.isTypeOnly === true
+            : node.isTypeOnly;
+        return { specifier: node.moduleSpecifier.text, typeOnly };
+    }
+    if (
+        ts.isImportTypeNode(node) &&
+        ts.isLiteralTypeNode(node.argument) &&
+        ts.isStringLiteral(node.argument.literal)
+    ) {
+        return { specifier: node.argument.literal.text, typeOnly: true };
+    }
+    return callImport(node);
+};
+
+const callImport = (node: ts.Node): BrowserImport | undefined => {
+    if (!ts.isCallExpression(node)) return undefined;
+    if (
+        node.expression.kind !== ts.SyntaxKind.ImportKeyword &&
+        node.expression.getText() !== "require"
+    )
+        return undefined;
+    const argument = node.arguments[0];
+    if (argument === undefined || !ts.isStringLiteral(argument))
+        return undefined;
+    return { specifier: argument.text, typeOnly: false };
+};
+
+const forbiddenBrowserImport = (file: string, edge: BrowserImport): boolean => {
+    const name = edge.specifier;
+    if (relative(WEB, file).startsWith("tests/") && name === "bun:test")
+        return false;
+    if (
+        /^(?:node:|bun(?::|$)|openai(?:\/|$)|proper-lockfile(?:\/|$)|(?:@octokit\/|octokit(?:\/|$))|@(?:anthropic-ai|openai|opencode-ai|earendil-works|mariozechner)\/)/.test(
+            name,
+        )
+    )
+        return true;
+    const target = name.startsWith("@/")
+        ? resolve(WEB, "src", name.slice(2))
+        : resolve(dirname(file), name);
+    if (!target.startsWith(`${SRC}/`)) return false;
+    return (
+        !edge.typeOnly ||
+        !(
+            target.endsWith("/ports.ts") ||
+            target.endsWith("/domain.ts") ||
+            target.includes("/domain/")
+        )
+    );
+};

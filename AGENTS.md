@@ -30,6 +30,8 @@ Flow: `index.ts` → `src/cli.ts` / `src/command.ts` / `src/options.ts` (inbound
 
 `src/` is split into bounded contexts (`agent`, `config`, `harness`, `github`, `git`, `issues`, `progress`, `run`, `process`, `workspace`, `workflow`) plus `shared/`. Each context has a `ports.ts` contract and an `adapters/` folder. The `issues` context also has `domain/` and `app/`; the routing, implementation, verification, artifacts, and recovery logic is in `issues/app/`.
 
+`web/` holds the React browser app with its own DOM-only TypeScript configuration. Browser/server boundary rules live in `tests/architecture.test.ts`; see `docs/architecture.md` when changing shared types or browser I/O, and `docs/development.md` for the UI build and watch loop.
+
 `tests/architecture.test.ts` enforces these rules, so violations fail the suite:
 
 - Contexts may import another context's `ports.ts`, domain modules, and pure `app/` helpers (no I/O, no process/vendor imports), never its `adapters/`. Only `runtime.ts` and `command.ts` instantiate adapters.

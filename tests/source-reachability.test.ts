@@ -26,6 +26,7 @@ describe("source reachability audit", () => {
         expect(first.roots).toEqual({
             production: "index.ts",
             build: "scripts/build.ts",
+            web: "web/src/main.tsx",
         });
     });
 
@@ -69,4 +70,8 @@ describe("source reachability audit", () => {
             ),
         ).toMatchObject({ classification: "orphaned" });
     });
+});
+test("the browser entry is audited as production code", async () => {
+    const report = await analyzeSourceReachability(repositoryRoot);
+    expect(moduleFor(report, "web/src/main.tsx").productionValue).toBe(true);
 });
