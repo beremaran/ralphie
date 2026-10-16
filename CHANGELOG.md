@@ -13,6 +13,9 @@ All notable changes to Ralphie are documented here. The project follows
   and report when each changed key applies. Tracking resolves GitHub casing;
   untracking keeps run history and GitHub unchanged. Pin `yaml` to `2.9.1`.
 
+- Include built browser assets in the npm package and verify packed UI delivery
+  through `bunx` in the package check and CI.
+
 - Add `ralphie run` with a guarded local browser server, per-launch authentication,
   static UI delivery, `--open`, `--host` and `--port`.
 
