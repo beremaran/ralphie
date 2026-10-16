@@ -448,9 +448,14 @@ export const makeRunManager = (deps: RunManagerDependencies) => {
         return views;
     };
 
+    /** One run's saved state, read without migrating it. */
+    const saved = (repository: string, runId: string): Promise<SavedRunState> =>
+        deps.history.read(repository, runId);
+
     return {
         list,
         listAll,
+        saved,
         locate,
         detail,
         start,

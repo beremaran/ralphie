@@ -1,5 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
-import type { RunEventsPage } from "../../../src/server/ports.ts";
+import type {
+    RunEventsPage,
+    RunsListResponse,
+} from "../../../src/server/ports.ts";
 import type { IndexedRecord } from "../projection/records.ts";
 import { requestJson } from "./client.ts";
 
@@ -29,6 +32,25 @@ export const readRunEvents = async (
         if (page.next <= from) return events;
         from = page.next;
     }
+};
+
+/** A repository's runs, newest first; finished ones carry their summary. Owned by TanStack Query. */
+export const runListQuery = (repository: string) =>
+    queryOptions({
+        queryKey: runKeys.list(repository),
+        queryFn: async () =>
+            (
+                await requestJson<RunsListResponse>(
+                    `/api/runs?repository=${encodeURIComponent(repository)}`,
+                )
+            ).runs,
+    });
+
+/** Deletes a finished run's history; the server refuses active and interrupted runs. */
+export const deleteRun = async (runId: string): Promise<void> => {
+    await requestJson<void>(`/api/runs/${encodeURIComponent(runId)}`, {
+        method: "DELETE",
+    });
 };
 
 /** A finished run's records for replay. Owned by TanStack Query. */
