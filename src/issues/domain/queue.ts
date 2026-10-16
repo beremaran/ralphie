@@ -31,15 +31,26 @@ export type IssueQueue = {
     };
 };
 
+/** Progress a queue had made before an interruption, restored on resume. */
+export type RestoredQueueProgress = {
+    readonly processedCount: number;
+    readonly completedIssueNumbers: ReadonlyArray<number>;
+};
+
 export const createIssueQueue = (
     initialIssues: ReadonlyArray<QueuedIssue>,
+    restored?: RestoredQueueProgress,
 ): IssueQueue => {
     const pending: QueuedIssue[] = [];
     const known = new Set<number>();
     const completed = new Set<number>();
     /** Discovery order: a deferred issue returns to this position. */
     const sequence = new Map<number, number>();
-    let processed = 0;
+    let processed = restored?.processedCount ?? 0;
+    for (const issueNumber of restored?.completedIssueNumbers ?? []) {
+        known.add(issueNumber);
+        completed.add(issueNumber);
+    }
 
     const refresh = (issues: ReadonlyArray<QueuedIssue>): number => {
         let added = 0;

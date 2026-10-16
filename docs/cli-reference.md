@@ -19,6 +19,11 @@ headlessly and exits; it takes the [run-history
 lock](operations-and-recovery.md#run-history-lock), so a second drain (or a
 running server) fails instead of running alongside it.
 
+An interrupted run blocks `drain` until it is resumed: `drain` fails, exit `1`,
+and names the run. Add `--resume` to continue that run from its saved state
+(see [Interruption and recovery](operations-and-recovery.md#interruption-and-recovery)).
+Without an interrupted run, `--resume` fails.
+
 `[owner/]repository` is required by `drain`. It accepts an `owner/name` slug, a GitHub
 HTTPS/SSH clone URL, or a bare repository name whose owner is the
 authenticated `gh` login (see
@@ -92,14 +97,15 @@ These options remain on the command line:
 | `--config <dir>` | `$XDG_CONFIG_HOME/ralphie`, else `~/.config/ralphie` | Directory holding `config.yaml` and `repos/`. A missing `config.yaml` is an error. |
 | `--set <path=value>` | none | Override one setting of the repository's effective settings for this run; repeatable, never written to a file. The path is dotted with no `repos."owner/repo".` prefix, a key containing a dot or slash is double-quoted, and the value is YAML. It reaches global-only, overridable and repository-only keys; a removed key fails as it would in a file. Applied after `config.yaml` and the repository's file. Relative paths resolve against the current directory. |
 | `--output <mode>` | `default` | Output mode: `default` writes only the lifecycle lines to stderr; `json` writes the persisted event-log records as JSON Lines on stdout and nothing to stderr. |
+| `--resume` | off | `drain` only. Continue the repository's interrupted run under its own run id, with the issues, worktrees, sessions and settings it saved. Fails when no run is interrupted. |
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | The queue drained. Hand-offs count as success. |
-| `1` | Failure, including an untracked repository or a held run-history lock. |
-| `130` | Interrupted by Ctrl-C or SIGTERM. |
+| `1` | Failure, including an untracked repository, a held run-history lock, or an interrupted run without `--resume`. |
+| `130` | Interrupted by Ctrl-C or SIGTERM. The run stays resumable. |
 
 A limit, outage, expired login, unknown model or unreadable checkout does not
 exit the run: it stalls until it clears. See

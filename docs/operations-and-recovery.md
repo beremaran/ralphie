@@ -197,13 +197,16 @@ diagnostic directory. Failed preservation, restoration or verification leaves
 the issue failed; it never starts decomposition or publishes a successful hand-off.
 
 `state.json` is versioned, schema-validated, and atomically replaced. It
-contains the repository/branch, the role assignments
-(harness, model, effort),
-pending and completed queue numbers, processed count, outcomes, active
-issue/stage, checkout invariant, and update time. State is saved before the
-queue starts, when an issue becomes active, after each issue outcome, after
-queue refreshes, and at final completion. State is written for observability
-only: Ralphie never loads a previous run's state.
+contains the run id, repository and branch, the role assignments (harness,
+model, effort), the run-scoped settings (intake, hand-off labels and triage),
+pending and completed queue numbers, processed count, outcomes, the issue
+settings each start ran with, the checkout invariant, and the update time.
+Each issue in flight also has its step (`stage`), its issue base (`checkpoint`),
+its worktree's HEAD at the last save (`worktreeHead`) and its latest harness
+session ids per role. State is saved before the queue starts, at each step
+transition, as soon as a session id is known, after each issue outcome, after
+queue refreshes, and at final completion. Ralphie loads a previous run's state
+only to resume an interrupted run (see [Interruption and recovery](#interruption-and-recovery)).
 
 ## Failure, cancellation, and exit status
 
@@ -212,10 +215,13 @@ stateDiagram-v2
     [*] --> Active: start
     Active --> Active: persist issue/queue progress
     Active --> Complete: queue empty
-    Active --> Stopped: error (saved as active)
-    Active --> Stopped: AbortSignal
+    Active --> Interrupted: error, Ctrl-C or SIGTERM
+    Interrupted --> Active: drain --resume
+    Interrupted --> Complete: End (server) or refused resume
+    Active --> Complete: End (server)
     Complete --> Cleaned: workspace removed after success
-    Stopped --> Retained: keep state/artifacts
+    Interrupted --> Retained: keep state, worktrees and sessions
+    Complete --> Retained: keep state/artifacts
     Cleaned --> [*]
     Retained --> [*]
 ```
@@ -227,12 +233,20 @@ stateDiagram-v2
   or expired login, an unknown or unavailable model, or a session that cannot
   read the checkout. [Stalls](#stalls) describes how it clears. The process does
   not exit for it.
-- End (Ctrl-C, SIGTERM, or the run's End control) is checked before
+- Ctrl-C or SIGTERM interrupts the run. Sessions are cut, but each in-flight
+  issue keeps its worktree and its harness sessions, and GitHub is not changed
+  for it. Ralphie saves the run as `interrupted`, skips cleanup, and exits
+  `130`. A git or GitHub mutation that had already started finishes first. The
+  run resumes with `drain --resume`.
+- End (the run's End control, which the local server drives) is checked before
   long-running boundaries and passed to the running sessions, which are cut.
   Each in-flight issue ends `interrupted`, keeps its worktree, and nothing on
-  GitHub changes for it. Ralphie restores the clean issue checkpoint, saves
-  state with `runOutcome` `ended`, skips cleanup, and exits `130`. A git or
-  GitHub mutation that had already started finishes first.
+  GitHub changes for it. Ralphie saves state with `runOutcome` `ended` and
+  status `complete`, skips cleanup, and exits `130`. An ended run is final: it
+  cannot be resumed.
+- Any other failure that stops the run before its final state leaves the run
+  `interrupted` as well, with its worktrees and sessions saved, so it resumes
+  the same way. The process exits `1`.
 - Successful completion persists `complete`, then removes that run's workspace
   (after protected-path checks). Cleanup is skipped when the run drains with
   issue failures, fails, or is cancelled, so state and diagnostics remain
@@ -315,6 +329,11 @@ Each run records how it ended in `state.json` as `runOutcome`:
 Run state version `17` is the first to carry `runOutcome`, `stopRequested`
 and the `interrupted` issue outcome. Version `16` state is not migrated.
 
+Run state version `19` replaces the single `activeIssue` with `inFlight`, one
+record per issue in flight, adds the `interrupted` status, `runSettings`, and
+the `ended` outcome's `reason` for a run that cannot resume. Version `18` state
+is not migrated: a run saved by it is ended at startup with a notice.
+
 Run state version `18` adds `issueSettings`: one entry per issue start, in
 start order, with the issue-scoped settings that issue ran with as resolved
 values (see [Configuration](configuration.md#when-a-change-applies)). The event
@@ -377,49 +396,91 @@ published atomically before the exact checkpoint is restored and verified.
 
 ## Interruption and recovery
 
-There is no resume command. When a run fails or is interrupted:
+An interrupted run (Ctrl-C, SIGTERM, or any failure that stops it before its
+final state) is saved as `interrupted`. It keeps its run id, its workspace (the
+clone and each in-flight issue's worktree), the harness sessions of its
+in-flight issues, and its queue. Nothing is restored or discarded.
 
-1. the process exits non-zero (see
-   [exit status](#failure-cancellation-and-exit-status));
-2. run history keeps `state.json`, `events.jsonl`, and per-issue artifacts
-   for diagnosis, and the workspace keeps the checkout;
-3. issues that were not closed remain open and are selected again on the next
-   run; and
-4. the next run uses a separate workspace, prepares a fresh checkout, and
-   re-evaluates every matching open issue from scratch.
+### Resuming
 
-A hard crash (a killed process, a power loss) in the middle of the review gate
-is the one case that leaves the retained checkout unclean: Ralphie creates
-delivery commits while review is in progress, so HEAD may sit at a
-candidate commit. Verified candidates are pushed and retained on the delivery
-branch and draft PR. The next run uses its own workspace; existing remote
-delivery branches are refused rather than overwritten. Inspect the PR and
-retained diagnostics before starting another run. Ordinary failures and cancellation restore the
-checkpoint first.
+```bash
+ralphie drain owner/repo --resume
+```
 
-Because each run starts clean, recovery is a new run rather than a continuation:
-completed issues are already closed and no longer selected, while interrupted
-issues repeat implementation and review. Inspect the retained
-`state.json` and artifacts before deleting them if the failure needs
-investigation.
+- **An interrupted run blocks a plain drain.** `ralphie drain owner/repo`
+  fails, exit `1`, and names the run until it is resumed. Resuming is never
+  automatic. Another process cannot start a new run in the meantime: the
+  interrupted run is the repository's active run, is never pruned, and holds its
+  issues.
+- **`--resume` continues that run** under its own run id, and its own
+  workspace. It fails when the repository has no interrupted run.
+- **Startup settles unfinished runs first**, while the run-history lock is held.
+  A run still `active` belongs to a process that died, so it counts as
+  interrupted. A run that cannot resume is ended with a notice naming the reason:
+  one saved by another state version (state is never migrated), one whose saved
+  state cannot be read, or one whose branch no longer matches the one it
+  started on. When several remain, the newest is kept and the others are ended as
+  superseded.
+
+### What resume re-reads and what it trusts
+
+Saved state is trusted only for what Ralphie alone knows: the run, its queue,
+each issue's step, its checkpoint, its harness session ids, and the settings it
+ran with. Everything external is re-read live:
+
+- Each in-flight issue is refreshed. A closed issue, or one that lost a required
+  label, leaves the run: its worktree is removed and the draft pull request is
+  left alone. A delivery pull request merged or closed since the save takes the
+  same path as an earlier run's pull request. An open draft pull request is this
+  run's own work, so its issue resumes instead.
+- Each in-flight issue keeps the issue-scoped settings it started with (ADR-0010).
+  The run keeps its intake, hand-off labels and triage from its first start. The
+  next issue to start diffs against the last saved start, so the changed-keys
+  event is not repeated after a resume.
+- The worktree's HEAD is compared with the one saved. A missing or mismatched
+  worktree is rebuilt at the issue's saved base, and its step restarts from that
+  checkpoint.
+- Queue admission resumes only after every saved in-flight issue has been
+  picked up. Issues that already have an outcome, or completed, are not queued
+  again.
+
+### Sessions
+
+Each session's harness id is saved as soon as its outcome is known. A resumed
+issue's first session of each role (other than a read-only one) continues the
+saved session by id. When the harness cannot resume it, the step starts a fresh
+session. Neither path uses an attempt or a review round, which the executor
+spends.
+
+### Known limits
+
+Until the write-ahead intents of ADR-0009 land, a GitHub mutation interrupted
+mid-way (a hand-off comment, a label change or an issue closure) may repeat on
+resume. A rebuilt worktree starts from the saved base, so a candidate commit
+pushed to the delivery branch but not yet recorded is re-implemented rather than
+reused. A draft pull request left by an interrupted run that no run owns is not
+adopted yet.
+
+### Crashes
+
+A hard crash (a killed process or a power loss) leaves the run `active` on disk
+with the last state saved before the crash. The next start treats it as
+interrupted, as above. Candidate commits created during review are not in the
+saved state until their step is saved, so the rebuilt worktree may be behind the
+last commit. Verified candidates pushed to the delivery branch are retained.
+Inspect the draft pull request and retained diagnostics before resuming when the
+crash happened during review.
+
+Completed issues are already closed and no longer selected. Inspect the retained
+`state.json` and artifacts before resuming or deleting them if the failure needs
+investigation. Until the local server can end an interrupted run, `drain` can
+only resume one: an interrupted run that should not continue must be resumed and
+then ended by its own failure, or its state inspected and removed by hand.
 
 Native hierarchy and dependency scheduling reads require `github.com`;
 GitHub Enterprise Server is not supported. An unavailable endpoint or missing
 read permission leaves the dependent issue blocked with an actionable error.
 See [Workflows](workflows.md#platform-support-for-native-sub-issues-and-dependencies).
-
-An ordinary issue failure never stops the queue. Ralphie restores the failed
-issue checkout, records its outcome, and continues independent work; the
-drained run exits `1` if any issue failed.
-
-A pre-commit hook or configured verification command returning non-zero is handled
-before it becomes an issue failure. Ralphie gives the bounded command output and
-staged diff to the implementer's session (resumed with `/diagnosing-bugs`, or a
-fresh fixer session when it cannot be resumed), restages its changes, and
-retries up to `limits.verificationFixes` times. Only repair exhaustion or a non-repairable
-verification fault (for example a command changing the staged tree) reaches the
-ordinary failure boundary. When the checkout has no pre-commit hook and no
-`verify` commands are configured, the gate is skipped.
 
 ## Cleanup
 

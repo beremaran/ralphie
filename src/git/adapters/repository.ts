@@ -87,6 +87,8 @@ const runGit = (
         signal === undefined ? undefined : { signal },
     );
 
+const fullShaPattern = /^[0-9a-f]{40}$/i;
+
 const requireGit = async (
     runner: CommandRunnerService,
     repositoryPath: string,
@@ -274,7 +276,9 @@ export const makeGitRepositoryService = (
                 "add",
                 "--detach",
                 path,
-                `refs/remotes/origin/${base}`,
+                fullShaPattern.test(base)
+                    ? base
+                    : `refs/remotes/origin/${base}`,
             ],
             "Failed to create the issue worktree.",
         );
@@ -286,6 +290,15 @@ export const makeGitRepositoryService = (
             ["worktree", "remove", "--force", path],
             "Failed to remove the issue worktree.",
         );
+    },
+    worktreeHead: async (path) => {
+        if (!(await pathExists(path))) return undefined;
+        const result = await runner.run(
+            "git",
+            ["-C", path, "rev-parse", "--verify", "HEAD"],
+            { trimStdout: true },
+        );
+        return result.exitCode === 0 ? result.stdout.trim() : undefined;
     },
     verifyInstalled: async () => {
         await requireSuccess(
