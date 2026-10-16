@@ -1,15 +1,43 @@
-import type { GitHubPullRequestService } from "../ports.ts";
+import type {
+    GitHubDeliveryLookupService,
+    GitHubPullRequestService,
+} from "../ports.ts";
 import { parseRepositorySlug } from "../repository.ts";
 import type { GitHubSession } from "./session.ts";
 
 export const makeGitHubPullRequestService = (
     session: GitHubSession,
-): GitHubPullRequestService => {
+): GitHubPullRequestService & GitHubDeliveryLookupService => {
     const parameters = (repository: string) => {
         const [owner, repo] = parseRepositorySlug(repository).slug.split("/");
         return { owner: owner!, repo: repo! };
     };
     return {
+        lookupByBranch: async (repository, branch) => {
+            const params = parameters(repository);
+            const response = await session.client().rest.pulls.list({
+                ...params,
+                head: `${params.owner}:${branch}`,
+                state: "all",
+                sort: "created",
+                direction: "desc",
+                per_page: 1,
+            });
+            const previous = response.data[0];
+            if (previous === undefined) return undefined;
+            return {
+                number: previous.number,
+                url: previous.html_url,
+                nodeId: previous.node_id,
+                state: previous.merged_at
+                    ? "merged"
+                    : previous.state === "closed"
+                      ? "closed"
+                      : "open",
+                draft: previous.draft ?? false,
+                headSha: previous.head.sha,
+            };
+        },
         openDraft: async (input) => {
             const response = await session.client().rest.pulls.create({
                 ...parameters(input.repository),

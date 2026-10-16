@@ -1,3 +1,4 @@
+import type { GitHubDeliveryLookupService } from "../github/ports.ts";
 import type { GitHubConnectionService } from "../github/ports.ts";
 import type { SessionLimits } from "../agent/sessions.ts";
 import type { RoleAssignments } from "../harness/app/roles.ts";
@@ -54,6 +55,7 @@ export type IssueWorkflowRuntime = {
     readonly githubHandOff: GitHubHandOffService;
     /** Posts Agent Briefs and already-implemented comments for AFK triage. */
     readonly githubTriage: GitHubTriageService;
+    readonly githubPullRequests?: GitHubDeliveryLookupService;
     /** The read-only triager; only used when `WorkflowOptions.triage` is set. */
     readonly triage: TriageService;
     readonly gitRepository: GitRepositoryService;
@@ -74,6 +76,7 @@ export type WorkflowTriageOptions = {
 
 export type WorkflowOptions = {
     readonly repo: string;
+    readonly merge?: "auto" | "human";
     readonly branch?: string;
     readonly issueFilters: IssueFilters;
     /** The harness, model and effort every role runs with. */

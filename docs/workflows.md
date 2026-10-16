@@ -164,11 +164,25 @@ flowchart TD
    outcomes and summary. Its dependents remain queued. Until automatic merging
    is implemented, `merge: auto` behaves the same way.
 10. There is no direct push to the configured branch and no issue closure for
-    PR delivery. Review exhaustion leaves the draft open and preserves diagnostics.
+    PR delivery. Review exhaustion leaves the draft open and links it from the hand-off.
+
+Before scheduling each queued issue, Ralphie looks up `ralphie/issue-<n>` on
+GitHub. An open ready PR makes the issue awaiting merge without starting a
+session or closing it for its blockers. A merged PR closes the still-open
+issue. A closed unmerged PR or an orphaned draft produces a `ready-for-human`
+hand-off linking that PR, so a later run never implements it again. Draft
+adoption is introduced separately by the resume workflow.
+
+A hand-off after a PR opens leaves it open and links the PR in place of local
+patch diagnostics. A foreign push to the delivery branch also hands off to a
+human; Ralphie never retries a push over those changes.
 
 When implementation produces no changes, a fresh read-only session must prove
 that the current checkout already resolves the issue and return concrete
-evidence. A proven resolution is completed and closed. An unresolved result is
+evidence. With `merge: auto`, Ralphie posts that evidence and closes the issue.
+With `merge: human`, it posts the evidence and hands off `ready-for-human`
+with reason `already_resolved`; no pull request opens. This policy also applies
+to triage claims that the fresh verifier confirms. An unresolved result is
 fed back to a fresh implementation session for up to
 `limits.implementationAttempts` attempts. Every other terminal failure of
 an implementation (an exhausted retry budget, a review loop that repeats the

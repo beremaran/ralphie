@@ -16,6 +16,7 @@ export enum IssueResolutionStatus {
 }
 
 export enum HandOffReason {
+    AlreadyResolved = "already_resolved",
     OutdatedPremise = "outdated_premise",
     ConflictingRequirements = "conflicting_requirements",
     MissingInformation = "missing_information",
