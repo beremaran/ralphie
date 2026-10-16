@@ -1,13 +1,22 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import type { RunControlCommand } from "../projection/run-status.ts";
 import type { RunView } from "../../../src/server/ports.ts";
 import { controlRun, schedulingLimitsQuery } from "../api/runs.ts";
 import { useLiveRun, useOpenRun } from "../live/hooks.ts";
-import { effectiveCap } from "../projection/run-status.ts";
+import type { RunProjection } from "../projection/run.ts";
+import {
+    effectiveCap,
+    type RunControlCommand,
+} from "../projection/run-status.ts";
 import { RunScreen } from "./run-screen.tsx";
 import { StartPanel } from "./start-panel.tsx";
+
+/** Renders the pane beside the issue tree from the streamed run, such as the selected issue's transcript. */
+export type RenderRunDetail = (
+    run: RunProjection,
+    selectedIssue: number | undefined,
+) => ReactNode;
 
 /**
  * A live or interrupted run on the Run screen, streamed, with working
@@ -17,12 +26,12 @@ export const LiveRunScreen = ({
     open,
     selectedIssue,
     onSelectIssue,
-    detail,
+    renderDetail,
 }: {
     readonly open: RunView;
     readonly selectedIssue?: number;
     readonly onSelectIssue?: (issue: number) => void;
-    readonly detail?: ReactNode;
+    readonly renderDetail?: RenderRunDetail;
 }) => {
     const run = useLiveRun(open.runId);
     const limits = useQuery({
@@ -50,7 +59,7 @@ export const LiveRunScreen = ({
             onCommand={(name) => command.mutate(name)}
             {...(selectedIssue === undefined ? {} : { selectedIssue })}
             {...(onSelectIssue === undefined ? {} : { onSelectIssue })}
-            detail={detail}
+            detail={renderDetail?.(run, selectedIssue)}
         />
     );
 };
@@ -66,7 +75,11 @@ const issueParam = (value: string | undefined): number | undefined => {
  * `/repos/$owner/$repo` and `/issues/$n`: the repository's live or interrupted
  * run, or the start panel when it has none. Selecting an issue opens its URL.
  */
-export const RunTab = ({ detail }: { readonly detail?: ReactNode } = {}) => {
+export const RunTab = ({
+    renderDetail,
+}: {
+    readonly renderDetail?: RenderRunDetail;
+}) => {
     const { owner = "", repo = "", n } = useParams({ strict: false });
     const navigate = useNavigate();
     const open = useOpenRun(`${owner}/${repo}`);
@@ -83,7 +96,7 @@ export const RunTab = ({ detail }: { readonly detail?: ReactNode } = {}) => {
                     params: { owner, repo, n: String(issue) },
                 })
             }
-            detail={detail}
+            {...(renderDetail === undefined ? {} : { renderDetail })}
         />
     );
 };
