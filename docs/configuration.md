@@ -86,6 +86,23 @@ for hashes, backups and conflicts.
 
 The Settings tabs of the web UI edit the same two kinds of file, at `/settings`
 (`config.yaml`) and `/repos/<owner>/<repo>/settings` (that repository's file).
+Both tabs share one draft, so switching tabs keeps unsaved edits.
+
+The Form tab has one group per top-level key, titled with that key. Each field
+shows when it applies, using the scope table above. Edits change only the key
+they touch, so comments elsewhere in the file survive a save.
+
+- `roles.default` and `roles.reviewer` are shared assignments. Each lists the
+  roles that inherit it. Every role row shows the assignment it runs on until
+  you override it, and where that comes from.
+- `harnesses.opencode.experimental` is shown only for harnesses that are not
+  verified against a live model yet, with a warning. A role on such a harness
+  is an error until the toggle is on. The error links to the toggle.
+- On a repository, `concurrency` shows the effective cap when it is above the
+  global `maxIssuesInFlight`, because the global value caps every repository.
+- If the YAML does not parse, the Form tab says so and asks you to fix it in
+  the Raw tab.
+
 The Raw tab is a YAML editor with completion and hints from the generated
 schemas. Drafts are validated shortly after you stop typing, and problems
 appear inline and in a list below the editor.
