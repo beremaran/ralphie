@@ -250,7 +250,7 @@ export const makeHarnessService = (deps: Dependencies): HarnessService => {
         };
         const emit = (event: SessionEvent): void =>
             deps.listener(event, context);
-        emit({ type: "session_started" });
+        emit({ type: "session_started", prompt: request.prompt });
         const adapter = deps.adapters[request.harness];
         const outcome =
             adapter === undefined

@@ -102,8 +102,8 @@ const ReportDialog = ({
         },
     });
     const failure = preview.error ?? send.error;
-    const locked = send.isPending || submitted !== undefined;
     const busy = send.isPending || preview.isPending;
+    const locked = busy || submitted !== undefined;
     return (
         <section
             role="dialog"
@@ -142,12 +142,14 @@ const ReportDialog = ({
                         setDraft(undefined);
                     }}
                 />{" "}
-                Include prompts and transcripts (may contain private code)
+                Include session prompts and transcripts (may contain private
+                code)
             </label>
             <p className="text-sm text-muted-foreground">
-                Common credentials and home paths are redacted automatically.
-                Check the preview before sharing. Config files and environment
-                variables are excluded.
+                Older runs may not contain submitted prompts. Common credentials
+                and home paths are redacted automatically. Check the preview
+                before sharing. Config files and environment variables are
+                excluded.
             </p>
             {submitted === undefined && (
                 <button
@@ -283,6 +285,7 @@ export const ReportProblem = ({
             </button>
             {open && (
                 <ReportDialog
+                    key={`${runId}:${issue ?? "run"}`}
                     runId={runId}
                     {...(issue === undefined ? {} : { issue })}
                     onClose={() => setOpen(false)}

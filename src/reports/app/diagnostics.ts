@@ -84,7 +84,7 @@ export const collectDiagnostics = (input: {
     const events: unknown[] = [];
     let bytes = 0;
     let truncated = false;
-    for (const line of lines.slice(-2000)) {
+    for (const line of lines.slice(-2000).reverse()) {
         let parsed: unknown;
         try {
             parsed = JSON.parse(line);
@@ -120,7 +120,7 @@ export const collectDiagnostics = (input: {
         ...(input.assignments === undefined
             ? {}
             : { assignments: input.assignments }),
-        events,
+        events: events.reverse(),
         truncated: truncated || lines.length > 2000,
     }) as DiagnosticBundle;
 };

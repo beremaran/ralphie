@@ -28,6 +28,8 @@ export type SessionEventContext = {
 /** The session began producing work. */
 type SessionStarted = {
     readonly type: "session_started";
+    /** Original submitted prompt; absent in logs recorded before problem reporting. */
+    readonly prompt?: string;
 };
 
 /** The session stopped producing work; failures arrive as `error` events. */

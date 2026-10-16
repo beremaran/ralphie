@@ -1281,7 +1281,7 @@ const runServerCommand = async (
         await waitForShutdown(input.signal);
     } finally {
         try {
-            await Promise.allSettled([runs.shutdown(), reports.shutdown()]);
+            await shutdownServerWork([runs.shutdown(), reports.shutdown()]);
         } finally {
             try {
                 await server.stop();
@@ -1290,6 +1290,15 @@ const runServerCommand = async (
             }
         }
     }
+};
+
+/** Wait for all background work before releasing the server lock, preserving errors. */
+const shutdownServerWork = async (
+    work: readonly Promise<void>[],
+): Promise<void> => {
+    const results = await Promise.allSettled(work);
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed?.status === "rejected") throw failed.reason;
 };
 
 const isLoopbackHost = (host: string): boolean =>
