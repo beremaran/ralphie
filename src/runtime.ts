@@ -91,6 +91,14 @@ import { WorkspaceLive } from "./workspace/adapters/workspace.ts";
 import { type WorkspaceService } from "./workspace/ports.ts";
 
 export type { IssueWorkflowRuntime } from "./workflow/ports.ts";
+import { makeIssueSlotPool } from "./workflow/app/issue-slots.ts";
+import type { IssueSlotPool } from "./workflow/ports.ts";
+
+/**
+ * The one issue slot pool of this process. Every run it assembles shares it,
+ * so `maxIssuesInFlight` caps issues across all runs together.
+ */
+const processIssueSlots: IssueSlotPool = makeIssueSlotPool();
 
 /** Concrete adapter assembly for one run. Only the command wiring consumes this broad shape; the workflow depends on its focused seam. */
 export type RalphieRuntime = {
@@ -127,6 +135,8 @@ export type RalphieRuntime = {
     readonly clock: Clock;
     readonly ids: IdGenerator;
     readonly workspace: WorkspaceService;
+    /** The process-wide slot pool shared by every run. */
+    readonly issueSlots: IssueSlotPool;
 };
 
 export type SkillInjectionSettings = {
@@ -292,6 +302,7 @@ export const makeLiveRuntime = ({
         clock,
         ids,
         workspace,
+        issueSlots: processIssueSlots,
     };
 };
 /** Assemble the server's read-only GitHub capabilities and config mutations. */
