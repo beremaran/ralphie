@@ -383,9 +383,21 @@ workspace before the next run removes it.
 
 ## Queue behavior
 
-Issue work is sequential. With the default `created:asc` sort, issues are
-processed oldest-first. When no branch is configured, Ralphie uses `main` when
-it exists and otherwise `master`.
+Issues run in parallel up to two caps. `concurrency` (per repository, default
+`1`) limits the issues one run has in flight, triage included. `maxIssuesInFlight`
+(global, default `4`) limits the issues in flight across every run in the
+process, through one slot pool that all runs share. Slots go first come, first
+served, and both caps are read at each scheduling decision. Lowering a cap
+stops new starts only; an issue already in flight keeps running.
+
+Eligible issues start in queue order. An issue is eligible when every native
+blocker is closed. With the default `created:asc` sort, that means oldest first.
+When an issue's pull request merges and its issue closes, its dependents become
+eligible within the same run. A dependent of an issue that is awaiting merge
+stays queued, and the run's summary records it as skipped, naming the blocker
+it waits on. The
+run ends when nothing is in flight and nothing is eligible. When no branch is
+configured, Ralphie uses `main` when it exists and otherwise `master`.
 
 For command syntax and all defaults, see the [CLI reference](cli-reference.md).
 For workspace, Git, and GitHub guardrails, see [Safety](safety.md). For

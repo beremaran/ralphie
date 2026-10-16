@@ -56,7 +56,11 @@ import {
 import type { ProgressReporterService } from "./progress/ports.ts";
 import { exitCodeForError, RalphieExitCode } from "./workflow/exit-code.ts";
 import { issueWorkflow } from "./workflow/workflow.ts";
-import type { IssueWorkflow, WorkflowOptions } from "./workflow/ports.ts";
+import type {
+    IssueWorkflow,
+    SchedulingLimits,
+    WorkflowOptions,
+} from "./workflow/ports.ts";
 import { BUILD_INFO } from "./build-info.ts";
 import { makeRunEventLog } from "./run/adapters/event-log.ts";
 import type { RunEventLog, RunLayout, RunLockStore } from "./run/ports.ts";
@@ -538,6 +542,29 @@ const workflowOptionsFor = (
     };
 };
 
+/**
+ * Re-reads `concurrency` and `maxIssuesInFlight` from the same config sources
+ * the run started with, so command-line overrides still win and an edit to a
+ * config file takes effect at the next scheduling decision.
+ */
+const liveSchedulingLimits =
+    (
+        config: ResolvedRalphieConfig,
+        options: RalphieCliOptions,
+        input: RunCommandInput,
+        factories: Required<CommandFactories>,
+    ): (() => Promise<SchedulingLimits>) =>
+    async () => {
+        const current = await resolveRalphieConfig(
+            { ...options, repo: config.repo },
+            configSourcesFor(input, factories.githubLogin),
+        );
+        return {
+            concurrency: current.settings.concurrency,
+            maxIssuesInFlight: current.settings.maxIssuesInFlight,
+        };
+    };
+
 /** Fail fast, naming the fix, when the configured harnesses cannot run. */
 const runStartupChecks = async (
     config: ResolvedRalphieConfig,
@@ -702,7 +729,15 @@ const runDrainCommand = async (
         });
         const summary = await factories.runWorkflow(
             workflowOptionsFor(config, input, runId),
-            runtime,
+            {
+                ...runtime,
+                schedulingLimits: liveSchedulingLimits(
+                    config,
+                    options,
+                    input,
+                    factories,
+                ),
+            },
         );
         process.exitCode = RalphieExitCode.Success;
         if (!config.json)
