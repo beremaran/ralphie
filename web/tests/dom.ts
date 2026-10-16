@@ -20,6 +20,10 @@ const domGlobals = {
     KeyboardEvent: window.KeyboardEvent,
     getComputedStyle: window.getComputedStyle.bind(window),
     scrollTo: window.scrollTo.bind(window),
+    // The transcript's stick-to-bottom scroller measures and animates.
+    ResizeObserver: window.ResizeObserver,
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
 };
 for (const [name, value] of Object.entries(domGlobals)) {
     Object.defineProperty(globalThis, name, {
