@@ -149,3 +149,17 @@ export type GitHubPullRequestService = {
         pullRequest: GitHubPullRequest,
     ) => Promise<void>;
 };
+
+/** Delivery state re-read from GitHub before an issue is scheduled. */
+export type GitHubDeliveryPullRequest = GitHubPullRequest & {
+    readonly state: "open" | "closed" | "merged";
+    readonly draft: boolean;
+    readonly headSha: string;
+};
+
+export type GitHubDeliveryLookupService = {
+    readonly lookupByBranch: (
+        repository: string,
+        branch: string,
+    ) => Promise<GitHubDeliveryPullRequest | undefined>;
+};

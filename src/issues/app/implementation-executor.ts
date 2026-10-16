@@ -1,3 +1,4 @@
+import { GitPushError, GitRemoteSafetyError } from "../../git/ports.ts";
 import type { GitHubPullRequestService } from "../../github/ports.ts";
 import type { GitDeliveryBranchService } from "../../git/ports.ts";
 import { ReviewRecoveryError } from "./recovery.ts";
@@ -433,6 +434,23 @@ export const makeImplementationExecutorService = (
                 haltingFailure(error) !== undefined
             ) {
                 throw error;
+            }
+            if (
+                (error instanceof GitRemoteSafetyError &&
+                    error.kind === "diverged-base") ||
+                (error instanceof GitPushError &&
+                    error.kind === "non-fast-forward")
+            ) {
+                return {
+                    kind: IssueExecutionOutcomeKind.HandOff,
+                    reason: HandOffReason.NeedsHumanJudgment,
+                    summary: "The delivery branch changed outside this run.",
+                    evidence: [error.message],
+                    questions: [
+                        "Review the delivery pull request and the external changes before continuing.",
+                    ],
+                    route: "hand-off",
+                };
             }
             return {
                 kind: IssueExecutionOutcomeKind.Failed,

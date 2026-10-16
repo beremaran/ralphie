@@ -522,6 +522,7 @@ const workflowOptionsFor = (
             ...intakeOrdering(settings.intake.sort),
         },
         verificationCommands: settings.verify,
+        merge: settings.merge,
         implementationAttempts: settings.limits.implementationAttempts,
         reviewRounds: settings.limits.reviewRounds,
         verificationFixes: settings.limits.verificationFixes,
