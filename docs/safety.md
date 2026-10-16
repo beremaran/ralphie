@@ -241,8 +241,27 @@ to 1 MiB by the HTTP adapter.
 
 The same authenticated boundary covers starting runs, pause, resume, stop, end,
 tracking or untracking repositories, saving configuration and deleting run
-history as these endpoints become available. Untracking preserves run history
-and GitHub state. Static files are confined to the built UI directory, including
+history. Untracking preserves run history and GitHub state, but is refused with
+`409` while the repository has an active or interrupted run.
+
+### Run controls over the server
+
+- **Start** (`POST /api/repositories/:owner/:repo/runs`) registers a run only after
+  its configuration and harness checks pass; a failing check refuses the start
+  with `422`. At most one run per repository is active or interrupted, so a
+  second start is `409`. Runs of different repositories share the process slot
+  pool.
+- **Pause, resume, stop and end** act on a live run as described in
+  [operations](operations-and-recovery.md#run-controls-and-outcomes). `resume` also
+  resumes an interrupted run from its saved state, and `end` also ends one for
+  good without starting a session.
+- **Delete** (`DELETE /api/runs/:id`) removes finished run history only. An active
+  or interrupted run is refused with `409`.
+- **Shutdown** interrupts every live run, saving it as `interrupted`, and waits for
+  each to settle before the server exits. It never ends a run.
+- Startup settles leftover runs with the same rules as `drain`, with a notice for
+  each, and starts none. A run stays idle until someone resumes or ends it.
+ Static files are confined to the built UI directory, including
 symlink resolution. API responses and the HTML shell use `no-store`; hashed
 assets are immutable. Content Security Policy limits sources to the server,
 allows blob workers, data-URI fonts (Monaco's icons) and inline styles for

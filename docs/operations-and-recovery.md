@@ -422,6 +422,26 @@ ralphie drain owner/repo --resume
   started on. When several remain, the newest is kept and the others are ended as
   superseded.
 
+### Server runs
+
+`ralphie run` hosts the same runs. Its startup settles unfinished runs as
+`drain` does, and lists interrupted ones without starting them. Each run is
+resumed or ended by request (`POST /api/runs/:id/resume` or `/end`). Stopping the
+server interrupts every live run, so a later start finds it interrupted.
+
+The live stream (`GET /api/stream?run=<id>`) sends server-level changes (run
+status and phase, interrupted runs, repository changes, stalls and the
+`server-stopping` notice) and the viewed run's persisted records. Each record's
+SSE `id` is its line index in `events.jsonl`. An unterminated final line is still
+being written, so it is ignored until its newline lands. `Last-Event-ID` replays
+from the log after that index, then tails it. A stall shows as a record with stage
+`stall`, and as a `stall` change for every client while it happens. The stream
+sends `: ping` every 15 seconds and `retry: 2000`, and it closes after
+`server-stopping`.
+
+Run history pages are read at `GET /api/runs/:id/events?from=<index>&limit=<n>`.
+`next` is the index to request next.
+
 ### What resume re-reads and what it trusts
 
 Saved state is trusted only for what Ralphie alone knows: the run, its queue,
@@ -465,6 +485,10 @@ it, so no published commit is rewritten. Any other commit hands the issue off
 with the draft linked, and nothing is implemented again.
 
 ### Known limits
+
+- The server does not settle or report interrupted runs of a repository that is
+  no longer tracked; they stay on disk until the repository is tracked again or
+  the history is pruned.
 
 The write-ahead intents of ADR-0009 have not landed. A GitHub mutation
 interrupted mid-way (a hand-off comment, a label change, an issue closure or a
