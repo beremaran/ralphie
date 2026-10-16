@@ -1,10 +1,19 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { render, waitFor, within, fireEvent } from "@testing-library/react";
+import {
+    cleanup,
+    fireEvent,
+    render,
+    waitFor,
+    within,
+} from "@testing-library/react";
 import { App } from "../src/app/app.tsx";
 import { createAppRouter } from "../src/app/router.tsx";
 import { repositoryList, stubApi } from "./support.ts";
+
+// Hooks registered in a shared module bind to whichever file loads it first, so each file cleans up.
+afterEach(cleanup);
 
 const renderAt = (path: string) => {
     const queryClient = new QueryClient({
@@ -107,9 +116,8 @@ test("the repository tabs switch pages and the rail marks the open repository", 
             "/repos/acme/one/history",
         ),
     );
-    expect(
-        await view.findByText("History arrives in a later slice."),
-    ).toBeTruthy();
+    // This fake serves no run list, so the History tab reports it.
+    expect(await view.findByText("Could not load run history.")).toBeTruthy();
     expect(
         tabs
             .getByRole("link", { name: "History" })

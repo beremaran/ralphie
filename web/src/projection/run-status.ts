@@ -1,0 +1,104 @@
+import type { RunView } from "../../../src/server/ports.ts";
+import type { IssueState, RunProjection } from "./run.ts";
+
+/**
+ * `POST /api/runs/:id/<command>`. Restates `RunControlCommand` from
+ * `src/run/ports.ts`, whose imports the browser build cannot type-check.
+ */
+export type RunControlCommand = "pause" | "resume" | "stop" | "end";
+
+/** Which of Pause, Resume, Stop and End the run accepts now. */
+export type EnabledControls = Readonly<Record<RunControlCommand, boolean>>;
+
+const NONE: EnabledControls = {
+    pause: false,
+    resume: false,
+    stop: false,
+    end: false,
+};
+
+/**
+ * The run-control rules (#788) as button states. Stop cannot be withdrawn, so
+ * Pause and Resume are disabled while stopping. One Resume clears whatever
+ * holds the run: a pause, a stall or an interruption.
+ */
+export const enabledControls = (
+    run: Pick<RunView, "status" | "live" | "phase"> | undefined,
+    stalled: boolean,
+): EnabledControls => {
+    if (run === undefined) return NONE;
+    if (run.status === "interrupted")
+        return { ...NONE, resume: true, end: true };
+    if (!run.live) return NONE;
+    switch (run.phase) {
+        case "running":
+            return { pause: true, resume: stalled, stop: true, end: true };
+        case "paused":
+            return { pause: false, resume: true, stop: true, end: true };
+        case "stopping":
+            return { ...NONE, end: true };
+        default:
+            return NONE;
+    }
+};
+
+/** The run header's one-word status. */
+export const runStatusLabel = (
+    run: RunProjection,
+    live?: Pick<RunView, "status" | "live" | "phase">,
+): string => {
+    if (live?.status === "interrupted") return "Interrupted";
+    if (live?.live === true) {
+        if (live.phase === "paused") return "Paused";
+        if (live.phase === "stopping") return "Stopping";
+        if (live.phase === "ended") return "Ended";
+        return Object.keys(run.stalls).length > 0 ? "Stalled" : "Running";
+    }
+    if (run.status === "succeeded") return "Finished";
+    if (run.status === "failed") return "Failed";
+    return "Unfinished";
+};
+
+const STATE_LABELS: ReadonlyArray<readonly [IssueState, string]> = [
+    ["queued", "queued"],
+    ["blocked", "blocked"],
+    ["running", "running"],
+    ["stalled", "stalled"],
+    ["completed", "delivered"],
+    ["awaiting-merge", "awaiting merge"],
+    ["hand-off", "handed off"],
+    ["failed", "failed"],
+    ["deferred", "deferred"],
+    ["skipped", "skipped"],
+    ["interrupted", "interrupted"],
+];
+
+/** The label a state badge and the header counts use. */
+export const issueStateLabel = (state: IssueState): string =>
+    STATE_LABELS.find(([candidate]) => candidate === state)?.[1] ?? state;
+
+export type IssueCount = {
+    readonly state: IssueState;
+    readonly label: string;
+    readonly count: number;
+};
+
+/** Issues per state in a fixed order; states with none are left out. */
+export const issueCounts = (run: RunProjection): IssueCount[] => {
+    const issues = Object.values(run.issues);
+    return STATE_LABELS.map(([state, label]) => ({
+        state,
+        label,
+        count: issues.filter((issue) => issue.state === state).length,
+    })).filter(({ count }) => count > 0);
+};
+
+/** `GET /api/repositories/:owner/:repo/limits`. */
+export type SchedulingLimits = {
+    readonly concurrency: number;
+    readonly maxIssuesInFlight: number;
+};
+
+/** One run's cap: its `concurrency`, held under the global `maxIssuesInFlight`. */
+export const effectiveCap = (limits: SchedulingLimits): number =>
+    Math.min(limits.concurrency, limits.maxIssuesInFlight);

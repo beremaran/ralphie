@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Outlet } from "@tanstack/react-router";
 import { ApiError } from "../api/client.ts";
 import { repositoriesQuery } from "../api/repositories.ts";
+import { StallAttention } from "../run/stall-attention.tsx";
 import { RepositoryRail } from "./repository-rail.tsx";
 import { UnauthorizedView } from "./unauthorized.tsx";
 
@@ -21,6 +22,7 @@ export const Shell = () => {
             <div className="min-w-0 flex-1">
                 <Outlet />
             </div>
+            <StallAttention />
         </div>
     );
 };
