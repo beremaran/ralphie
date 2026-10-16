@@ -62,6 +62,7 @@ import {
     VerificationCommandError,
 } from "./verification.ts";
 import type { ReviewEvidenceFiles } from "./review-evidence.ts";
+import type { DeliveryAdoption } from "./execution-model.ts";
 import {
     checkSignal,
     issueProgress,
@@ -91,6 +92,8 @@ type ReviewState = {
     nextSubject?: string;
     baseMerge?: boolean;
     pullRequest?: GitHubPullRequest;
+    /** Set for an adopted delivery branch: its head is already published. */
+    adopted?: true;
     invariant: { readonly branch: string; readonly head: string };
     readonly candidateSubjects: string[];
     /** The implementer's session, which fixes continue. */
@@ -143,8 +146,25 @@ export type CandidateReviewService = {
         checkpoint: IssueCheckpoint,
         invariant: { readonly branch: string; readonly head: string },
         fix: FixSession,
+        adoption?: DeliveryAdoption,
     ) => Promise<WorkflowExecutorResult>;
 };
+
+/** The loop's starting view: the adopted head when there is one, else the checkpoint. */
+const initialReviewState = (
+    checkpoint: IssueCheckpoint,
+    invariant: { readonly branch: string; readonly head: string },
+    fix: FixSession,
+    adoption: DeliveryAdoption | undefined,
+): ReviewState => ({
+    head: adoption?.head ?? checkpoint.sha,
+    invariant,
+    candidateSubjects: [],
+    fix,
+    ...(adoption === undefined
+        ? {}
+        : { adopted: true, pullRequest: adoption.pullRequest }),
+});
 
 /** The two-axis review gate over delivery commits. */
 export const makeCandidateReview = ({
@@ -289,14 +309,34 @@ export const makeCandidateReview = ({
         input: WorkflowExecutorInput,
         state: ReviewState,
         attempt: number,
-    ): Promise<CommitMessageDecision> =>
-        state.nextSubject !== undefined
-            ? { subject: state.nextSubject }
-            : state.candidateSubjects.length === 0
-              ? await input.artifacts.read(
-                    IssueArtifactKind.CommitMessageDecision,
-                )
-              : { subject: `Address review round ${attempt - 1}` };
+    ): Promise<CommitMessageDecision> => {
+        if (state.nextSubject !== undefined)
+            return { subject: state.nextSubject };
+        if (state.candidateSubjects.length > 0)
+            return { subject: `Address review round ${attempt - 1}` };
+        if (state.adopted === true)
+            return {
+                subject:
+                    attempt === 1
+                        ? "Repair adopted delivery branch"
+                        : `Address review round ${attempt - 1}`,
+            };
+        return await input.artifacts.read(
+            IssueArtifactKind.CommitMessageDecision,
+        );
+    };
+
+    /**
+     * An adopted head is already published, so the first attempt commits only
+     * when a verification repair staged changes on top of it.
+     */
+    const hasCandidateToPublish = async (
+        input: WorkflowExecutorInput,
+        state: ReviewState,
+    ): Promise<boolean> =>
+        state.adopted !== true ||
+        state.candidateSubjects.length > 0 ||
+        (await operations.hasStagedChanges(input.context.repositoryPath));
 
     /** Commit and publish the verified staged tree before reviewing it. */
     const commitCandidate = async (
@@ -339,7 +379,7 @@ export const makeCandidateReview = ({
             branch: context.targetBranch,
             intendedBaseSha: previousHead,
             expectedCommitSha: candidate.sha,
-            allowMissingBranch: attempt === 1,
+            allowMissingBranch: attempt === 1 && state.adopted !== true,
             ...(state.baseMerge ? { allowBaseMerge: true } : {}),
             pushMode: "non-force",
         });
@@ -521,7 +561,8 @@ export const makeCandidateReview = ({
         checkpoint: IssueCheckpoint,
     ): Promise<ReviewAttempt | WorkflowExecutorResult> => {
         const { context } = input;
-        await commitCandidate(input, checkpoint, state, attempt);
+        if (await hasCandidateToPublish(input, state))
+            await commitCandidate(input, checkpoint, state, attempt);
         const reviews = await stage(
             progress,
             input,
@@ -937,15 +978,11 @@ export const makeCandidateReview = ({
         checkpoint: IssueCheckpoint,
         invariant: { readonly branch: string; readonly head: string },
         fix: FixSession,
+        adoption?: DeliveryAdoption,
     ): Promise<WorkflowExecutorResult> => {
         const { context, artifacts } = input;
         const reviews: ReviewAttempt[] = [];
-        const state: ReviewState = {
-            head: checkpoint.sha,
-            invariant,
-            candidateSubjects: [],
-            fix,
-        };
+        const state = initialReviewState(checkpoint, invariant, fix, adoption);
         const maxRounds = reviewBudget(context);
         for (let attempt = 1; attempt <= maxRounds; attempt += 1) {
             checkSignal(context.signal);

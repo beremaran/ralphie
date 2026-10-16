@@ -2752,6 +2752,132 @@ for (const previous of ["merged", "closed", "draft"] as const) {
     });
 }
 
+describe("orphaned draft adoption (ADR-0009)", () => {
+    const draft = {
+        number: 12,
+        url: "https://github.com/owner/repo/pull/12",
+        nodeId: "PR12",
+        state: "open" as const,
+        draft: true,
+        headSha: "old",
+    };
+    const delivery = (
+        commits: Array<{ sha: string; parents: number; message: string }>,
+    ) => ({
+        head: "e".repeat(40),
+        fixedPoint: "f".repeat(40),
+        commits,
+    });
+    const ralphieRun = (sha: string) => ({
+        sha,
+        parents: 1,
+        message: "Candidate\n\nRalphie-Run: earlier-run",
+    });
+
+    test("an open draft whose commits are all Ralphie's is adopted and its head is reviewed", async () => {
+        const calls: string[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            executionContexts: contexts,
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created" };
+                },
+            },
+        });
+        const summary = await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: { lookupByBranch: async () => draft },
+            gitDeliveryBranches: {
+                prepare: async () => "unused",
+                inspect: async () =>
+                    delivery([
+                        ralphieRun("1".repeat(40)),
+                        ralphieRun("2".repeat(40)),
+                    ]),
+            },
+        });
+        expect(handOffs).toEqual([]);
+        expect(calls.some((call) => call.startsWith("executeIssue:42"))).toBe(
+            true,
+        );
+        expect(contexts[0]?.adoption).toEqual({
+            pullRequest: {
+                number: 12,
+                url: "https://github.com/owner/repo/pull/12",
+                nodeId: "PR12",
+            },
+            head: "e".repeat(40),
+            fixedPoint: "f".repeat(40),
+        });
+        expect(summary.counts[IssueExecutionOutcomeKind.Completed]).toBe(1);
+    });
+
+    test("a draft with a commit Ralphie did not write is handed off with the draft linked, unexecuted", async () => {
+        const calls: string[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            executionContexts: contexts,
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created" };
+                },
+            },
+        });
+        await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: { lookupByBranch: async () => draft },
+            gitDeliveryBranches: {
+                prepare: async () => "unused",
+                inspect: async () =>
+                    delivery([
+                        ralphieRun("1".repeat(40)),
+                        {
+                            sha: "h".repeat(40),
+                            parents: 1,
+                            message: "Hand edit",
+                        },
+                    ]),
+            },
+        });
+        expect(calls.some((call) => call.startsWith("executeIssue:"))).toBe(
+            false,
+        );
+        expect(contexts).toEqual([]);
+        expect(handOffs[0]?.label).toBe("ready-for-human");
+        expect(handOffs[0]?.body).toContain(draft.url);
+    });
+
+    test("a draft with no readable delivery branch is handed off rather than adopted", async () => {
+        const calls: string[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created" };
+                },
+            },
+        });
+        await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: { lookupByBranch: async () => draft },
+            gitDeliveryBranches: {
+                prepare: async () => "unused",
+                inspect: async () => undefined,
+            },
+        });
+        expect(calls.some((call) => call.startsWith("executeIssue:"))).toBe(
+            false,
+        );
+        expect(handOffs[0]?.body).toContain(draft.url);
+    });
+});
+
 test("human merge policy hands verified no-change resolution to a human with its evidence", async () => {
     const calls: string[] = [];
     const handOffs: GitHubHandOffInput[] = [];
@@ -3675,6 +3801,77 @@ describe("workflow interrupted runs (ADR-0009)", () => {
         expect(
             states.at(-1)?.outcomes.map(({ issueNumber }) => issueNumber),
         ).toEqual([42, 43]);
+    });
+
+    test("a resumed issue saved at hand-off finishes that hand-off and is not adopted again", async () => {
+        const saved = await interruptedState();
+        const resumed: RunState = {
+            ...saved,
+            inFlight: saved.inFlight?.map((record) =>
+                record.issueNumber === 42
+                    ? { ...record, stage: "hand-off" }
+                    : record,
+            ),
+            outcomes: [
+                {
+                    issueNumber: 42,
+                    outcome: {
+                        kind: IssueExecutionOutcomeKind.HandOff,
+                        reason: HandOffReason.ImplementationExhausted,
+                        summary: "Review budget exhausted.",
+                        evidence: ["A review requested changes."],
+                        questions: ["Finish the pull request."],
+                        route: "hand-off",
+                    },
+                },
+            ],
+        } as RunState;
+        const calls: string[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: resumed },
+            {
+                ...testRuntime(calls, [], {
+                    issueLists: [[firstIssue]],
+                    handOffService: {
+                        handOff: async (_repo, _issue, input) => {
+                            handOffs.push(input);
+                            return { comment: "created" };
+                        },
+                    },
+                }),
+                githubPullRequests: {
+                    lookupByBranch: async () => ({
+                        number: 12,
+                        url: "https://github.com/owner/repo/pull/12",
+                        nodeId: "PR12",
+                        state: "open",
+                        draft: true,
+                        headSha: "e".repeat(40),
+                    }),
+                },
+                gitDeliveryBranches: {
+                    prepare: async () => "unused",
+                    inspect: async () => ({
+                        head: "e".repeat(40),
+                        fixedPoint: "f".repeat(40),
+                        commits: [
+                            {
+                                sha: "1".repeat(40),
+                                parents: 1,
+                                message: "Candidate\n\nRalphie-Run: earlier",
+                            },
+                        ],
+                    }),
+                },
+            },
+        );
+        expect(calls.some((call) => call.startsWith("executeIssue:42"))).toBe(
+            false,
+        );
+        expect(handOffs[0]?.body).toContain(
+            "https://github.com/owner/repo/pull/12",
+        );
     });
 
     test("a resumed run does not save the same issue's settings twice", async () => {

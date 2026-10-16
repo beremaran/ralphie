@@ -183,9 +183,15 @@ flowchart TD
 Before scheduling each queued issue, Ralphie looks up `ralphie/issue-<n>` on
 GitHub. An open ready PR makes the issue awaiting merge without starting a
 session or closing it for its blockers. A merged PR closes the still-open
-issue. A closed unmerged PR or an orphaned draft produces a `ready-for-human`
-hand-off linking that PR, so a later run never implements it again. Draft
-adoption is introduced separately by the resume workflow.
+issue. A closed unmerged PR produces a `ready-for-human` hand-off linking that
+PR, so a later run never implements it again.
+
+An open draft is an orphan left by an earlier run. Ralphie adopts it when every
+commit on its delivery branch since the merge base is a base merge or carries a
+`Ralphie-Run:` trailer (ADR-0009): the branch head becomes the issue's candidate
+and goes through verification and both review axes with fresh budgets, and the
+existing draft is marked ready on approval. Any other commit, such as a
+hand-written one, hands the issue off to `ready-for-human` with the draft linked.
 
 A hand-off after a PR opens leaves it open and links the PR in place of local
 patch diagnostics. A foreign push to the delivery branch also hands off to a

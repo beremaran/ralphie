@@ -1,4 +1,9 @@
 import type { GitHubDeliveryPullRequest } from "../github/ports.ts";
+import {
+    adoptionVerdict,
+    deliveryBranchFor,
+} from "../issues/domain/delivery-adoption.ts";
+import type { DeliveryAdoption } from "../issues/app/execution-model.ts";
 import { HandOffReason } from "../issues/domain/decisions.ts";
 import { readNativeBlockers } from "../issues/app/native-dependencies.ts";
 import type { AgentSessions } from "../agent/sessions.ts";
@@ -115,6 +120,17 @@ const unreachableOutcome = (outcome: never): never => {
         message: `Unsupported issue execution outcome: ${String(outcome)}.`,
     });
 };
+
+/** How an earlier delivery pull request left an issue. */
+type DeliveryReconciliation =
+    | { readonly kind: "none" }
+    | { readonly kind: "settled" }
+    | { readonly kind: "adopt"; readonly adoption: DeliveryAdoption };
+
+const adoptionOf = (
+    delivery: DeliveryReconciliation,
+): DeliveryAdoption | undefined =>
+    delivery.kind === "adopt" ? delivery.adoption : undefined;
 
 const previousDeliveryOutcome = (
     previous: GitHubDeliveryPullRequest,
@@ -1169,6 +1185,15 @@ export const workflow = async (
     await emitRunStarted(progress, config);
 
     const inFlight = new Map<number, InFlightIssue>();
+    /** Open drafts this run adopts, by issue; set when the issue is admitted. */
+    const adoptions = new Map<number, DeliveryAdoption>();
+    const rememberAdoption = (
+        issueNumber: number,
+        adoption: DeliveryAdoption | undefined,
+    ): void => {
+        if (adoption === undefined) adoptions.delete(issueNumber);
+        else adoptions.set(issueNumber, adoption);
+    };
     // Seeded before the first save, so no in-flight issue drops out of the state.
     seedResumedIssues(resume, { inFlight, sessions, cells, settingsLog });
     /** Saves the run's state with the given status; set once the state is first written. */
@@ -1501,8 +1526,10 @@ export const workflow = async (
                     ? {}
                     : { skillsDirectory: settings.skillsDirectory }),
             });
+            const adoption = adoptions.get(issue.number);
             return {
                 issue,
+                ...(adoption === undefined ? {} : { adoption }),
                 get merge() {
                     return cell.current.merge ?? "auto";
                 },
@@ -1919,33 +1946,78 @@ export const workflow = async (
         };
 
         /**
-         * An earlier delivery pull request for the issue settles it without a
-         * new implementation. A resumed issue's own open draft is not earlier:
-         * its step resumes instead.
+         * An earlier delivery pull request for the issue. A merged, closed or
+         * ready one settles the issue without a new implementation. An open
+         * draft is adopted when its delivery branch holds only Ralphie's commits
+         * (ADR-0009), and handed off, linked, otherwise.
          */
         const reconcilePreviousDelivery = async (
             issue: GitHubIssue,
-            ownedByResumedRun: boolean,
-        ): Promise<boolean> => {
+            resumed: InFlightIssueRecord | undefined,
+        ): Promise<DeliveryReconciliation> => {
             const previous = await runtime.githubPullRequests?.lookupByBranch(
                 repo,
-                `ralphie/issue-${issue.number}`,
+                deliveryBranchFor(issue.number),
                 branch,
             );
-            const ownedDraft =
-                ownedByResumedRun &&
-                previous !== undefined &&
-                previous.state === "open" &&
-                previous.draft;
-            if (previous !== undefined && !ownedDraft) {
-                const issueContext = await prepareIssue(issue);
-                const outcome = previousDeliveryOutcome(previous);
-                await finalizeIssue(issueContext, outcome);
-                await removeWorktreeIfPresent(issue.number);
-                await reconsiderBlockedIssues();
-                return true;
+            if (previous === undefined) return { kind: "none" };
+            if (previous.state === "open" && previous.draft) {
+                const decision = await reconcileOpenDraft(
+                    issue,
+                    previous,
+                    resumed,
+                );
+                if (decision !== undefined) return decision;
             }
-            return false;
+            const issueContext = await prepareIssue(issue);
+            const outcome = previousDeliveryOutcome(previous);
+            await finalizeIssue(issueContext, outcome);
+            await removeWorktreeIfPresent(issue.number);
+            await reconsiderBlockedIssues();
+            return { kind: "settled" };
+        };
+
+        /**
+         * Adopts an open draft, or returns undefined to hand it off. A resumed
+         * issue past its executor finishes from its saved outcome instead.
+         */
+        const reconcileOpenDraft = async (
+            issue: GitHubIssue,
+            draft: GitHubDeliveryPullRequest,
+            resumed: InFlightIssueRecord | undefined,
+        ): Promise<DeliveryReconciliation | undefined> => {
+            if (resumed !== undefined && settledStages.has(resumed.stage))
+                return { kind: "none" };
+            const adoption = await adoptDraft(issue, draft);
+            return adoption === undefined
+                ? undefined
+                : { kind: "adopt", adoption };
+        };
+
+        /** The draft's delivery branch as origin holds it, when every commit is Ralphie's. */
+        const adoptDraft = async (
+            issue: GitHubIssue,
+            draft: GitHubDeliveryPullRequest,
+        ): Promise<DeliveryAdoption | undefined> => {
+            const deliveries = runtime.gitDeliveryBranches;
+            if (deliveries === undefined) return undefined;
+            const history = await gitQueued(() =>
+                deliveries.inspect(prepared.path, branch, issue.number),
+            );
+            if (
+                history === undefined ||
+                !adoptionVerdict(history.commits).adoptable
+            )
+                return undefined;
+            return {
+                pullRequest: {
+                    number: draft.number,
+                    url: draft.url,
+                    nodeId: draft.nodeId,
+                },
+                head: history.head,
+                fixedPoint: history.fixedPoint,
+            };
         };
 
         const removeFinishedWorktree = async (
@@ -2044,19 +2116,29 @@ export const workflow = async (
             issue: GitHubIssue,
             settings: IssueSettings,
             resumed: InFlightIssueRecord | undefined,
+            adoption: DeliveryAdoption | undefined,
         ): Promise<void> => {
-            if (resumed !== undefined) {
+            if (adoption === undefined && resumed !== undefined) {
                 await gitQueued(() => restoreResumedWorktree(resumed));
                 return;
             }
-            await beginIssueSettings(issue, settings);
-            await gitQueued(() =>
-                repository.createWorktree(
+            if (resumed === undefined)
+                await beginIssueSettings(issue, settings);
+            const path = layout.issueWorktreePath(issue.number);
+            await gitQueued(async () => {
+                if (
+                    adoption !== undefined &&
+                    (await repository.worktreeHead(path)) !== undefined
+                ) {
+                    // An adopted branch replaces whatever the earlier checkout held.
+                    await repository.removeWorktree(prepared.path, path);
+                }
+                await repository.createWorktree(
                     prepared.path,
-                    layout.issueWorktreePath(issue.number),
-                    branch,
-                ),
-            );
+                    path,
+                    adoption?.head ?? branch,
+                );
+            });
         };
 
         /**
@@ -2074,16 +2156,17 @@ export const workflow = async (
                 await skipIneligibleIssue(issue);
                 return;
             }
-            if (await reconcilePreviousDelivery(issue, resumed !== undefined)) {
-                return;
-            }
+            const delivery = await reconcilePreviousDelivery(issue, resumed);
+            if (delivery.kind === "settled") return;
             const epoch = completions;
             const blockedReason = await blockerReason(issue);
             if (blockedReason !== undefined) {
                 await deferBlockedIssue(issue, blockedReason, epoch);
                 return;
             }
-            await readyWorktree(issue, settings, resumed);
+            const adoption = adoptionOf(delivery);
+            rememberAdoption(issue.number, adoption);
+            await readyWorktree(issue, settings, resumed, adoption);
             const issueContext = await prepareIssue(issue, resumed);
             const executed = await executeOrSettle(issueContext, resumed);
             if (executed.kind === IssueExecutionOutcomeKind.Interrupted) {

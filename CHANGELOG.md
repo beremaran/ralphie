@@ -7,6 +7,14 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Added
 
+- Orphaned drafts are adopted (ADR-0009). An open draft on `ralphie/issue-<n>`
+  whose delivery branch holds only Ralphie's commits (base merges, or commits
+  with a `Ralphie-Run:` trailer) is adopted: its head is the candidate and
+  goes through verification and review with fresh budgets, and the draft is
+  marked ready on approval. A draft with any other commit is handed off to
+  `ready-for-human` with the draft linked, as before. This replaces the interim
+  draft hand-off, and the recovery contract in `docs/operations-and-recovery.md`
+  changes with it.
 - Interrupted runs resume from saved state (ADR-0009). Ctrl-C or SIGTERM saves
   the run as `interrupted` instead of restoring checkouts: each in-flight
   issue keeps its worktree and harness sessions, and `drain` exits `130`.
