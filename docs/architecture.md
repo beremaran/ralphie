@@ -177,3 +177,18 @@ dependencies because the browser consumes emitted assets. Tailwind v4 and the
 hand-written shadcn `radix-nova` configuration live in `web/`; complexity checks
 are disabled only for copied components under `components/ui` and
 `components/ai-elements`.
+
+## Local HTTP server
+
+The `server` context owns the browser boundary. Pure `server/app/` modules apply
+the Host, Origin and fetch-metadata guard, exchange launch tokens for cookies,
+route authenticated requests and attach response security headers. They accept
+`Request` and produce `Response` without opening a socket. API handlers are
+injected so later server features can consume other contexts through their ports.
+
+`server/adapters/http.ts` binds `Bun.serve` and resolves the built `dist/ui` assets
+relative to its module, checking both path traversal and symlink containment.
+Extensionless browser paths receive the HTML shell; unknown API paths receive a
+JSON error. Token generation and opening the system browser have separate
+adapters. The command binds the listener before acquiring the shared run-history
+lock and publishes only its token-free URL in that lock.
