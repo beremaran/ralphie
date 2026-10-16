@@ -45,10 +45,11 @@ participate in its serialization. Temporary files are removed on failure.
 
 While each session runs, Ralphie translates its harness's native event stream
 into one harness-neutral set of session events: assistant text and thinking,
-tool calls, tool results, errors, and token usage. Every output mode renders
-only these events, so output looks the same whichever harness ran the session.
-Tasks and issues are intentionally processed sequentially so the event stream
-remains ordered. JSON output carries every session event for integrations; see
+tool calls, tool results, errors, and token usage. A run records only these
+events, so the event log looks the same whichever harness ran the session.
+Issues run in parallel up to the configured limits, so records from different
+issues interleave; each `session_event` names its role and issue. JSON output
+carries every session event for integrations; see
 [Session events](#session-events).
 
 A run writes two things. The progress and session records go to the run's
@@ -58,10 +59,11 @@ has drained, a one-line summary of the outcome counts. Failures are reported by
 the error message and the exit code. With `--output json`, stdout carries
 exactly the records `events.jsonl` persists, one JSON object per line, and
 stderr stays empty: every line parses as one complete JSON record and values
-are preserved as supplied. There is no terminal UI.
+are preserved as supplied. A drain has no interactive display; the browser app
+is the interface in `ralphie run`.
 
 JSON events use a stable operational vocabulary and include `runId`,
-`timestamp`, `stage`, `status`, and `message`. Pre-flight and hand-off events identify
+`timestamp`, `stage`, `status`, and `message`. Hand-off events identify
 whether agent work was skipped. Human-readable hand-off decisions name
 the issue number and title and show the current/total queue position. JSON
 output retains the complete event payload, including the structured details
@@ -71,13 +73,13 @@ diagnostic or artifact path, and queue position.
 Depending on the event, it may also include the repository, review attempt,
 session ID, commit SHA, created issue numbers, or diagnostic paths. Supplied
 progress-event values are preserved as-is; session transcripts are never
-redacted..
+redacted.
 
 ### Run-history lock
 
 `<state>/ralphie/lock` (`$XDG_STATE_HOME`, default `~/.local/state`) is
 created exclusively and holds `{ "pid", "kind", "url"?, "startedAt" }`. `drain`
-writes `kind: "drain"`; the server will write `kind: "server"` with its URL. A
+writes `kind: "drain"`; the server writes `kind: "server"` with its URL. A
 lock whose pid is no longer running is taken over with a notice on stderr. A
 live lock fails the command, naming the server's URL when `kind` is `server`
 and the pid otherwise. A clean exit removes the lock. A lock file that cannot
@@ -128,12 +130,12 @@ on `harness` as well as `name`.
 
 ## State and artifacts
 
-Each run uses `<workspace>/<run-id>/`, containing `clone/` and
-`issues/<issue-number>/` worktrees. Issues still execute one at a time. The
-injected run layout builds all these paths. A finished issue loses its
-worktree; a deferred issue keeps it for recovery. Run history (state, events
-and recovery artifacts) lives outside it, so removing the workspace never
-deletes an earlier run's log or diagnostics:
+Each run uses `<workspace>/<run-id>/`, containing `clone/` and one
+`issues/<issue-number>/` worktree per issue in flight (`concurrency` issues may
+execute at once). The injected run layout builds all these paths. A finished
+issue loses its worktree; a frozen or interrupted issue keeps it for recovery.
+Run history (state, events and recovery artifacts) lives outside it, so
+removing the workspace never deletes an earlier run's log or diagnostics:
 
 ```text
 $XDG_STATE_HOME/ralphie/runs/<owner>/<repo>/<run-id>/
@@ -163,7 +165,7 @@ events.
 A normal issue execution obtains a durable per-issue artifact store at:
 
 ```text
-$XDG_STATE_HOME/ralphie/runs/<run-id>/issues/<issue-number>/artifacts.json
+$XDG_STATE_HOME/ralphie/runs/<owner>/<repo>/<run-id>/issues/<issue-number>/artifacts.json
 ```
 
 The store prevents accidental overwrites and records checkpoints, review attempts, commit messages, created
@@ -197,7 +199,7 @@ When review rounds run out, `review-exhaustion/` preserves the patch and ordered
 review decisions before checkpoint restoration. Ralphie verifies the restored
 branch and HEAD before returning an `implementation_exhausted` hand-off with the
 diagnostic directory. Failed preservation, restoration or verification leaves
-the issue failed; it never starts decomposition or publishes a successful hand-off.
+the issue failed; it never publishes a successful hand-off.
 
 `state.json` is versioned, schema-validated, and atomically replaced. It
 contains the run id, repository and branch, the role assignments (harness,
@@ -329,19 +331,21 @@ Each run records how it ended in `state.json` as `runOutcome`:
 | `stopped` | A graceful stop let the in-flight issues finish. | `0` |
 | `ended` | End cut the run; in-flight issues are `interrupted`. | `130` |
 
-Run state version `17` is the first to carry `runOutcome`, `stopRequested`
-and the `interrupted` issue outcome. Version `16` state is not migrated.
+Run state is version `20`, and only the current version resumes: a run saved by
+another version is ended at startup with a notice.
 
-Run state version `19` replaces the single `activeIssue` with `inFlight`, one
-record per issue in flight, adds the `interrupted` status, `runSettings`, and
-the `ended` outcome's `reason` for a run that cannot resume. Version `18` state
-is not migrated: a run saved by it is ended at startup with a notice.
-
-Run state version `18` adds `issueSettings`: one entry per issue start, in
-start order, with the issue-scoped settings that issue ran with as resolved
-values (see [Configuration](configuration.md#when-a-change-applies)). The event
-log records the keys that changed between one start and the next. Version `17`
-state is not migrated.
+- Version `17` is the first to carry `runOutcome`, `stopRequested` and the
+  `interrupted` issue outcome.
+- Version `18` adds `issueSettings`: one entry per issue start, in start order,
+  with the issue-scoped settings that issue ran with as resolved values (see
+  [Configuration](configuration.md#when-a-change-applies)). The event log
+  records the keys that changed between one start and the next.
+- Version `19` replaces the single `activeIssue` with `inFlight`, one record
+  per issue in flight, adds `runSettings`, and gives an ended run its `reason`.
+- Version `20` is the write-ahead-intent recovery contract
+  ([ADR-0009](adr/0009-interrupted-runs-resume-from-saved-state.md)); the
+  GitHub mutations it records are listed under
+  [Write-ahead intents](#write-ahead-intents).
 
 ## Hand-off handling
 
@@ -548,9 +552,9 @@ crash happened during review.
 
 Completed issues are already closed and no longer selected. Inspect the retained
 `state.json` and artifacts before resuming or deleting them if the failure needs
-investigation. Until the local server can end an interrupted run, `drain` can
-only resume one: an interrupted run that should not continue must be resumed and
-then ended by its own failure, or its state inspected and removed by hand.
+investigation. The headless `drain` can only resume an interrupted run: to end
+one without continuing it, use the server's End control, or inspect and remove
+its state by hand.
 
 Native hierarchy and dependency scheduling reads require `github.com`;
 GitHub Enterprise Server is not supported. An unavailable endpoint or missing

@@ -8,14 +8,15 @@ and common recipes. Settings live in the [configuration file](configuration.md).
 ## Invocation
 
 ```text
-bunx @beremaran/ralphie drain [owner/]repository [options]
+bunx @beremaran/ralphie drain [owner/]repository [--resume] [options]
+bunx @beremaran/ralphie run [--open] [--port <n>] [--host <addr>] [--config <dir>]
 bunx @beremaran/ralphie init [--config <dir>]
 bunx @beremaran/ralphie models [--output json]
 ```
 
-Bare `ralphie` prints the help. `ralphie owner/repo` fails with a pointer to
-`ralphie drain owner/repo`. `drain` works through the repository's queue
-headlessly and exits; it takes the [run-history
+Bare `ralphie` prints the help. A repository passed without a command fails
+with a pointer to `ralphie drain owner/repo`. `drain` works through the
+repository's queue headlessly and exits; it takes the [run-history
 lock](operations-and-recovery.md#run-history-lock), so a second drain (or a
 running server) fails instead of running alongside it.
 
@@ -37,9 +38,9 @@ Run `bunx @beremaran/ralphie --help` for the help generated from the current
 command schema.
 
 > [!CAUTION]
-> Ralphie commits and pushes directly to the selected branch. Test against a
-> repository you control, and read the [safety model](safety.md) before
-> running it.
+> Ralphie pushes verified candidates to `ralphie/issue-<n>` delivery branches
+> and opens draft pull requests. Test against a repository you control, and
+> read the [safety model](safety.md) before running it.
 
 ## `init`
 
@@ -115,8 +116,9 @@ The short aliases are `-h` for `--help` and `-v` for `--version`. Former flags
 fail with an error naming the configuration key that replaces them; the
 mapping is in [Configuration](configuration.md#removed-flags).
 
-Every run processes the entire matching open-issue queue, sequentially, in the
-order set by `intake.sort`.
+Every run works through the entire matching open-issue queue in the order set
+by `intake.sort`, with up to `concurrency` issues in flight at once (see
+[Queue behavior](workflows.md#queue-behavior)).
 
 ## Environment variables
 
@@ -171,11 +173,12 @@ Write machine-readable progress to stdout:
 bunx @beremaran/ralphie drain owner/repository --output json > ralphie.jsonl
 ```
 
-The workflow commits and pushes directly to the selected branch. It is not a
-wait-for-human-review mode: approved work is committed, the remote head is
-revalidated, and the commit is pushed without force before the source issue is
-closed. Read [Workflows](workflows.md) and [Safety](safety.md) before running
-it; the workspace is deleted, so read [Workspace risk](safety.md#workspace-risk)
+The workflow delivers verified work through `ralphie/issue-<n>` delivery
+branches and draft pull requests. Approved pull requests are marked ready for
+review; with `merge: auto` Ralphie waits for required checks, merges, and then
+closes the issue, while `merge: human` leaves every merge to a person. Read
+[Workflows](workflows.md) and [Safety](safety.md) before running it; the
+workspace is deleted, so read [Workspace risk](safety.md#workspace-risk)
 first.
 
 ## Version and help
