@@ -570,6 +570,27 @@ type RalphieRun = {
     readonly log: RunLog;
 };
 
+/**
+ * The command the smoke run drives: the 1.0 `drain` surface for one tracked
+ * repository. Pinned by tests because a stale command line would only surface
+ * in an opt-in live run.
+ */
+export const ralphieRunArguments = (
+    entry: string,
+    repository: string,
+    config: string,
+): readonly string[] => [
+    "bun",
+    "run",
+    entry,
+    "drain",
+    repository,
+    "--config",
+    config,
+    "--output",
+    "json",
+];
+
 const runRalphie = async (
     options: SmokeOptions,
     harness: SmokeHarness,
@@ -585,16 +606,7 @@ const runRalphie = async (
     await writeFile(repositoryFile, "");
     const entry = join(resolve(import.meta.dir, ".."), "index.ts");
     const result = await run(
-        [
-            "bun",
-            "run",
-            entry,
-            options.repository,
-            "--config",
-            config,
-            "--output",
-            "json",
-        ],
+        ralphieRunArguments(entry, options.repository, config),
         process.env,
     );
     // Kept outside `directory`, which is deleted, so the run can be inspected.
