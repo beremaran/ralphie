@@ -8,13 +8,21 @@ import {
     type RunProjection,
 } from "../src/projection/run.ts";
 import type { SessionEventRecord as BrowserSessionRecord } from "../src/projection/records.ts";
+import type { Usage } from "../src/projection/transcript.ts";
 import type { SessionEventRecord } from "../../src/run/ports.ts";
+import type { UsageTotal } from "../../src/server/ports.ts";
 
 // The browser restates the session record type; these fail to compile if the two drift.
 const _toBrowser = (record: SessionEventRecord): BrowserSessionRecord => record;
 const _toServer = (record: BrowserSessionRecord): SessionEventRecord => record;
+
+// The browser also restates the usage total; these fail to compile if the two drift.
+const _usageToBrowser = (usage: UsageTotal): Usage => usage;
+const _usageToServer = (usage: Usage): UsageTotal => usage;
 void _toBrowser;
 void _toServer;
+void _usageToBrowser;
+void _usageToServer;
 
 const fixture = async (name: string) =>
     (await Bun.file(new URL(`./fixtures/${name}`, import.meta.url)).text())
@@ -313,13 +321,17 @@ describe("a run in progress", () => {
 
     test("takes the live run's phase and status for the banner", async () => {
         const run = projectRecords(await until("Executing #10"));
-        expect(runBanner(run, { status: "active", phase: "paused" })).toEqual({
-            kind: "paused",
-        });
-        expect(runBanner(run, { status: "active", phase: "stopping" })).toEqual(
-            { kind: "stopping" },
-        );
-        expect(runBanner(run, { status: "interrupted" })).toEqual({
+        expect(
+            runBanner(run, { status: "active", live: true, phase: "paused" }),
+        ).toEqual({ kind: "paused" });
+        expect(
+            runBanner(run, {
+                status: "active",
+                live: true,
+                phase: "stopping",
+            }),
+        ).toEqual({ kind: "stopping" });
+        expect(runBanner(run, { status: "interrupted", live: false })).toEqual({
             kind: "interrupted",
         });
     });

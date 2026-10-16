@@ -1,42 +1,8 @@
 import { expect, test } from "bun:test";
 import type { ServerChange } from "../../src/server/ports.ts";
 import { readRunEvents } from "../src/api/runs.ts";
-import { type EventSourceLike, openLiveStream } from "../src/api/stream.ts";
-import { stubApi } from "./support.ts";
-
-class FakeSource implements EventSourceLike {
-    static opened: FakeSource[] = [];
-    readyState = 0;
-    closed = false;
-    readonly listeners = new Map<
-        string,
-        Array<(event: MessageEvent) => void>
-    >();
-
-    constructor(readonly url: string) {
-        FakeSource.opened.push(this);
-    }
-
-    addEventListener(type: string, listener: (event: MessageEvent) => void) {
-        this.listeners.set(type, [
-            ...(this.listeners.get(type) ?? []),
-            listener,
-        ]);
-    }
-
-    close() {
-        this.closed = true;
-        this.readyState = 2;
-    }
-
-    emit(type: string, data?: unknown, lastEventId = "") {
-        const event = {
-            data: data === undefined ? "" : JSON.stringify(data),
-            lastEventId,
-        } as MessageEvent;
-        for (const listener of this.listeners.get(type) ?? []) listener(event);
-    }
-}
+import { openLiveStream } from "../src/api/stream.ts";
+import { FakeSource, stubApi } from "./support.ts";
 
 const open = (runId?: string) => {
     FakeSource.opened = [];
@@ -125,14 +91,14 @@ test("reads a run's events page by page until the log ends", async () => {
             });
         return Response.json({ from, next: from, events: [] });
     });
-    expect(await readRunEvents("run 1", 2)).toEqual([
+    expect(await readRunEvents("run 1")).toEqual([
         { index: 0, record: { a: 0 } },
         { index: 1, record: { a: 1 } },
         { index: 2, record: { a: 2 } },
     ]);
     expect(seen).toEqual([
-        "/api/runs/run%201/events?from=0&limit=2",
-        "/api/runs/run%201/events?from=2&limit=2",
-        "/api/runs/run%201/events?from=3&limit=2",
+        "/api/runs/run%201/events?from=0&limit=1000",
+        "/api/runs/run%201/events?from=2&limit=1000",
+        "/api/runs/run%201/events?from=3&limit=1000",
     ]);
 });

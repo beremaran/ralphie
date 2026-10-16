@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { repositoriesQuery, untrackRepository } from "../api/repositories.ts";
+import { CONTROL_CLASS } from "../components/ui/control.ts";
 
 const UntrackDialog = ({
     repository,
@@ -36,7 +37,7 @@ const UntrackDialog = ({
         <div className="mt-3 flex gap-3">
             <button
                 type="button"
-                className="rounded border px-3 py-1"
+                className={CONTROL_CLASS}
                 disabled={pending}
                 onClick={onConfirm}
             >
@@ -44,7 +45,7 @@ const UntrackDialog = ({
             </button>
             <button
                 type="button"
-                className="rounded border px-3 py-1"
+                className={CONTROL_CLASS}
                 disabled={pending}
                 onClick={onCancel}
             >
@@ -84,7 +85,7 @@ export const RepositoryTitle = ({
                 <h1 className="text-2xl font-semibold">{repository}</h1>
                 <button
                     type="button"
-                    className="rounded border px-3 py-1"
+                    className={CONTROL_CLASS}
                     onClick={() => setConfirming(true)}
                 >
                     Untrack

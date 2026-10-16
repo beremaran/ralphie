@@ -1,4 +1,5 @@
 import type { RunView, ServerChange } from "../../../src/server/ports.ts";
+import { classifyRun } from "./phase.ts";
 
 /**
  * Server-level state from `/api/stream`: every run that is live or
@@ -34,8 +35,15 @@ const without = <T>(
     return rest;
 };
 
-const isOpen = (run: RunView): boolean =>
-    run.status === "interrupted" || (run.live && run.phase !== "ended");
+const isOpen = (run: RunView): boolean => {
+    switch (classifyRun(run)) {
+        case "ended":
+        case "inactive":
+            return false;
+        default:
+            return true;
+    }
+};
 
 const applyRun = (status: ServerStatus, run: RunView): ServerStatus =>
     isOpen(run)
@@ -101,9 +109,16 @@ export const applyServerChange = (
 };
 
 const dotOf = (run: RunView): RepositoryStatus["dot"] => {
-    if (run.status === "interrupted") return "interrupted";
-    if (run.phase === "paused" || run.phase === "stopping") return run.phase;
-    return "running";
+    switch (classifyRun(run)) {
+        case "interrupted":
+            return "interrupted";
+        case "paused":
+            return "paused";
+        case "stopping":
+            return "stopping";
+        default:
+            return "running";
+    }
 };
 
 /** The repository's open run, live before interrupted; a repository has at most one. */

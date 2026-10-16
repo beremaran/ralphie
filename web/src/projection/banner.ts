@@ -1,4 +1,5 @@
 import type { RunView } from "../../../src/server/ports.ts";
+import { classifyRun } from "./phase.ts";
 import type { RunProjection } from "./run.ts";
 
 export type RunBanner =
@@ -19,13 +20,14 @@ export type RunBanner =
  */
 export const runBanner = (
     run: RunProjection,
-    live?: Pick<RunView, "status" | "phase">,
+    live?: Pick<RunView, "status" | "live" | "phase">,
 ): RunBanner | undefined => {
-    if (live?.status === "interrupted") return { kind: "interrupted" };
+    const classification = classifyRun(live);
+    if (classification === "interrupted") return { kind: "interrupted" };
     const stall = Object.values(run.stalls)[0];
     if (stall !== undefined)
         return { kind: "stalled", fault: stall.fault, message: stall.message };
-    if (live?.phase === "stopping") return { kind: "stopping" };
-    if (live?.phase === "paused") return { kind: "paused" };
+    if (classification === "stopping") return { kind: "stopping" };
+    if (classification === "paused") return { kind: "paused" };
     return undefined;
 };
