@@ -260,6 +260,13 @@ recorded in [ADR-0007](adr/0007-environmental-faults-stall-the-run.md).
 - When a fault clears, the frozen session resumes by its harness session id. If
   the harness cannot resume it, the step restarts with a fresh session built
   from the same request and the checkpointed checkout.
+- A `model` fault also clears when the settings change: once the issue's
+  settings name another harness, model or effort for that role, the frozen
+  step restarts on it without an attempt.
+- Invalid settings stall the run with a `config` fault (`details.fault` is
+  `config`). The run starts no new issue until the settings are valid; the
+  `config` stall clears on the next change that makes them valid, and the
+  workflow re-reads them at a fixed interval while it waits.
 - There is no timeout. A stalled `drain` waits until the fault clears or you stop
   the run.
 - Stop ends each frozen issue `interrupted` at once. Its worktree is kept,
@@ -307,6 +314,12 @@ Each run records how it ended in `state.json` as `runOutcome`:
 
 Run state version `17` is the first to carry `runOutcome`, `stopRequested`
 and the `interrupted` issue outcome. Version `16` state is not migrated.
+
+Run state version `18` adds `issueSettings`: one entry per issue start, in
+start order, with the issue-scoped settings that issue ran with as resolved
+values (see [Configuration](configuration.md#when-a-change-applies)). The event
+log records the keys that changed between one start and the next. Version `17`
+state is not migrated.
 
 ## Hand-off handling
 

@@ -1,8 +1,9 @@
 import type { GitHubDeliveryPullRequest } from "../github/ports.ts";
 import { HandOffReason } from "../issues/domain/decisions.ts";
 import { readNativeBlockers } from "../issues/app/native-dependencies.ts";
-import type { SessionLimits } from "../agent/sessions.ts";
+import type { AgentSessions } from "../agent/sessions.ts";
 import type { RoleAssignments } from "../harness/app/roles.ts";
+import type { SessionRequest } from "../harness/ports.ts";
 import {
     CANONICAL_HAND_OFF_LABELS,
     handOffTarget,
@@ -31,6 +32,7 @@ import {
     type ProgressUpdate,
 } from "../progress/ports.ts";
 import {
+    type IssueSettingsRecord,
     RUN_STATE_VERSION,
     type RunOutcome,
     type RunState,
@@ -43,6 +45,8 @@ import {
 } from "../run/app/run-control.ts";
 import { RalphieError, errorMessage, throwIfAborted } from "../shared/error.ts";
 import type {
+    IssueSettings,
+    IssueSettingsReading,
     IssueSlotLease,
     IssueWorkflow,
     IssueWorkflowRuntime,
@@ -54,6 +58,48 @@ import type {
 import { runTriagePhase } from "./triage-phase.ts";
 import { makeIssueSlotPool } from "./app/issue-slots.ts";
 import { makeStallTracker } from "./app/stall.ts";
+import {
+    assignmentChanged,
+    changedSettingKeys,
+    refreshedRequest,
+    SETTINGS_POLL_MS,
+    settingsFromOptions,
+} from "./app/issue-settings.ts";
+
+/** Reads the settings, turning a thrown read into an invalid reading. */
+const readSettingsSafely = async (
+    read: () => Promise<IssueSettingsReading>,
+): Promise<IssueSettingsReading> => {
+    try {
+        return await read();
+    } catch (error) {
+        return { valid: false, message: errorMessage(error) };
+    }
+};
+
+/** A settings record as run state saves it: resolved values, copied. */
+const settingsRecordOf = (settings: IssueSettings): IssueSettingsRecord => ({
+    ...(settings.merge === undefined ? {} : { merge: settings.merge }),
+    roles: { ...settings.roles },
+    ...(settings.sessionLimits === undefined
+        ? {}
+        : { sessionLimits: { ...settings.sessionLimits } }),
+    ...(settings.verificationCommands === undefined
+        ? {}
+        : { verificationCommands: [...settings.verificationCommands] }),
+    ...(settings.implementationAttempts === undefined
+        ? {}
+        : { implementationAttempts: settings.implementationAttempts }),
+    ...(settings.reviewRounds === undefined
+        ? {}
+        : { reviewRounds: settings.reviewRounds }),
+    ...(settings.verificationFixes === undefined
+        ? {}
+        : { verificationFixes: settings.verificationFixes }),
+    ...(settings.skillsDirectory === undefined
+        ? {}
+        : { skillsDirectory: settings.skillsDirectory }),
+});
 
 export type { WorkflowOptions, WorkflowSummary } from "./ports.ts";
 
@@ -409,6 +455,11 @@ type PersistWorkflowStateInput = {
     readonly checkout: WorkflowCheckout;
     readonly stopRequested: boolean;
     readonly runOutcome: RunOutcome | undefined;
+    /** The issue-scoped settings each started issue ran with, in start order. */
+    readonly issueSettings: ReadonlyArray<{
+        readonly issueNumber: number;
+        readonly settings: IssueSettings;
+    }>;
 };
 
 /**
@@ -440,6 +491,10 @@ const persistWorkflowState = async (
         repository: input.repository,
         branch: input.branch,
         roles: input.roles,
+        issueSettings: input.issueSettings.map(({ issueNumber, settings }) => ({
+            issueNumber,
+            settings: settingsRecordOf(settings),
+        })),
         queue: {
             pending,
             completedIssueNumbers: [...snapshot.completedIssueNumbers],
@@ -518,11 +573,6 @@ type WorkflowConfiguration = {
     readonly requestedBranch?: string;
     readonly issueFilters: IssueFilters;
     readonly roles: RoleAssignments;
-    readonly sessionLimits?: SessionLimits;
-    readonly verificationCommands: ReadonlyArray<string>;
-    readonly implementationAttempts?: number;
-    readonly reviewRounds?: number;
-    readonly verificationFixes?: number;
     readonly workspace: string;
     readonly signal?: AbortSignal;
     readonly handOffLabels: HandOffLabels;
@@ -545,11 +595,6 @@ const makeWorkflowConfiguration = (
         branch: requestedBranch,
         issueFilters,
         roles,
-        sessionLimits,
-        verificationCommands = [],
-        implementationAttempts,
-        reviewRounds,
-        verificationFixes,
         workspace,
         signal,
         runId,
@@ -561,11 +606,6 @@ const makeWorkflowConfiguration = (
         requestedBranch,
         issueFilters,
         roles,
-        ...(sessionLimits === undefined ? {} : { sessionLimits }),
-        verificationCommands,
-        implementationAttempts,
-        reviewRounds,
-        verificationFixes,
         workspace,
         signal,
         handOffLabels,
@@ -738,7 +778,12 @@ type IssueTaskInput = {
     readonly signal: AbortSignal | undefined;
     /** Admission waits here while the run is paused. */
     readonly waitWhilePaused: () => Promise<void>;
-    readonly processIssue: (issue: GitHubIssue) => Promise<void>;
+    /** Re-reads the issue-scoped settings for the issue about to start; undefined when the run is ending. */
+    readonly readStartSettings: () => Promise<IssueSettings | undefined>;
+    readonly processIssue: (
+        issue: GitHubIssue,
+        settings: IssueSettings,
+    ) => Promise<void>;
     /** True while an issue is frozen by an environmental fault; nothing new starts. */
     readonly isStalled: () => boolean;
     /** Admission waits here until no issue is frozen. */
@@ -760,9 +805,13 @@ const runIssueTasks = async (input: IssueTaskInput): Promise<void> => {
     let fault: { readonly error: unknown } | undefined;
     const stopped = (): boolean => fault !== undefined || input.stopRequested();
 
-    const startTask = (issue: GitHubIssue, lease: IssueSlotLease): void => {
+    const startTask = (
+        issue: GitHubIssue,
+        lease: IssueSlotLease,
+        settings: IssueSettings,
+    ): void => {
         const task: Promise<void> = input
-            .processIssue(issue)
+            .processIssue(issue, settings)
             .catch((error: unknown) => {
                 fault ??= { error };
             })
@@ -771,6 +820,29 @@ const runIssueTasks = async (input: IssueTaskInput): Promise<void> => {
                 tasks.delete(task);
             });
         tasks.add(task);
+    };
+
+    /**
+     * Starts the next eligible issue on `lease`, after the pause and a settings
+     * re-read. Returns false when admissions should stop.
+     */
+    const startNextIssue = async (lease: IssueSlotLease): Promise<boolean> => {
+        await input.waitWhilePaused();
+        const settings = stopped()
+            ? undefined
+            : await input.readStartSettings();
+        if (settings === undefined) {
+            lease.release();
+            return false;
+        }
+        const next =
+            stopped() || input.isStalled() ? undefined : input.queue.next();
+        if (next === undefined) {
+            lease.release();
+            return !stopped();
+        }
+        startTask(next, lease, settings);
+        return true;
     };
 
     /** Returns false when admissions should stop. */
@@ -785,16 +857,7 @@ const runIssueTasks = async (input: IssueTaskInput): Promise<void> => {
             await Promise.race(tasks);
             return true;
         }
-        const lease = await input.acquireSlot();
-        await input.waitWhilePaused();
-        const next =
-            stopped() || input.isStalled() ? undefined : input.queue.next();
-        if (next === undefined) {
-            lease.release();
-            return !stopped();
-        }
-        startTask(next, lease);
-        return true;
+        return await startNextIssue(await input.acquireSlot());
     };
 
     try {
@@ -849,10 +912,6 @@ export const workflow = async (
     options.signal?.addEventListener("abort", () => control.end(), {
         once: true,
     });
-    const stalls = makeStallTracker({ clock, control, progress });
-    const agentHarness = stalls.guard(
-        holdSessionsWhilePaused(harness, control),
-    );
     const runSignal =
         options.signal === undefined
             ? control.signal
@@ -860,6 +919,88 @@ export const workflow = async (
     const config = makeWorkflowConfiguration(
         { ...options, workspace: layout.runWorkspace, signal: runSignal },
         layout.statePath,
+    );
+    /** Re-read at each issue start; the options alone when the runtime supplies no reader. */
+    const readSettings: () => Promise<IssueSettingsReading> =
+        runtime.issueSettings ??
+        (() =>
+            Promise.resolve({
+                valid: true as const,
+                settings: settingsFromOptions(options),
+            }));
+    /** The settings each started issue holds, by issue number; a frozen issue's takes the current values. */
+    const cells = new Map<number, { current: IssueSettings }>();
+    /** Every issue start in order, saved in run state; the last one is what the next start diffs against. */
+    const settingsLog: Array<{
+        readonly issueNumber: number;
+        readonly settings: IssueSettings;
+    }> = [];
+    let previousStart: (typeof settingsLog)[number] | undefined;
+    const stopRequestedOrEnded = (): boolean => {
+        const state = control.snapshot();
+        return state.stopRequested || state.phase === "ended";
+    };
+    /**
+     * Reads the settings until one reading is valid, holding a `config` stall
+     * while they are not. Undefined when Stop or End ends the wait first.
+     */
+    const awaitValidSettings = async (): Promise<IssueSettings | undefined> => {
+        for (;;) {
+            if (stopRequestedOrEnded() || runSignal.aborted) return undefined;
+            const reading = await readSettingsSafely(readSettings);
+            if (reading.valid) {
+                await stalls.endSettingsStall();
+                return reading.settings;
+            }
+            await stalls.beginSettingsStall(reading.message);
+            try {
+                await clock.sleep(SETTINGS_POLL_MS, runSignal);
+            } catch {
+                return undefined;
+            }
+        }
+    };
+    /** Resolves once the settings name another harness, model or effort for the request's role. */
+    const awaitAssignmentChange = async (
+        request: SessionRequest,
+        signal: AbortSignal,
+    ): Promise<void> => {
+        for (;;) {
+            await clock.sleep(SETTINGS_POLL_MS, signal);
+            const reading = await readSettingsSafely(readSettings);
+            if (
+                reading.valid &&
+                assignmentChanged(request, reading.settings.roles[request.role])
+            ) {
+                return;
+            }
+        }
+    };
+    /** A frozen step's request, rebuilt from the current settings, which the issue then keeps. */
+    const refreshFrozenRequest = async <Request extends SessionRequest>(
+        request: Request,
+    ): Promise<Request | undefined> => {
+        const settings = await awaitValidSettings();
+        if (settings === undefined) return undefined;
+        const cell = cells.get(request.issue);
+        if (cell !== undefined) cell.current = settings;
+        return refreshedRequest(request, settings);
+    };
+    const stalls = makeStallTracker({
+        clock,
+        control,
+        progress,
+        // Without a reader the options never change, so nothing is watched.
+        ...(runtime.issueSettings === undefined
+            ? {}
+            : {
+                  assignmentChanged: (request, signal) =>
+                      awaitAssignmentChange(request, signal),
+              }),
+        currentRequest: (request) => refreshFrozenRequest(request),
+    });
+    const agentHarness = stalls.guard(
+        holdSessionsWhilePaused(harness, control),
     );
     const {
         repo,
@@ -1018,6 +1159,7 @@ export const workflow = async (
                             checkout,
                             stopRequested: control.snapshot().stopRequested,
                             runOutcome,
+                            issueSettings: settingsLog,
                         },
                         status,
                     ),
@@ -1137,32 +1279,103 @@ export const workflow = async (
             };
         };
 
+        /**
+         * The issue's execution context. Its issue-scoped fields read the issue's
+         * settings cell when they are used, so only a frozen issue that resumes
+         * sees new values; a healthy issue keeps the values it started with.
+         */
         const executionContextFor = (
             issue: GitHubIssue,
-        ): IssueExecutionContext => ({
-            issue,
-            merge: options.merge ?? "auto",
-            repository: repo,
-            repositoryPath: layout.issueWorktreePath(issue.number),
-            targetBranch: branch,
-            workspace,
-            runId: actualRunId,
-            runLayout: layout,
-            agent: {
+        ): IssueExecutionContext => {
+            const cell = cells.get(issue.number) ?? {
+                current: settingsFromOptions(options),
+            };
+            const agentFor = (settings: IssueSettings): AgentSessions => ({
                 harness: agentHarness,
-                roles,
-                ...(config.sessionLimits === undefined
+                roles: settings.roles,
+                ...(settings.sessionLimits === undefined
                     ? {}
-                    : { limits: config.sessionLimits }),
-            },
-            repositoryInvariant: invariantService,
-            verificationCommands: config.verificationCommands,
-            implementationAttempts: config.implementationAttempts,
-            reviewRounds: config.reviewRounds,
-            verificationFixes: config.verificationFixes,
-            signal,
-            intakeLabels: issueFilters.labels,
-        });
+                    : { limits: settings.sessionLimits }),
+                ...(settings.skillsDirectory === undefined
+                    ? {}
+                    : { skillsDirectory: settings.skillsDirectory }),
+            });
+            return {
+                issue,
+                get merge() {
+                    return cell.current.merge ?? "auto";
+                },
+                repository: repo,
+                repositoryPath: layout.issueWorktreePath(issue.number),
+                targetBranch: branch,
+                workspace,
+                runId: actualRunId,
+                runLayout: layout,
+                get agent() {
+                    return agentFor(cell.current);
+                },
+                get implementationAttempts() {
+                    return cell.current.implementationAttempts;
+                },
+                get reviewRounds() {
+                    return cell.current.reviewRounds;
+                },
+                get verificationFixes() {
+                    return cell.current.verificationFixes;
+                },
+                repositoryInvariant: invariantService,
+                get verificationCommands() {
+                    return cell.current.verificationCommands;
+                },
+                signal,
+                intakeLabels: issueFilters.labels,
+            };
+        };
+
+        /** The merge policy an issue runs with: its settings cell, else the run's options. */
+        const mergeFor = (issueNumber: number) =>
+            cells.get(issueNumber)?.current.merge ?? options.merge;
+
+        /**
+         * Records the settings an issue starts with: the saved log, and a
+         * progress event naming the keys that changed since the previous start.
+         */
+        const beginIssueSettings = async (
+            issue: GitHubIssue,
+            settings: IssueSettings,
+        ): Promise<void> => {
+            const previous = previousStart;
+            const changed =
+                previous === undefined
+                    ? []
+                    : changedSettingKeys(previous.settings, settings);
+            cells.set(issue.number, { current: settings });
+            settingsLog.push({ issueNumber: issue.number, settings });
+            previousStart = { issueNumber: issue.number, settings };
+            if (previous !== undefined && changed.length > 0) {
+                await progress.emit({
+                    stage: "issue-queue",
+                    status: "info",
+                    message: `Settings for #${issue.number} differ from #${previous.issueNumber}: ${changed.join(", ")}.`,
+                    issue: { number: issue.number, title: issue.title },
+                    details: {
+                        issueNumber: issue.number,
+                        previousIssueNumber: previous.issueNumber,
+                        changed,
+                    },
+                });
+            }
+        };
+
+        /** The context an opt-in triage session runs in, once its settings are read. */
+        const startTriageContext = async (
+            issue: GitHubIssue,
+        ): Promise<IssueExecutionContext | undefined> => {
+            const settings = await awaitValidSettings();
+            if (settings === undefined) return undefined;
+            await beginIssueSettings(issue, settings);
+            return executionContextFor(issue);
+        };
 
         const executeIssue = async (
             issueContext: WorkflowIssueContext,
@@ -1430,7 +1643,7 @@ export const workflow = async (
                 githubTriage,
                 triage: triageService,
                 acquireSlot,
-                contextFor: executionContextFor,
+                startContext: startTriageContext,
                 handOff: async (issue, outcome) => {
                     const current = queue.processedCount();
                     await emitHandOffEvent(
@@ -1540,6 +1753,7 @@ export const workflow = async (
         /** One issue from refresh to finalization; holds its slot throughout. */
         const processQueuedIssue = async (
             queuedIssue: GitHubIssue,
+            settings: IssueSettings,
         ): Promise<void> => {
             inFlight.set(queuedIssue.number, {
                 issue: queuedIssue,
@@ -1558,6 +1772,7 @@ export const workflow = async (
                 await deferBlockedIssue(issue, blockedReason, epoch);
                 return;
             }
+            await beginIssueSettings(issue, settings);
             await gitQueued(() =>
                 repository.createWorktree(
                     prepared.path,
@@ -1572,7 +1787,10 @@ export const workflow = async (
                 recordIssueOutcome(issue.number, executed);
                 return;
             }
-            const outcome = noChangeMergePolicy(executed, options.merge);
+            const outcome = noChangeMergePolicy(
+                executed,
+                mergeFor(issue.number),
+            );
             await finalizeIssue(issueContext, outcome);
             await removeFinishedWorktree(issue.number, outcome);
             completions += 1;
@@ -1585,6 +1803,7 @@ export const workflow = async (
             acquireSlot,
             signal,
             waitWhilePaused: () => control.waitWhilePaused(),
+            readStartSettings: () => awaitValidSettings(),
             processIssue: processQueuedIssue,
             isStalled: () => stalls.isStalled(),
             waitWhileStalled: () => stalls.waitWhileStalled(),

@@ -35,8 +35,8 @@ describe("run outcome and controls in run state", () => {
         updatedAt: "2026-10-16T00:00:00.000Z",
     };
 
-    test("bumps the run-state version for the outcome and interrupted contract", () => {
-        expect(RUN_STATE_VERSION).toBe(17);
+    test("bumps the run-state version for the issue settings contract", () => {
+        expect(RUN_STATE_VERSION).toBe(18);
     });
 
     test.each([
@@ -48,6 +48,30 @@ describe("run outcome and controls in run state", () => {
         expect(runStateSchema.safeParse({ ...base, runOutcome }).success).toBe(
             true,
         );
+    });
+
+    test("records each issue's resolved settings, and rejects a malformed one", () => {
+        const settings = {
+            merge: "human",
+            roles: Object.fromEntries(
+                HARNESS_ROLES.map((role) => [role, { harness: "claude" }]),
+            ),
+            sessionLimits: { editTimeoutMs: 60_000, readOnlyTimeoutMs: 15_000 },
+        };
+        expect(
+            runStateSchema.safeParse({
+                ...base,
+                issueSettings: [{ issueNumber: 42, settings }],
+            }).success,
+        ).toBe(true);
+        expect(
+            runStateSchema.safeParse({
+                ...base,
+                issueSettings: [
+                    { issueNumber: 42, settings: { merge: "never" } },
+                ],
+            }).success,
+        ).toBe(false);
     });
 
     test("rejects an unknown run outcome", () => {
