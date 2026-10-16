@@ -256,3 +256,21 @@ test("case collisions are reported on both files and an exact untrack can repair
     expect(await store.read("repos/owner/repo")).toBeUndefined();
     expect(await store.read("repos/Owner/Repo")).toBeDefined();
 });
+test("validation names an unverified harness that a role uses until it opts in", async () => {
+    const { call } = make();
+    const unopted = await json(
+        await call("config/config/validate", "POST", {
+            text: "roles:\n  default: opencode\n",
+        }),
+    );
+    expect(unopted.valid).toBe(false);
+    expect(JSON.stringify(unopted.diagnostics)).toContain(
+        "harnesses.opencode.experimental: Harness opencode has not been verified",
+    );
+    const opted = await json(
+        await call("config/config/validate", "POST", {
+            text: "roles:\n  default: opencode\nharnesses:\n  opencode:\n    experimental: true\n",
+        }),
+    );
+    expect(opted.valid).toBe(true);
+});
