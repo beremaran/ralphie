@@ -19,12 +19,19 @@ expected, and HEAD is exactly one commit ahead of the previous verified head.
 The remote delivery branch must still match that previous head (or the expected
 new commit); only the first push allows an absent remote branch. An existing
 remote delivery branch is refused during preparation rather than overwritten.
+Before scheduling, Ralphie re-reads the issue delivery PR: ready PRs await
+merge, merged PRs close the issue, and closed unmerged PRs or orphaned drafts
+are handed to a human. Foreign branch movement produces a human hand-off.
+Hand-offs leave an open PR intact and link it instead of local patch diagnostics.
 
 Candidates and review fixes are committed and pushed individually with
 `Ralphie-Run: <run-id>` trailers. Each push uses explicit non-force mode and is
 confirmed by reading the remote SHA. The configured base branch is never a
 delivery push target. Approval retains all candidate commits and marks the PR
 ready for review; it does not close the issue or release its dependents.
+A proven no-change resolution opens no PR: `auto` posts the evidence and
+closes the issue, while `human` hands it off as `already_resolved` for a person
+to close.
 
 GitHub mutations include opening draft PRs, posting one `COMMENT` review per
 round, and marking approved drafts ready. Review verdicts live in the body,
