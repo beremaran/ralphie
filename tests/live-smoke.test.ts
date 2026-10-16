@@ -13,6 +13,7 @@ import {
     parseRunLog,
     smokeVerdict,
     parseSmokeOptions,
+    ralphieRunArguments,
     requireLiveOptIn,
     requireScratchRepository,
     ALLOW_LIVE_ENV,
@@ -70,6 +71,22 @@ describe("live smoke guard", () => {
         const config = smokeConfig("codex", "/tmp/w");
         expect(config).toContain("default: codex");
         expect(config).toContain("requireLabels: [smoke-codex]");
+    });
+
+    test("drives the 1.0 drain command with the tracked repository", () => {
+        expect(
+            ralphieRunArguments("/repo/index.ts", "owner/repo", "/config"),
+        ).toEqual([
+            "bun",
+            "run",
+            "/repo/index.ts",
+            "drain",
+            "owner/repo",
+            "--config",
+            "/config",
+            "--output",
+            "json",
+        ]);
     });
 });
 
