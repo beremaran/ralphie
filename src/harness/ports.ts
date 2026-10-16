@@ -17,6 +17,10 @@ export type SessionEventContext = {
     readonly directory: string;
     /** Name of the harness running the session, such as `pi`. */
     readonly harness: string;
+    /** Role the session plays in the workflow. */
+    readonly role: HarnessRole;
+    /** Number of the issue the session works on. */
+    readonly issue: number;
     /** Human-readable label for the session, such as its task. */
     readonly title?: string;
 };
@@ -148,6 +152,8 @@ export type SessionAccess = "read-only" | "safe" | "yolo";
 /** Everything needed to start, or resume, one harness session. */
 export type SessionRequest = {
     readonly role: HarnessRole;
+    /** Number of the issue the session works on. */
+    readonly issue: number;
     /** Name of the adapter that runs the session, such as `claude`. */
     readonly harness: string;
     readonly prompt: string;
@@ -162,6 +168,8 @@ export type SessionRequest = {
     readonly env?: Readonly<Record<string, string | undefined>>;
     readonly model?: string;
     readonly effort?: string;
+    /** Skills to inject for this session; the composition root's directory when omitted. */
+    readonly skillsDirectory?: string;
     /** Spend cap in US dollars, applied only where the harness has one. */
     readonly maxBudgetUsd?: number;
     /** Human-readable label carried on every event of the session. */
@@ -233,7 +241,10 @@ export type TurnEvent = Exclude<
 >;
 
 /** One harness invocation: a new session, or a resumed one. */
-export type TurnRequest = Omit<SessionRequest, "role" | "harness" | "title"> & {
+export type TurnRequest = Omit<
+    SessionRequest,
+    "role" | "issue" | "harness" | "title"
+> & {
     /** Set only when the adapter declares native schema output. */
     readonly jsonSchema?: JsonSchema;
     readonly onEvent: (event: TurnEvent) => void;

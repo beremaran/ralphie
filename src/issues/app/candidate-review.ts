@@ -1,3 +1,12 @@
+import { makeAutoMergeService } from "./auto-merge.ts";
+import type { Clock } from "../../run/ports.ts";
+import type { GitBaseMergeService } from "../../git/ports.ts";
+import type { GitHubMergeService } from "../../github/ports.ts";
+import type {
+    GitHubPullRequest,
+    GitHubPullRequestService,
+} from "../../github/ports.ts";
+import { withDisclaimer } from "../domain/hand-off.ts";
 import type {
     GitIssueOperationsService,
     GitRemoteSafetyService,
@@ -53,6 +62,10 @@ import {
     VerificationCommandError,
 } from "./verification.ts";
 import type { ReviewEvidenceFiles } from "./review-evidence.ts";
+import type { DeliveryAdoption } from "./execution-model.ts";
+import { intentRecorderFor, performGitHubIntent } from "./github-intent.ts";
+import { reviewMarker } from "../domain/github-intent.ts";
+import type { GitHubDeliveryLookupService } from "../../github/ports.ts";
 import {
     checkSignal,
     issueProgress,
@@ -74,11 +87,16 @@ type VerificationAttempt =
 
 /**
  * The mutable view of the review loop's checkout: where HEAD is (the
- * checkpoint, or the newest local candidate commit), the invariant sessions
+ * checkpoint, or the newest published candidate commit), the invariant sessions
  * must leave intact, and the candidate subjects so far.
  */
 type ReviewState = {
     head: string;
+    nextSubject?: string;
+    baseMerge?: boolean;
+    pullRequest?: GitHubPullRequest;
+    /** Set for an adopted delivery branch: its head is already published. */
+    adopted?: true;
     invariant: { readonly branch: string; readonly head: string };
     readonly candidateSubjects: string[];
     /** The implementer's session, which fixes continue. */
@@ -98,12 +116,22 @@ export type ReviewFixOutcome = {
     readonly unresolvedFindings: ReadonlyArray<string>;
 };
 
+export type AutoMergeDependencies = {
+    readonly github: GitHubMergeService;
+    readonly baseMerge: GitBaseMergeService;
+    readonly clock: Clock;
+};
+
 export type CandidateReviewDependencies = {
+    readonly autoMerge?: AutoMergeDependencies | undefined;
+    /** Reads the delivery branch's pull request, to recover an intent that landed. */
+    readonly deliveryLookup?: GitHubDeliveryLookupService | undefined;
     readonly operations: GitIssueOperationsService;
     readonly remoteSafety: GitRemoteSafetyService;
     readonly recovery: IssueRecoveryService;
     readonly progress: ProgressReporterService;
     readonly verification: IssueVerificationService;
+    readonly pullRequests?: GitHubPullRequestService | undefined;
     readonly reviewEvidence?: ReviewEvidenceFiles | undefined;
     /** Route a session's hand-off request; undefined when there is none. */
     readonly routeSignal: (
@@ -115,18 +143,40 @@ export type CandidateReviewDependencies = {
 
 export type CandidateReviewService = {
     /**
-     * Verify, commit a local candidate, review it on both axes and fix until
-     * approval; then deliver one commit, escalate, or fail.
+     * Verify and publish candidates, review both axes and fix until
+     * approval; then mark the PR ready, escalate, or fail.
      */
     readonly run: (
         input: WorkflowExecutorInput,
         checkpoint: IssueCheckpoint,
         invariant: { readonly branch: string; readonly head: string },
         fix: FixSession,
+        adoption?: DeliveryAdoption,
     ) => Promise<WorkflowExecutorResult>;
 };
 
-/** The two-axis review gate over local candidate commits. */
+/** The loop's starting view: the adopted head when there is one, else the checkpoint. */
+const initialReviewState = (
+    checkpoint: IssueCheckpoint,
+    invariant: { readonly branch: string; readonly head: string },
+    fix: FixSession,
+    adoption: DeliveryAdoption | undefined,
+): ReviewState => ({
+    head: adoption?.head ?? checkpoint.sha,
+    invariant,
+    candidateSubjects: [],
+    fix,
+    ...(adoption === undefined
+        ? {}
+        : {
+              adopted: true,
+              ...(adoption.pullRequest === undefined
+                  ? {}
+                  : { pullRequest: adoption.pullRequest }),
+          }),
+});
+
+/** The two-axis review gate over delivery commits. */
 export const makeCandidateReview = ({
     operations,
     remoteSafety,
@@ -134,7 +184,10 @@ export const makeCandidateReview = ({
     progress,
     verification,
     reviewEvidence,
+    pullRequests,
+    deliveryLookup,
     routeSignal,
+    autoMerge,
 }: CandidateReviewDependencies): CandidateReviewService => {
     const verifyStagedChanges = async (
         input: WorkflowExecutorInput,
@@ -185,6 +238,7 @@ export const makeCandidateReview = ({
             () =>
                 runFix(context.agent, state.fix, {
                     directory: context.repositoryPath,
+                    issue: context.issue.number,
                     title: `Repair verification for issue #${context.issue.number} (attempt ${attempt})`,
                     resumePrompt: buildVerificationResumePrompt({
                         diagnoseInvocation: skillInvocation(
@@ -266,14 +320,36 @@ export const makeCandidateReview = ({
         input: WorkflowExecutorInput,
         state: ReviewState,
         attempt: number,
-    ): Promise<CommitMessageDecision> =>
-        state.candidateSubjects.length === 0
-            ? await input.artifacts.read(
-                  IssueArtifactKind.CommitMessageDecision,
-              )
-            : { subject: `Address review findings (round ${attempt})` };
+    ): Promise<CommitMessageDecision> => {
+        if (state.nextSubject !== undefined)
+            return { subject: state.nextSubject };
+        if (state.candidateSubjects.length > 0)
+            return { subject: `Address review round ${attempt - 1}` };
+        if (state.adopted === true)
+            return {
+                subject:
+                    attempt === 1
+                        ? "Repair adopted delivery branch"
+                        : `Address review round ${attempt - 1}`,
+            };
+        return await input.artifacts.read(
+            IssueArtifactKind.CommitMessageDecision,
+        );
+    };
 
-    /** Commit the verified staged tree as a local candidate; never pushed. */
+    /**
+     * An adopted head is already published, so the first attempt commits only
+     * when a verification repair staged changes on top of it.
+     */
+    const hasCandidateToPublish = async (
+        input: WorkflowExecutorInput,
+        state: ReviewState,
+    ): Promise<boolean> =>
+        state.adopted !== true ||
+        state.candidateSubjects.length > 0 ||
+        (await operations.hasStagedChanges(input.context.repositoryPath));
+
+    /** Commit and publish the verified staged tree before reviewing it. */
     const commitCandidate = async (
         input: WorkflowExecutorInput,
         checkpoint: IssueCheckpoint,
@@ -281,26 +357,106 @@ export const makeCandidateReview = ({
         attempt: number,
     ): Promise<void> => {
         const { context } = input;
-        const message = await candidateMessage(input, state, attempt);
+        const original = await candidateMessage(input, state, attempt);
+        const message = {
+            ...original,
+            body: [original.body, `Ralphie-Run: ${context.runId}`]
+                .filter(Boolean)
+                .join("\n\n"),
+        };
+        const previousHead = state.head;
+        checkSignal(context.signal);
         const candidate = await stage(
             progress,
             input,
             "commit",
             `Creating candidate commit (attempt ${attempt}/${reviewBudget(context)})...`,
-            () => operations.commitCandidate(context.repositoryPath, message),
-            "Candidate commit created locally.",
+            () => operations.commit(context.repositoryPath, message),
+            "Candidate commit created.",
             undefined,
             { attempt, maxAttempts: reviewBudget(context) },
         );
         state.head = candidate.sha;
         state.invariant = { branch: checkpoint.branch, head: candidate.sha };
         state.candidateSubjects.push(message.subject);
+        await input.artifacts.write(
+            IssueArtifactKind.CreatedCommit,
+            candidate,
+            context.signal,
+        );
+        await remoteSafety.verifyDirectPush({
+            repository: context.repository,
+            repositoryPath: context.repositoryPath,
+            branch: context.targetBranch,
+            intendedBaseSha: previousHead,
+            expectedCommitSha: candidate.sha,
+            allowMissingBranch: attempt === 1 && state.adopted !== true,
+            ...(state.baseMerge ? { allowBaseMerge: true } : {}),
+            pushMode: "non-force",
+        });
+        checkSignal(context.signal);
+        await operations.push(
+            context.repositoryPath,
+            context.targetBranch,
+            candidate.sha,
+        );
+        delete state.nextSubject;
+        delete state.baseMerge;
+        if (pullRequests === undefined)
+            throw new RalphieError({
+                message: "PR delivery requires a pull request service.",
+            });
+        if (state.pullRequest === undefined) {
+            const summary = await input.artifacts.read(
+                IssueArtifactKind.ImplementationSummary,
+            );
+            checkSignal(context.signal);
+            state.pullRequest = await openDraft(
+                input,
+                original.subject,
+                summary,
+            );
+        }
+    };
+
+    /** Opens the delivery draft under a write-ahead intent; a landed draft is reused. */
+    const openDraft = (
+        input: WorkflowExecutorInput,
+        title: string,
+        summary: string,
+    ): Promise<GitHubPullRequest> => {
+        const { context } = input;
+        const branch = context.targetBranch;
+        const base = context.baseBranch!;
+        return performGitHubIntent({
+            artifacts: input.artifacts,
+            intent: { kind: "pr-open", branch },
+            ...(context.signal === undefined ? {} : { signal: context.signal }),
+            recover: async () => {
+                const found = await deliveryLookup?.lookupByBranch(
+                    context.repository,
+                    branch,
+                    base,
+                );
+                return found?.state === "open" ? { value: found } : undefined;
+            },
+            mutate: () =>
+                pullRequests!.openDraft({
+                    repository: context.repository,
+                    branch,
+                    base,
+                    title,
+                    body: withDisclaimer(
+                        `${summary}\n\nCloses #${context.issue.number}`,
+                    ),
+                }),
+        });
     };
 
     /**
      * Fold every candidate commit back into the index so the checkout is the
-     * checkpoint plus staged changes again (the shape recovery and the final
-     * commit expect). A no-op when no candidate exists.
+     * checkpoint plus staged changes again for local recovery. Published
+     * commits remain intact on the remote delivery branch. A no-op when no candidate exists.
      */
     const foldCandidates = async (
         input: WorkflowExecutorInput,
@@ -317,6 +473,50 @@ export const makeCandidateReview = ({
         state.candidateSubjects.length = 0;
     };
 
+    /** Marks the draft ready under an intent; a draft already ready is reused. */
+    const markReady = (
+        input: WorkflowExecutorInput,
+        pullRequest: GitHubPullRequest,
+    ): Promise<void> => {
+        const { context } = input;
+        return performGitHubIntent({
+            artifacts: input.artifacts,
+            intent: { kind: "pr-ready", pullRequest: pullRequest.number },
+            ...(context.signal === undefined ? {} : { signal: context.signal }),
+            recover: async () => {
+                const found = await deliveryLookup?.lookupByBranch(
+                    context.repository,
+                    context.targetBranch,
+                    context.baseBranch!,
+                );
+                return found?.number === pullRequest.number &&
+                    (found.state === "merged" ||
+                        (found.state === "open" && !found.draft))
+                    ? { value: undefined }
+                    : undefined;
+            },
+            mutate: () => pullRequests!.ready(context.repository, pullRequest),
+        });
+    };
+
+    /** A branch pushed without its draft gets one before its review runs. */
+    const openAdoptedDraft = async (
+        input: WorkflowExecutorInput,
+        state: ReviewState,
+        adoption: DeliveryAdoption | undefined,
+    ): Promise<void> => {
+        if (adoption === undefined || state.pullRequest !== undefined) return;
+        const { context, artifacts } = input;
+        const summary = artifacts.has(IssueArtifactKind.ImplementationSummary)
+            ? await artifacts.read(IssueArtifactKind.ImplementationSummary)
+            : `Resumes the delivery of issue #${context.issue.number}: ${context.issue.title}`;
+        state.pullRequest = await openDraft(
+            input,
+            context.issue.title,
+            summary,
+        );
+    };
+
     const requestReview = <Output>(
         input: WorkflowExecutorInput,
         state: ReviewState,
@@ -330,6 +530,7 @@ export const makeCandidateReview = ({
         const { context } = input;
         return requestStructuredOutput(context.agent, {
             directory: context.repositoryPath,
+            issue: context.issue.number,
             ...request,
             repositoryInvariant: state.invariant,
             verifyRepositoryInvariant: context.repositoryInvariant.verify,
@@ -445,7 +646,8 @@ export const makeCandidateReview = ({
         checkpoint: IssueCheckpoint,
     ): Promise<ReviewAttempt | WorkflowExecutorResult> => {
         const { context } = input;
-        await commitCandidate(input, checkpoint, state, attempt);
+        if (await hasCandidateToPublish(input, state))
+            await commitCandidate(input, checkpoint, state, attempt);
         const reviews = await stage(
             progress,
             input,
@@ -467,6 +669,55 @@ export const makeCandidateReview = ({
             undefined,
             { attempt, maxAttempts: reviewBudget(context) },
         );
+        const decision = combineReviews(
+            reviews.standards.output,
+            reviews.spec.output,
+        );
+        checkSignal(context.signal);
+        const pullRequest = state.pullRequest!;
+        const commitSha = state.head;
+        await performGitHubIntent({
+            artifacts: input.artifacts,
+            intent: {
+                kind: "pr-review",
+                pullRequest: pullRequest.number,
+                commitSha,
+                round: attempt,
+            },
+            ...(context.signal === undefined ? {} : { signal: context.signal }),
+            recover: async () =>
+                (await pullRequests!.reviewPosted({
+                    repository: context.repository,
+                    pullRequest,
+                    commitSha,
+                    round: attempt,
+                }))
+                    ? { value: undefined }
+                    : undefined,
+            mutate: () =>
+                pullRequests!.review({
+                    repository: context.repository,
+                    pullRequest,
+                    commitSha,
+                    body: `${withDisclaimer(
+                        `round ${attempt}: ${decision.verdict === ReviewVerdict.Approved ? "approved" : "changes requested"}\n\n${decision.summary}`,
+                    )}\n\n${reviewMarker({ round: attempt, commitSha })}`,
+                    comments: decision.findings.flatMap((finding) =>
+                        finding.file !== undefined && finding.line !== undefined
+                            ? [
+                                  {
+                                      path: finding.file,
+                                      line: finding.line,
+                                      side: finding.side ?? "RIGHT",
+                                      body: withDisclaimer(
+                                          `[${finding.severity === "blocking" ? "blocking" : "non-blocking"}] ${finding.description}`,
+                                      ),
+                                  },
+                              ]
+                            : [],
+                    ),
+                }),
+        });
         const signal = reviews.standards.handOff ?? reviews.spec.handOff;
         if (signal !== undefined)
             await foldCandidates(input, checkpoint, state);
@@ -482,82 +733,6 @@ export const makeCandidateReview = ({
                 reviews.spec.output,
             ),
         };
-    };
-
-    /**
-     * Deliver the approved work as exactly one created commit: the candidates
-     * were already folded away, so the staged tree is the approved tree.
-     */
-    const commitApprovedReview = async (
-        input: WorkflowExecutorInput,
-        checkpoint: IssueCheckpoint,
-        approvedReview: ReviewAttempt,
-        verificationEvidence: VerificationEvidence,
-    ): Promise<WorkflowExecutorResult> => {
-        const { context, artifacts } = input;
-        if (
-            approvedReview.stagedTreeSha === undefined ||
-            verificationEvidence.stagedTreeSha.toLowerCase() !==
-                approvedReview.stagedTreeSha.toLowerCase()
-        ) {
-            throw new RalphieError({
-                message:
-                    "The staged tree changed after approval; refusing to commit without a matching review.",
-            });
-        }
-        const commitMessage = await artifacts.read(
-            IssueArtifactKind.CommitMessageDecision,
-        );
-        const commit = await stage(
-            progress,
-            input,
-            "commit",
-            "Committing implementation changes...",
-            () => operations.commit(context.repositoryPath, commitMessage),
-            "Implementation changes committed.",
-        );
-        await artifacts.write(
-            IssueArtifactKind.CreatedCommit,
-            commit,
-            context.signal,
-        );
-        checkSignal(context.signal);
-        await progress.emit({
-            ...issueProgress(input),
-            stage: "commit",
-            status: "info",
-            message: "Created the issue commit.",
-            details: { commitSha: commit.sha },
-        });
-        await stage(
-            progress,
-            input,
-            "push",
-            `Pushing ${context.targetBranch}...`,
-            async () => {
-                await remoteSafety.verifyDirectPush({
-                    repository: context.repository,
-                    repositoryPath: context.repositoryPath,
-                    branch: context.targetBranch,
-                    intendedBaseSha: checkpoint.sha,
-                    expectedCommitSha: commit.sha,
-                    pushMode: "non-force",
-                });
-                await operations.push(
-                    context.repositoryPath,
-                    context.targetBranch,
-                    commit.sha,
-                );
-            },
-            `Pushed ${context.targetBranch}.`,
-            { commitSha: commit.sha },
-        );
-        return {
-            kind: IssueExecutionOutcomeKind.Completed,
-            completion: "pushed-commit",
-            commitSha: commit.sha,
-            reviewCount: approvedReview.attempt,
-        } as const;
     };
 
     const applyReviewFix = async (
@@ -581,6 +756,7 @@ export const makeCandidateReview = ({
             () =>
                 runFix(context.agent, state.fix, {
                     directory: context.repositoryPath,
+                    issue: context.issue.number,
                     title: `Address review for issue #${context.issue.number} (attempt ${attempt})`,
                     resumePrompt: buildReviewResumePrompt({
                         implementInvocation: skillInvocation(
@@ -712,49 +888,176 @@ export const makeCandidateReview = ({
         return "kind" in fixOutcome ? fixOutcome : undefined;
     };
 
-    /**
-     * Approval folds the candidates into one staged tree, reverifies it, and
-     * only then creates the single commit. A verification repair that changes
-     * the approved tree sends the loop back for another review.
-     */
-    const handleApprovedReview = async (
+    const repairAutoDelivery = async (
         input: WorkflowExecutorInput,
-        checkpoint: IssueCheckpoint,
         state: ReviewState,
-        review: ReviewAttempt,
+        reason: string,
+        subject: string,
         attempt: number,
     ): Promise<WorkflowExecutorResult | undefined> => {
-        await foldCandidates(input, checkpoint, state);
-        const finalVerification = await ensureVerificationPassing(input, state);
-        if (!("status" in finalVerification)) return finalVerification;
-        if (
-            finalVerification.verification.stagedTreeSha.toLowerCase() ===
-            review.stagedTreeSha?.toLowerCase()
-        ) {
-            return await commitApprovedReview(
-                input,
-                checkpoint,
-                review,
-                finalVerification.verification,
-            );
-        }
-        if (attempt === reviewBudget(input.context)) {
+        if (attempt >= reviewBudget(input.context))
             return {
                 kind: IssueExecutionOutcomeKind.Failed,
-                message:
-                    "Verification repair changed the staged tree after the final review attempt; refusing to commit without another review.",
+                message: `Auto delivery exhausted the review-round budget: ${reason} Pull request: ${state.pullRequest!.url}`,
+                exhausted: true,
             };
-        }
-        await progress.emit({
-            ...issueProgress(input),
-            stage: "review",
-            status: "info",
-            attempt,
-            maxAttempts: reviewBudget(input.context),
-            message:
-                "Verification repair changed the approved staged tree; reviewing the repaired tree again.",
+        const { context } = input;
+        const prompt = `Fix delivery of issue #${context.issue.number}: ${context.issue.title}\n${context.issue.body}\n${reason}\nInspect the repository and required-check logs. Make edits only; Ralphie commits and pushes.`;
+        await runFix(context.agent, state.fix, {
+            directory: context.repositoryPath,
+            issue: context.issue.number,
+            title: subject,
+            resumePrompt: prompt,
+            freshPrompt: prompt,
+            onFreshSession: reportFreshFixer(input, "review-fix"),
+            repositoryInvariant: state.invariant,
+            verifyRepositoryInvariant: context.repositoryInvariant.verify,
+            progress,
+            progressStage: "review-fix",
+            progressIssue: issueProgress(input).issue,
+            signal: context.signal,
         });
+        checkSignal(context.signal);
+        await operations.stageAll(context.repositoryPath);
+        if (!(await operations.hasStagedChanges(context.repositoryPath)))
+            return {
+                kind: IssueExecutionOutcomeKind.Failed,
+                message: `${subject} produced no changes.`,
+            };
+        state.nextSubject = subject;
+        state.baseMerge = subject === "Resolve base merge conflicts";
         return undefined;
+    };
+
+    const deliverAutomatically = async (
+        input: WorkflowExecutorInput,
+        state: ReviewState,
+        review: ReviewAttempt,
+    ): Promise<WorkflowExecutorResult | undefined> => {
+        const { context } = input;
+        if (autoMerge === undefined)
+            return {
+                kind: IssueExecutionOutcomeKind.AwaitingMerge,
+                pullRequestUrl: state.pullRequest!.url,
+                pullRequestNumber: state.pullRequest!.number,
+                commitSha: state.head,
+                reviewCount: review.attempt,
+            };
+        const original = await input.artifacts.read(
+            IssueArtifactKind.CommitMessageDecision,
+        );
+        const result = await makeAutoMergeService(
+            autoMerge.github,
+            autoMerge.clock,
+        ).deliver({
+            repository: context.repository,
+            pullRequest: state.pullRequest!,
+            record: intentRecorderFor(input.artifacts, context.signal),
+            base: context.baseBranch!,
+            headSha: state.head,
+            message: {
+                ...original,
+                body: [original.body, `Ralphie-Run: ${context.runId}`]
+                    .filter(Boolean)
+                    .join("\n\n"),
+            },
+            ...(context.signal === undefined ? {} : { signal: context.signal }),
+            syncBase: () =>
+                autoMerge.baseMerge.merge({
+                    repository: context.repository,
+                    repositoryPath: context.repositoryPath,
+                    branch: context.targetBranch,
+                    base: context.baseBranch!,
+                    expectedHead: state.head,
+                }),
+            publishBaseMerge: async () => {
+                const verified = await ensureVerificationPassing(input, state);
+                if (!("status" in verified))
+                    throw new RalphieError({
+                        message:
+                            "Base merge failed deterministic verification.",
+                    });
+                state.nextSubject = `Merge ${context.baseBranch} into delivery branch`;
+                state.baseMerge = true;
+                await commitCandidate(
+                    input,
+                    { branch: context.targetBranch, sha: state.head },
+                    state,
+                    review.attempt,
+                );
+                return state.head;
+            },
+        });
+        switch (result.kind) {
+            case "merged":
+                return {
+                    kind: IssueExecutionOutcomeKind.Completed,
+                    completion: "pushed-commit",
+                    commitSha: result.commitSha,
+                    reviewCount: review.attempt,
+                };
+            case "awaiting":
+                return {
+                    kind: IssueExecutionOutcomeKind.AwaitingMerge,
+                    pullRequestUrl: state.pullRequest!.url,
+                    pullRequestNumber: state.pullRequest!.number,
+                    commitSha: state.head,
+                    reviewCount: review.attempt,
+                };
+            case "external":
+                return {
+                    kind: IssueExecutionOutcomeKind.HandOff,
+                    route: "hand-off",
+                    reason: HandOffReason.NeedsHumanJudgment,
+                    summary: "Delivery branch moved outside Ralphie.",
+                    evidence: [state.pullRequest!.url],
+                    questions: [
+                        "Inspect the delivery branch and finish the pull request by hand.",
+                    ],
+                };
+            case "fix":
+                return repairAutoDelivery(
+                    input,
+                    state,
+                    result.reason,
+                    result.subject,
+                    review.attempt,
+                );
+        }
+    };
+
+    const handleApprovedReview = async (
+        input: WorkflowExecutorInput,
+        state: ReviewState,
+        review: ReviewAttempt,
+    ): Promise<WorkflowExecutorResult | undefined> => {
+        const final = await ensureVerificationPassing(input, state);
+        if (!("status" in final)) return final;
+        if (final.verification.stagedTreeSha !== review.stagedTreeSha) {
+            if (review.attempt === reviewBudget(input.context))
+                return {
+                    kind: IssueExecutionOutcomeKind.Failed,
+                    message:
+                        "Verification repair changed the staged tree after the final review attempt; refusing delivery without another review.",
+                };
+            return undefined;
+        }
+        checkSignal(input.context.signal);
+        await input.context.repositoryInvariant.verify(
+            input.context.repositoryPath,
+            state.invariant,
+            input.context.signal,
+        );
+        await markReady(input, state.pullRequest!);
+        if (input.context.merge !== "human")
+            return deliverAutomatically(input, state, review);
+        return {
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+            pullRequestUrl: state.pullRequest!.url,
+            pullRequestNumber: state.pullRequest!.number,
+            commitSha: state.head,
+            reviewCount: review.attempt,
+        };
     };
 
     const finishReviewAttempt = async (
@@ -767,13 +1070,7 @@ export const makeCandidateReview = ({
         isRepeated: boolean,
     ): Promise<WorkflowExecutorResult | undefined> =>
         review.decision.verdict === ReviewVerdict.Approved
-            ? await handleApprovedReview(
-                  input,
-                  checkpoint,
-                  state,
-                  review,
-                  attempt,
-              )
+            ? await handleApprovedReview(input, state, review)
             : await handleReviewDecision(
                   input,
                   checkpoint,
@@ -789,15 +1086,12 @@ export const makeCandidateReview = ({
         checkpoint: IssueCheckpoint,
         invariant: { readonly branch: string; readonly head: string },
         fix: FixSession,
+        adoption?: DeliveryAdoption,
     ): Promise<WorkflowExecutorResult> => {
         const { context, artifacts } = input;
         const reviews: ReviewAttempt[] = [];
-        const state: ReviewState = {
-            head: checkpoint.sha,
-            invariant,
-            candidateSubjects: [],
-            fix,
-        };
+        const state = initialReviewState(checkpoint, invariant, fix, adoption);
+        await openAdoptedDraft(input, state, adoption);
         const maxRounds = reviewBudget(context);
         for (let attempt = 1; attempt <= maxRounds; attempt += 1) {
             checkSignal(context.signal);

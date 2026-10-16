@@ -123,6 +123,7 @@ const verifyRemoteBase = (
     input: GitRemoteSafetyInput,
     remote: string,
 ): void => {
+    if (input.allowMissingBranch === true && remote.trim() === "") return;
     const remoteSha = remote.split(/\s+/)[0] ?? "";
     const normalizedRemoteSha = remoteSha.toLowerCase();
     const remoteIsIntendedBase =
@@ -154,7 +155,10 @@ const verifyAheadBehindCounts = (
     }
     const [behind, ahead] = counts;
     const expectedAhead = input.expectedCommitSha === undefined ? 0 : 1;
-    if (behind !== 0 || ahead !== expectedAhead) {
+    if (
+        behind !== 0 ||
+        (input.allowBaseMerge === true ? ahead < 1 : ahead !== expectedAhead)
+    ) {
         fail(
             "diverged-base",
             "require-expected-base",
@@ -169,6 +173,27 @@ export const makeGitRemoteSafetyService = (
 ): GitRemoteSafetyService => ({
     verifyDirectPush: async (input) => {
         const slug = validateDirectPushInput(input);
+        if (input.allowBaseMerge === true) {
+            const parent = (
+                await requireSuccess(
+                    runner,
+                    "git",
+                    [
+                        "-C",
+                        input.repositoryPath,
+                        "rev-parse",
+                        `${input.expectedCommitSha}^1`,
+                    ],
+                    "Failed to inspect the base merge parent.",
+                )
+            ).stdout;
+            if (parent !== input.intendedBaseSha)
+                fail(
+                    "diverged-base",
+                    "require-expected-base",
+                    "Base merge must have the previously owned commit as its first parent.",
+                );
+        }
         const origin = await readAndVerifyOrigin(runner, input, slug);
 
         const localBranch = (

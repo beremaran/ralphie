@@ -34,6 +34,7 @@ describe("structured-output post-run verification cancellation", () => {
             {
                 directory: "/work/repository",
                 role: "triager",
+                issue: 1,
                 title: "task",
                 prompt: "Do the work.",
                 schema,
@@ -62,6 +63,7 @@ describe("structured-output post-run verification cancellation", () => {
         await requestStructuredOutput(structuredClient({ ok: true }), {
             directory: "/work/repository",
             role: "triager",
+            issue: 1,
             title: "task",
             prompt: "Do the work.",
             schema,
@@ -81,6 +83,7 @@ describe("structured-output post-run verification cancellation", () => {
             {
                 directory: "/work/repository",
                 role: "triager",
+                issue: 1,
                 title: "task",
                 prompt: "Do the work.",
                 schema,
@@ -111,6 +114,7 @@ describe("structured-output post-run verification cancellation", () => {
                 requestStructuredOutput(structuredClient({ ok: true }), {
                     directory: fixture.repositoryPath,
                     role: "triager",
+                    issue: 1,
                     title: "task",
                     prompt: "Do the work.",
                     schema,
@@ -136,6 +140,7 @@ describe("structured-output post-run verification cancellation", () => {
         await requestStructuredOutput(structuredClient({ ok: true }), {
             directory: "/work/repository",
             role: "triager",
+            issue: 1,
             title: "task",
             prompt: "Do the work.",
             schema,

@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import { HAND_OFF_MARKER } from "../src/github/adapters/hand-off.ts";
-import { RalphieExitCode } from "../src/workflow/exit-code.ts";
 import {
     allIssuesListed,
-    HALTED_EXIT_CODE,
     type ImplementationEvidence,
     judgeHandOff,
     judgeImplementation,
@@ -15,6 +13,7 @@ import {
     parseRunLog,
     smokeVerdict,
     parseSmokeOptions,
+    ralphieRunArguments,
     requireLiveOptIn,
     requireScratchRepository,
     ALLOW_LIVE_ENV,
@@ -72,6 +71,22 @@ describe("live smoke guard", () => {
         const config = smokeConfig("codex", "/tmp/w");
         expect(config).toContain("default: codex");
         expect(config).toContain("requireLabels: [smoke-codex]");
+    });
+
+    test("drives the 1.0 drain command with the tracked repository", () => {
+        expect(
+            ralphieRunArguments("/repo/index.ts", "owner/repo", "/config"),
+        ).toEqual([
+            "bun",
+            "run",
+            "/repo/index.ts",
+            "drain",
+            "owner/repo",
+            "--config",
+            "/config",
+            "--output",
+            "json",
+        ]);
     });
 });
 
@@ -154,14 +169,7 @@ describe("live smoke evidence", () => {
 });
 
 describe("live smoke verdicts", () => {
-    test("uses the exit code Ralphie reports for a halt", () => {
-        expect(HALTED_EXIT_CODE).toBe(RalphieExitCode.Halted);
-    });
-
-    test("a halt is inconclusive, never a pass or a fail", () => {
-        expect(smokeVerdict(HALTED_EXIT_CODE, ["ralphie exited 75"])).toBe(
-            "INCONCLUSIVE",
-        );
+    test("a run passes only with a zero exit and no problems", () => {
         expect(smokeVerdict(0, [])).toBe("PASS");
         expect(smokeVerdict(0, ["x"])).toBe("FAIL");
         expect(smokeVerdict(1, ["ralphie exited 1"])).toBe("FAIL");

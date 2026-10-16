@@ -457,7 +457,9 @@ place where the diff breaks a documented standard, and cite the file and rule
 in "standard". Use kind "smell" for baseline smells (name the smell in
 "standard"); smells are judgement calls and never block. Do not judge whether
 the change matches the issue; another reviewer does that. Include file and line
-only when the diff supports them. The summary states the overall conclusion.
+only when the diff supports them. For each located finding, include "side":
+"LEFT" for a deleted line using its old-file line number, or "RIGHT" for an
+added or unchanged line using its new-file line number. The summary states the overall conclusion.
 
 ${reviewBoundary}
 
@@ -486,8 +488,10 @@ line in "requirement" for each finding:
 - kind "scope_creep": behaviour in the diff that was not asked for.
 Report only real gaps; an empty findings list means the diff satisfies the
 contract. Do not judge code style or documented coding standards; another
-reviewer does that. Include file and line only when the diff supports them. The
-summary states the overall conclusion.
+reviewer does that. Include file and line only when the diff supports them.
+For each located finding, include "side": "LEFT" for a deleted line using its
+old-file line number, or "RIGHT" for an added or unchanged line using its
+new-file line number. The summary states the overall conclusion.
 
 ${reviewBoundary}
 

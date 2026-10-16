@@ -13,7 +13,10 @@ makes tests straightforward without a framework-specific execution model.
 ```mermaid
 flowchart LR
     U[Operator] --> CLI["Inbound adapter<br/>command.ts / cli.ts / options.ts"]
-    CLI --> CTX["Bounded contexts<br/>agent · config · git · github · harness · issues<br/>process · progress · run · workflow · workspace"]
+    U --> WEB["Browser app<br/>web/"]
+    WEB --> SRV["Local HTTP server<br/>server context"]
+    CLI --> CTX["Bounded contexts<br/>agent · config · git · github · harness · issues<br/>process · progress · run · server · workflow · workspace"]
+    SRV --> CTX
     CTX --> PORTS["<context>/ports.ts + /domain"]
     PORTS -. implemented by .-> AD["<context>/adapters/"]
     AD --> GH[GitHub API]
@@ -37,12 +40,14 @@ that binds concrete adapters into the runtime bundle.
 | `github` | `src/github/` | Issue value objects, repository slug parsing, and the Octokit/`gh` adapters. |
 | `git` | `src/git/` | Checkout preparation, checkpoints, issue operations, invariants, and remote-safety adapters. |
 | `issues` | `src/issues/` | Domain (`domain/`), executors and artifact/recovery logic (`app/`), filesystem adapters (`adapters/`). |
-| `progress` | `src/progress/` | `ports.ts` contract plus the OpenTUI interactive adapter and the plain/JSON adapters. It renders only harness-neutral session events and imports nothing from `agent` or a harness adapter. |
+| `progress` | `src/progress/` | `ports.ts` contract plus one coordinator adapter that records progress and session events in the run's event log and, with `--output json`, writes the same records to stdout as JSON Lines. The `lifecycle` helpers format the stderr lines. It handles only harness-neutral session events and imports nothing from `agent` or a harness adapter. |
 | `run` | `src/run/` | Versioned run-state schemas, the state/event-log ports, and their adapters. |
+| `server` | `src/server/` | The browser boundary: pure `app/` modules apply the request guard, exchange launch tokens for cookies, and route the repository, config, runs and live-stream APIs, accepting `Request` and producing `Response`; `adapters/http.ts` binds `Bun.serve` and serves the built `dist/ui` assets. |
 | `process` | `src/process/` | Bounded command runner port (timeout, abort, stdin, streamed stdout lines), the helper, and its adapter. |
 | `workspace` | `src/workspace/` | Path expansion, the workspace port, and the protected-removal adapter. |
 | `workflow` | `src/workflow/` | Issue-workflow orchestration, the runtime bundle port, and exit-code policy. |
-| Inbound adapter | `src/command.ts`, `src/cli.ts`, `src/options.ts` | CLI parsing, terminal detection, and the top-level error boundary. |
+| Browser app | `web/` | The React 19 operator UI over the server API: repository rail, Run and History tabs, transcript pane, and the config editor. Browser code uses `fetch`/`EventSource` only in `web/src/api/` and imports `src/` types only. |
+| Inbound adapter | `src/command.ts`, `src/cli.ts`, `src/options.ts` | CLI parsing, terminal detection, the `ralphie run` server assembly, and the top-level error boundary. |
 | Composition root | `src/runtime.ts` | Builds concrete adapters and exposes them as the workflow runtime bundle. |
 | Shared kernel | `src/shared/` | Errors and terminal-control sanitization used by every context. |
 
@@ -65,7 +70,7 @@ driving `IssueWorkflow` port that the CLI invokes.
 
 The progress contract lives in `src/progress/ports.ts`; `src/progress/adapters/`
 implements it and is imported only by the composition root. `src/command.ts`
-owns the terminal decision and passes one shared `RunEventLog` to the
+takes the run-history lock (`src/run/app/lock.ts`, file access behind `RunLockStore`) and passes one shared `RunEventLog` to the
 coordinator (for persistence) and the runtime (the run closes it before
 removing the workspace). `tests/architecture.test.ts` enforces the adapter
 import rules, the no-I/O rule for non-adapter code, the Octokit confinement
@@ -159,4 +164,58 @@ the normal check gate.
 | Git checkpoints, safety, and branches | `src/git/` |
 | Durable run state, artifacts, diagnostics, and event audit | `src/issues/app/artifacts.ts`, `src/issues/app/recovery.ts`, `src/run/`, `src/issues/adapters/` |
 | Driving port and runtime bundle | `src/workflow/ports.ts`, `src/runtime.ts` |
-| Execution contracts, presentation, and exit semantics | `src/*/ports.ts`, `src/progress/adapters/` (OpenTUI, plain, JSON), `src/workflow/exit-code.ts` |
+| Execution contracts, presentation, and exit semantics | `src/*/ports.ts`, `src/progress/adapters/` (JSON Lines and lifecycle lines), `src/workflow/exit-code.ts` |
+
+## Browser application
+
+The React 19 application lives in `web/`, outside the server's `src/` tree. Its
+TypeScript configuration provides DOM types without Bun globals; browser tests
+use a separate configuration. The server never imports browser modules. Browser
+imports from `src/` are type-only and target ports or domain modules. Browser
+code uses no Node, Bun, lockfile or harness SDK modules. Network access (`fetch`
+and `EventSource`) belongs in `web/src/api/`. Projection code in
+`web/src/projection/` receives time and identity as inputs. Architecture tests
+enforce these boundaries.
+
+The browser bundle is built ahead of time into `dist/ui`. UI dependencies are
+development dependencies because the browser consumes emitted assets. Tailwind
+v4 and the hand-written shadcn `radix-nova` configuration live in `web/`;
+complexity checks are disabled only for copied components under `components/ui`
+and `components/ai-elements`.
+
+## Local HTTP server
+
+The `server` context owns the browser boundary. Pure `server/app/` modules apply
+the Host, Origin and fetch-metadata guard, exchange launch tokens for cookies,
+route authenticated requests and attach response security headers. They accept
+`Request` and produce `Response` without opening a socket. API handlers are
+injected so later server features can consume other contexts through their ports.
+
+`server/adapters/http.ts` binds `Bun.serve` and resolves the built `dist/ui` assets
+relative to its module, checking both path traversal and symlink containment.
+Extensionless browser paths receive the HTML shell; unknown API paths receive a
+JSON error. Token generation and opening the system browser have separate
+adapters. The command binds the listener before acquiring the shared run-history
+lock and publishes only its token-free URL in that lock.
+
+### Runs API and live stream
+
+`server/app/runs.ts` is the server's run manager. It holds the runs this process
+executes, enforces one active or interrupted run per repository, and drives each
+run's controls through the run-control port (`run/ports.ts`). A run starts through
+the same prepare-then-execute path as `drain`: the command checks configuration and
+harnesses, then runs the workflow with the shared runtime, the live issue-settings
+reader and the run's control. Every server run shares the process slot pool.
+
+`server/app/runs-api.ts` routes `/api/runs`, `/api/repositories/:owner/:repo/runs`
+and `/api/stream`. `server/app/stream.ts` builds one client's SSE body, and
+`server/app/sse.ts` holds the pure framing and line-indexed record parsing.
+`server/app/changes.ts` fans server-level changes out to open streams. The
+events adapter (`server/adapters/run-events.ts`) reads `events.jsonl`; the
+command passes it the path, so the server context imports no other context's
+adapter.
+
+Request and response shapes are plain types in `server/ports.ts`, shared by the
+browser. Run history (`run/`) is never written by the server's routes except
+through the run manager, `RunHistory` port.
+

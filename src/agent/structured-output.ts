@@ -23,6 +23,7 @@ import {
 
 export type StructuredOutputRequest<Output> = {
     readonly role: HarnessRole;
+    readonly issue: number;
     readonly access?: SessionAccess;
     readonly directory: string;
     readonly title: string;

@@ -48,6 +48,7 @@ harnessServiceContract({
 
 const base: SessionRequest = {
     role: "implementer",
+    issue: 1,
     harness: "claude",
     prompt: "p",
     directory: "/work/repo",
@@ -68,6 +69,7 @@ describe("fake harness scripting", () => {
         const second = await fake.service.run({
             ...base,
             role: "spec-reviewer",
+            issue: 1,
             resultSchema: schema,
         });
 

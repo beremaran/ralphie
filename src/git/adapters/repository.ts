@@ -87,6 +87,8 @@ const runGit = (
         signal === undefined ? undefined : { signal },
     );
 
+const fullShaPattern = /^[0-9a-f]{40}$/i;
+
 const requireGit = async (
     runner: CommandRunnerService,
     repositoryPath: string,
@@ -258,6 +260,46 @@ const prepareRepositoryState = async (
 export const makeGitRepositoryService = (
     runner: CommandRunnerService,
 ): GitRepositoryService => ({
+    createWorktree: async (clonePath, path, base) => {
+        await mkdir(dirname(path), { recursive: true });
+        await requireGit(
+            runner,
+            clonePath,
+            ["fetch", "--prune", "origin"],
+            "Failed to refresh the issue base.",
+        );
+        await requireGit(
+            runner,
+            clonePath,
+            [
+                "worktree",
+                "add",
+                "--detach",
+                path,
+                fullShaPattern.test(base)
+                    ? base
+                    : `refs/remotes/origin/${base}`,
+            ],
+            "Failed to create the issue worktree.",
+        );
+    },
+    removeWorktree: async (clonePath, path) => {
+        await requireGit(
+            runner,
+            clonePath,
+            ["worktree", "remove", "--force", path],
+            "Failed to remove the issue worktree.",
+        );
+    },
+    worktreeHead: async (path) => {
+        if (!(await pathExists(path))) return undefined;
+        const result = await runner.run(
+            "git",
+            ["-C", path, "rev-parse", "--verify", "HEAD"],
+            { trimStdout: true },
+        );
+        return result.exitCode === 0 ? result.stdout.trim() : undefined;
+    },
     verifyInstalled: async () => {
         await requireSuccess(
             runner,

@@ -70,6 +70,7 @@ export type SourceReachabilityModule = {
 export type SourceReachabilityReport = {
     readonly roots: {
         readonly production: string;
+        readonly web: string;
         readonly build: string;
     };
     readonly modules: readonly SourceReachabilityModule[];
@@ -94,10 +95,16 @@ const resolveRelativeSource = (
     from: string,
     specifier: string,
 ): string | undefined => {
-    if (!isRelativeSpecifier(specifier)) return undefined;
-    const raw = resolve(dirname(from), specifier);
+    if (!isRelativeSpecifier(specifier) && !specifier.startsWith("@/"))
+        return undefined;
+    const raw = specifier.startsWith("@/")
+        ? resolve(root, "web/src", specifier.slice(2))
+        : resolve(dirname(from), specifier);
+    // TypeScript ESM convention: `./x.js` names the `x.ts` source beside it.
+    const source = raw.replace(/\.js$/, ".ts");
     const candidates = [
         raw,
+        source,
         `${raw}.ts`,
         `${raw}.tsx`,
         `${raw}.d.ts`,
@@ -220,6 +227,35 @@ const addExport = (
     exports.set(record.name, "value");
 };
 
+/** The relative specifier of a dynamic `import("./x")` or a `new URL("./x", import.meta.url)` worker entry. */
+const lazyEdgeSpecifier = (node: ts.Node): string | undefined => {
+    if (
+        ts.isCallExpression(node) &&
+        node.expression.kind === ts.SyntaxKind.ImportKeyword
+    ) {
+        const [argument] = node.arguments;
+        return argument !== undefined && ts.isStringLiteralLike(argument)
+            ? argument.text
+            : undefined;
+    }
+    if (
+        ts.isNewExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "URL"
+    ) {
+        const [target, base] = node.arguments ?? [];
+        if (
+            target !== undefined &&
+            base !== undefined &&
+            ts.isStringLiteralLike(target) &&
+            target.text.startsWith(".") &&
+            base.getText().endsWith("import.meta.url")
+        )
+            return target.text;
+    }
+    return undefined;
+};
+
 const parseModule = (
     root: string,
     path: string,
@@ -233,7 +269,7 @@ const parseModule = (
         sourceText,
         ts.ScriptTarget.Latest,
         true,
-        ts.ScriptKind.TS,
+        path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
     );
     const exports = new Map<string, ExportRecord["kind"]>();
     const mappings: ExportMapping[] = [];
@@ -325,6 +361,15 @@ const parseModule = (
         }
     }
 
+    // Lazy imports and worker entries are production edges too; they name no exports, so demand all of them.
+    const visitLazyEdges = (node: ts.Node): void => {
+        const specifier = lazyEdgeSpecifier(node);
+        if (specifier !== undefined)
+            edgeFor(node, specifier, "value", ["*"], false);
+        ts.forEachChild(node, visitLazyEdges);
+    };
+    visitLazyEdges(sourceFile);
+
     for (const statement of sourceFile.statements) {
         if (!ts.isExportAssignment(statement)) continue;
         if (statement.isExportEquals) continue;
@@ -410,11 +455,17 @@ const addReachability = (
 
 const sourceFiles = async (root: string): Promise<readonly string[]> => {
     const files: string[] = [];
-    for await (const file of new Bun.Glob("src/**/*.ts").scan({
-        cwd: root,
-        absolute: true,
-    })) {
-        files.push(resolve(file));
+    for (const pattern of [
+        "src/**/*.ts",
+        "web/src/**/*.ts",
+        "web/src/**/*.tsx",
+    ]) {
+        for await (const file of new Bun.Glob(pattern).scan({
+            cwd: root,
+            absolute: true,
+        })) {
+            files.push(resolve(file));
+        }
     }
     return files.sort();
 };
@@ -436,8 +487,14 @@ export const analyzeSourceReachability = async (
 ): Promise<SourceReachabilityReport> => {
     const root = resolve(repositoryRoot);
     const productionRoot = resolve(root, "index.ts");
+    const webRoot = resolve(root, "web/src/main.tsx");
     const buildRoot = resolve(root, "scripts/build.ts");
-    const files = [productionRoot, buildRoot, ...(await sourceFiles(root))];
+    const files = [
+        productionRoot,
+        webRoot,
+        buildRoot,
+        ...(await sourceFiles(root)),
+    ];
     const parsedByPath = new Map<string, ParsedModule>();
     const unresolved: string[] = [];
     for (const path of files) {
@@ -461,6 +518,7 @@ export const analyzeSourceReachability = async (
         readonly mode: "production-value" | "production-type" | "build";
     }> = [
         { path: productionRootPath, mode: "production-value" },
+        { path: relativePath(root, webRoot), mode: "production-value" },
         { path: buildRootPath, mode: "build" },
     ];
     while (queue.length > 0) {
@@ -561,7 +619,9 @@ export const analyzeSourceReachability = async (
     }
 
     const modules = [...parsedByPath.entries()]
-        .filter(([path]) => path.startsWith("src/"))
+        .filter(
+            ([path]) => path.startsWith("src/") || path.startsWith("web/src/"),
+        )
         .map(([path, module]) => {
             const state = reachability.get(path) as Reachability;
             const usageByName = exportUsage.get(path) ?? new Map();
@@ -598,6 +658,7 @@ export const analyzeSourceReachability = async (
     return {
         roots: {
             production: productionRootPath,
+            web: relativePath(root, webRoot),
             build: buildRootPath,
         },
         modules,

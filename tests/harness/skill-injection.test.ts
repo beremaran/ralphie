@@ -17,6 +17,7 @@ import {
     skillInvocation,
     skillLocation,
 } from "../../src/harness/app/skill-injection.ts";
+import { CommandRunnerLive } from "../../src/process/adapters/command-runner.ts";
 import { HARNESS_NAMES } from "../../src/harness/ports.ts";
 import { makeScriptedAdapter } from "./scripted-adapter.ts";
 
@@ -139,6 +140,7 @@ const sessionView = async (harness: string, during?: () => Promise<void>) => {
     });
     const outcome = await service.run({
         role: "implementer",
+        issue: 1,
         harness,
         prompt: "go",
         directory: checkout,
@@ -147,6 +149,46 @@ const sessionView = async (harness: string, during?: () => Promise<void>) => {
     });
     return { outcome, seen, location };
 };
+
+test("sessions inject skills in a linked worktree without staging their files", async () => {
+    const repository = join(root, "main");
+    await CommandRunnerLive.run("git", ["init", "-q", repository]);
+    await CommandRunnerLive.run("git", [
+        "-C",
+        repository,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "initial",
+    ]);
+    await rm(checkout, { recursive: true, force: true });
+    await CommandRunnerLive.run("git", [
+        "-C",
+        repository,
+        "worktree",
+        "add",
+        "-qb",
+        "session",
+        checkout,
+    ]);
+    const { outcome, seen } = await sessionView("opencode", async () => {
+        const status = await CommandRunnerLive.run("git", [
+            "-C",
+            checkout,
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        ]);
+        expect(status.stdout).toBe("");
+    });
+    expect(outcome.ok).toBe(true);
+    expect(seen["tdd"]).toBe("ralphie tdd");
+    expect(await exists(join(checkout, ".opencode/skills/tdd"))).toBe(false);
+});
 
 describe("skill injection per harness", () => {
     for (const harness of HARNESS_NAMES) {
@@ -305,5 +347,62 @@ describe("skillInvocation", () => {
         expect(skillInvocation("codex", "tdd")).toBe("$tdd");
         expect(skillInvocation("pi", "tdd")).toBe("/skill:tdd");
         expect(skillInvocation("opencode", "tdd")).toContain("tdd");
+    });
+});
+describe("skill source per request", () => {
+    test("a request's skillsDirectory replaces the one the preparation was built with", async () => {
+        const issueSkills = join(root, "issue-skills");
+        await mkdir(join(issueSkills, "issue-only"), { recursive: true });
+        await writeFile(
+            join(issueSkills, "issue-only", "SKILL.md"),
+            "issue skill",
+        );
+        const seen: Record<string, string | undefined> = {};
+        const scripted = makeScriptedAdapter({
+            name: "claude",
+            nativeSchema: true,
+            turns: [
+                { outcome: { ok: true, harnessSessionID: "s", text: "ok" } },
+            ],
+        });
+        const adapter = {
+            ...scripted.adapter,
+            runTurn: async (
+                turn: Parameters<typeof scripted.adapter.runTurn>[0],
+            ) => {
+                seen.issueOnly = await readFile(
+                    join(checkout, ".claude/skills/issue-only/SKILL.md"),
+                    "utf8",
+                ).catch(() => undefined);
+                seen.tdd = await readFile(
+                    join(checkout, ".claude/skills/tdd/SKILL.md"),
+                    "utf8",
+                ).catch(() => undefined);
+                return await scripted.adapter.runTurn(turn);
+            },
+        };
+        const service = makeHarnessService({
+            adapters: { claude: adapter },
+            listener: () => {},
+            ids: { next: () => "id" },
+            preparation: makeSessionPreparation({
+                fileSystem: nodeSkillFileSystem,
+                skillsDirectory: skills,
+                labels: LABELS,
+            }),
+        });
+        const outcome = await service.run({
+            role: "implementer",
+            issue: 1,
+            harness: "claude",
+            prompt: "go",
+            directory: checkout,
+            access: "safe",
+            timeoutMs: 1000,
+            skillsDirectory: issueSkills,
+        });
+        expect(outcome.ok).toBe(true);
+        expect(seen.issueOnly).toBe("issue skill");
+        expect(seen.tdd).toBeUndefined();
     });
 });

@@ -64,6 +64,7 @@ harnessServiceContract({
 
 const request: SessionRequest = {
     role: "implementer",
+    issue: 1,
     harness: "scripted",
     prompt: "Implement the issue",
     directory: "/work/repo",

@@ -13,7 +13,8 @@ export type StartupReport = {
 };
 
 export type StartupCheckInput = {
-    readonly roles: RoleAssignments;
+    /** The roles to check; a later check may cover only the roles it has not seen. */
+    readonly roles: Partial<RoleAssignments>;
     readonly maxBudgetUsd?: number | undefined;
     /** Whether AFK triage runs; the triager needs no harness when it does not. */
     readonly triageEnabled?: boolean | undefined;
@@ -27,11 +28,12 @@ export type HarnessStartupChecker = (
 
 /** The roles each harness is assigned, in the roles' own order. */
 const rolesByHarness = (
-    roles: RoleAssignments,
+    roles: Partial<RoleAssignments>,
     triageEnabled: boolean,
 ): ReadonlyMap<string, ReadonlyArray<string>> => {
     const grouped = new Map<string, string[]>();
     for (const [role, assignment] of Object.entries(roles)) {
+        if (assignment === undefined) continue;
         if (role === "triager" && !triageEnabled) continue;
         grouped.set(assignment.harness, [
             ...(grouped.get(assignment.harness) ?? []),
@@ -42,12 +44,13 @@ const rolesByHarness = (
 };
 
 const safeEditingRoles = (
-    roles: RoleAssignments,
+    roles: Partial<RoleAssignments>,
     harness: string,
 ): ReadonlyArray<string> =>
     EDITING_ROLES.filter(
         (role) =>
-            roles[role].harness === harness && roles[role].approval === "safe",
+            roles[role]?.harness === harness &&
+            roles[role]?.approval === "safe",
     );
 
 const approvalFix = (harness: string, editing: ReadonlyArray<string>): string =>
@@ -91,7 +94,7 @@ const installationErrors = async (
 
 const approvalErrors = async (
     probe: HarnessProbe,
-    roles: RoleAssignments,
+    roles: Partial<RoleAssignments>,
     installed: ReadonlyArray<string>,
 ): Promise<ReadonlyArray<string>> => {
     const errors: string[] = [];

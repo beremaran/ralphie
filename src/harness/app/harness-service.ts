@@ -206,6 +206,9 @@ const runPrepared = async (
         release = await preparation({
             directory: request.directory,
             harness: request.harness,
+            ...(request.skillsDirectory === undefined
+                ? {}
+                : { skillsDirectory: request.skillsDirectory }),
         });
     } catch (error) {
         const message = errorMessage(error);
@@ -241,6 +244,8 @@ export const makeHarnessService = (deps: Dependencies): HarnessService => {
             sessionID: deps.ids.next(),
             directory: request.directory,
             harness: request.harness,
+            role: request.role,
+            issue: request.issue,
             ...(request.title === undefined ? {} : { title: request.title }),
         };
         const emit = (event: SessionEvent): void =>

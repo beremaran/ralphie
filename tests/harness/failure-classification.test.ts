@@ -115,6 +115,7 @@ describe("failure classification", () => {
 describe("the harness service classifies adapter failures", () => {
     const request: SessionRequest = {
         role: "implementer",
+        issue: 1,
         harness: "scripted",
         prompt: "go",
         directory: "/work/repo",

@@ -79,3 +79,34 @@ test("prepares an existing repository through the command runner", async () => {
         await rm(workspace, { recursive: true, force: true });
     }
 });
+test("creates and removes an isolated issue worktree without changing the clone branch", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "ralphie-worktree-"));
+    try {
+        const operations: ReadonlyArray<string>[] = [];
+        const service = makeGitRepositoryService({
+            run: async (_command, args) => {
+                operations.push(args);
+                return result();
+            },
+        });
+        const clone = join(workspace, "clone");
+        const issue = join(workspace, "issues", "42");
+        await service.createWorktree(clone, issue, "develop");
+        await service.removeWorktree(clone, issue);
+        expect(operations).toEqual([
+            ["-C", clone, "fetch", "--prune", "origin"],
+            [
+                "-C",
+                clone,
+                "worktree",
+                "add",
+                "--detach",
+                issue,
+                "refs/remotes/origin/develop",
+            ],
+            ["-C", clone, "worktree", "remove", "--force", issue],
+        ]);
+    } finally {
+        await rm(workspace, { recursive: true, force: true });
+    }
+});

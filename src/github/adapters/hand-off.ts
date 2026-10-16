@@ -50,7 +50,7 @@ const ensureComment = async (
     repository: string,
     issueNumber: number,
     body: string,
-): Promise<GitHubHandOffResult["comment"]> => {
+): Promise<GitHubHandOffResult> => {
     const parameters = {
         ...repositoryParameters(repository),
         issue_number: issueNumber,
@@ -73,16 +73,20 @@ const ensureComment = async (
     }
     const existing = comments[0];
     if (existing === undefined) {
-        await client.rest.issues.createComment({ ...parameters, body });
-        return "created";
+        const created = await client.rest.issues.createComment({
+            ...parameters,
+            body,
+        });
+        return { comment: "created", commentId: created.data.id };
     }
-    if (existing.body === body) return "unchanged";
+    if (existing.body === body)
+        return { comment: "unchanged", commentId: existing.id };
     await client.rest.issues.updateComment({
         ...repositoryParameters(repository),
         comment_id: existing.id,
         body,
     });
-    return "updated";
+    return { comment: "updated", commentId: existing.id };
 };
 
 const isNotFound = (error: unknown): boolean =>
@@ -129,7 +133,7 @@ export const makeGitHubHandOffService = (
                 renderHandOffBody(issueNumber, input.body),
             );
             await replaceStateLabel(client, repository, issueNumber, input);
-            return { comment };
+            return comment;
         } catch (cause) {
             if (cause instanceof RalphieError) throw cause;
             throw new RalphieError({

@@ -3,9 +3,12 @@ import { describe, expect, test } from "bun:test";
 import {
     ReviewFindingSeverity,
     ReviewVerdict,
+    reviewDecisionSchema,
 } from "../../src/issues/domain/decisions.ts";
 import {
     combineReviews,
+    standardsReviewSchema,
+    specReviewSchema,
     SpecFindingKind,
     StandardsFindingKind,
     type SpecReview,
@@ -96,4 +99,42 @@ describe("combineReviews", () => {
             ReviewFindingSeverity.Blocking,
         ]);
     });
+});
+
+test("both review axes preserve deleted and new-side locations through decision validation", () => {
+    const standards = standardsReviewSchema.parse({
+        summary: "A deleted guard is needed.",
+        findings: [
+            {
+                kind: "violation",
+                standard: "AGENTS.md: validate input",
+                description: "Restore the guard.",
+                file: "src/a.ts",
+                line: 3,
+                side: "LEFT",
+            },
+        ],
+    });
+    const spec = specReviewSchema.parse({
+        summary: "The replacement misses the requirement.",
+        findings: [
+            {
+                kind: "wrong",
+                requirement: "Reject invalid input.",
+                description: "Validate input.",
+                file: "src/a.ts",
+                line: 8,
+                side: "RIGHT",
+            },
+        ],
+    });
+    const decision = reviewDecisionSchema.parse(
+        combineReviews(standards, spec),
+    );
+    expect(
+        decision.findings.map(({ file, line, side }) => ({ file, line, side })),
+    ).toEqual([
+        { file: "src/a.ts", line: 3, side: "LEFT" },
+        { file: "src/a.ts", line: 8, side: "RIGHT" },
+    ]);
 });

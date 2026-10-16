@@ -11,6 +11,8 @@ const dirname = (path: string): string => path.slice(0, path.lastIndexOf("/"));
 
 /** File-system operations skill injection needs; implemented in `adapters/`. */
 export type SkillFileSystem = {
+    /** Git local excludes, including the common directory of a linked worktree. */
+    readonly localExcludePath: (directory: string) => Promise<string>;
     readonly exists: (path: string) => Promise<boolean>;
     /** Names of the immediate subdirectories, empty when the path is absent. */
     readonly listDirectories: (path: string) => Promise<readonly string[]>;
@@ -98,6 +100,8 @@ export type Release = () => Promise<void>;
 export type SessionPreparation = (input: {
     readonly directory: string;
     readonly harness: string;
+    /** Overrides the directory the preparation was built with. */
+    readonly skillsDirectory?: string;
 }) => Promise<Release>;
 
 type Dependencies = {
@@ -126,8 +130,8 @@ const exclude = async (
     directory: string,
     entries: readonly string[],
 ): Promise<void> => {
-    const infoDirectory = join(directory, ".git", "info");
-    const file = join(infoDirectory, "exclude");
+    const file = await fileSystem.localExcludePath(directory);
+    const infoDirectory = dirname(file);
     const current = (await fileSystem.readText(file)) ?? "";
     const present = new Set(current.split("\n"));
     const missing = entries.filter((entry) => !present.has(entry));
@@ -303,6 +307,7 @@ export const makeSessionPreparation = (
     const prepare = async (
         directory: string,
         location: string,
+        skillsDirectory: string,
         undo: Undo,
     ): Promise<void> => {
         const layout = layoutFor(directory, location);
@@ -322,11 +327,11 @@ export const makeSessionPreparation = (
                 async () => await removeIfEmpty(fileSystem, layout.skillsRoot),
             );
         }
-        for (const name of await skillNames(fileSystem, deps.skillsDirectory)) {
+        for (const name of await skillNames(fileSystem, skillsDirectory)) {
             await injectSkill(
                 fileSystem,
                 layout,
-                join(deps.skillsDirectory, name),
+                join(skillsDirectory, name),
                 name,
                 undo,
             );
@@ -351,7 +356,11 @@ export const makeSessionPreparation = (
         });
         return await result;
     };
-    const acquire = async (directory: string, location: string) => {
+    const acquire = async (
+        directory: string,
+        location: string,
+        skillsDirectory: string,
+    ) => {
         const state = states.get(directory) ?? {
             holders: 0,
             locations: new Set<string>(),
@@ -360,7 +369,7 @@ export const makeSessionPreparation = (
         if (!state.locations.has(location)) {
             const undo: Undo = [];
             try {
-                await prepare(directory, location, undo);
+                await prepare(directory, location, skillsDirectory, undo);
             } catch (error) {
                 await undoAll(undo);
                 throw error;
@@ -379,10 +388,11 @@ export const makeSessionPreparation = (
         states.delete(directory);
         await undoAll(state.undo);
     };
-    return async ({ directory, harness }) => {
+    return async ({ directory, harness, skillsDirectory }) => {
         const location = skillLocation(harness);
         if (location === undefined) return async () => {};
-        await serialised(directory, () => acquire(directory, location));
+        const source = skillsDirectory ?? deps.skillsDirectory;
+        await serialised(directory, () => acquire(directory, location, source));
         let released = false;
         return async () => {
             if (released) return;

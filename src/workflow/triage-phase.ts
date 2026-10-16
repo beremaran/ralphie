@@ -1,3 +1,4 @@
+import { HandOffReason } from "../issues/domain/decisions.ts";
 import { sessionFailureKind } from "../agent/sessions.ts";
 import type { GitHubIssue, IssueFilters } from "../github/domain.ts";
 import type {
@@ -20,6 +21,7 @@ import {
     type TriageStateLabels,
 } from "../issues/domain/triage.ts";
 import type { ProgressReporterService } from "../progress/ports.ts";
+import type { IssueSlotLease } from "./ports.ts";
 import { RalphieError } from "../shared/error.ts";
 
 type HandOffOutcome = Extract<
@@ -41,8 +43,15 @@ export type TriagePhaseDependencies = {
     readonly githubIssueMutations: GitHubIssueMutationService;
     readonly githubTriage: GitHubTriageService;
     readonly triage: TriageService;
-    /** The context a read-only session for this issue runs in. */
-    readonly contextFor: (issue: GitHubIssue) => IssueExecutionContext;
+    /** Each candidate holds one slot of the run's shared pool while it triages. */
+    readonly acquireSlot: () => Promise<IssueSlotLease>;
+    /**
+     * Starts a candidate: re-reads its settings and returns the context its
+     * read-only session runs in. Undefined when the run is ending.
+     */
+    readonly startContext: (
+        issue: GitHubIssue,
+    ) => Promise<IssueExecutionContext | undefined>;
     /** Announce a hand-off and post its comment and label. */
     readonly handOff: (
         issue: GitHubIssue,
@@ -98,6 +107,7 @@ const closeAlreadyImplemented = async (
     dependencies: TriagePhaseDependencies,
     issue: GitHubIssue,
     result: Extract<TriageResult, { readonly kind: "already-implemented" }>,
+    context: IssueExecutionContext,
 ): Promise<void> => {
     const { repo, githubTriage, githubIssueMutations, progress } = dependencies;
     await githubTriage.explainImplemented(
@@ -105,6 +115,20 @@ const closeAlreadyImplemented = async (
         issue.number,
         renderAlreadyImplementedComment(result),
     );
+    if (context.merge === "human") {
+        const outcome = handOffOutcome({
+            kind: "hand-off",
+            reason: HandOffReason.AlreadyResolved,
+            summary: result.summary,
+            evidence: result.evidence,
+            questions: [
+                "Review the evidence and close the issue if it is resolved.",
+            ],
+        });
+        await dependencies.handOff(issue, outcome);
+        dependencies.record(issue.number, outcome);
+        return;
+    }
     await githubIssueMutations.close(repo, issue.number, "completed");
     await progress.emit({
         issue: { number: issue.number, title: issue.title },
@@ -144,6 +168,7 @@ const apply = async (
     dependencies: TriagePhaseDependencies,
     issue: GitHubIssue,
     result: TriageResult,
+    context: IssueExecutionContext,
 ): Promise<boolean> => {
     switch (result.kind) {
         case "promote":
@@ -156,7 +181,7 @@ const apply = async (
             return false;
         }
         case "already-implemented":
-            await closeAlreadyImplemented(dependencies, issue, result);
+            await closeAlreadyImplemented(dependencies, issue, result, context);
             return false;
     }
 };
@@ -164,14 +189,15 @@ const apply = async (
 const triageOne = async (
     dependencies: TriagePhaseDependencies,
     { issue, bucket }: Candidate,
+    context: IssueExecutionContext,
 ): Promise<boolean> => {
     try {
         const result = await dependencies.triage.triage({
-            context: dependencies.contextFor(issue),
+            context,
             bucket,
             labels: dependencies.labels,
         });
-        return await apply(dependencies, issue, result);
+        return await apply(dependencies, issue, result, context);
     } catch (error) {
         if (
             dependencies.signal?.aborted === true ||
@@ -219,12 +245,41 @@ export const runTriagePhase = async (
                 ? "No issues need triage."
                 : `Triaging ${candidates.length} ${candidates.length === 1 ? "issue" : "issues"}.`,
     });
-    const promoted: number[] = [];
-    for (const candidate of candidates) {
-        dependencies.signal?.throwIfAborted();
-        if (await triageOne(dependencies, candidate)) {
-            promoted.push(candidate.issue.number);
-        }
+    // Candidates race for slots in list order. The first failure stops any
+    // candidate that has not started; every started one settles before return.
+    let fatal: { readonly error: unknown } | undefined;
+    const results = await Promise.allSettled(
+        candidates.map(async (candidate) => {
+            const lease = await dependencies.acquireSlot();
+            try {
+                if (fatal !== undefined) return undefined;
+                dependencies.signal?.throwIfAborted();
+                const context = await dependencies.startContext(
+                    candidate.issue,
+                );
+                if (context === undefined) return undefined;
+                const promoted = await triageOne(
+                    dependencies,
+                    candidate,
+                    context,
+                );
+                return promoted ? candidate.issue.number : undefined;
+            } catch (error) {
+                fatal ??= { error };
+                throw error;
+            } finally {
+                lease.release();
+            }
+        }),
+    );
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure !== undefined && failure.status === "rejected") {
+        throw failure.reason;
     }
+    const promoted = results.flatMap((result) =>
+        result.status === "fulfilled" && result.value !== undefined
+            ? [result.value]
+            : [],
+    );
     return { promoted };
 };

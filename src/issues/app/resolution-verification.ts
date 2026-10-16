@@ -54,6 +54,7 @@ export const makeResolutionVerificationService = (
             }
             const result = await requestStructuredOutput(context.agent, {
                 directory: context.repositoryPath,
+                issue: context.issue.number,
                 title: `Verify resolution of issue #${context.issue.number}`,
                 prompt: buildResolutionVerificationPrompt({
                     issue: context.issue,

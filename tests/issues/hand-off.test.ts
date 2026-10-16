@@ -1,3 +1,4 @@
+import { GitRemoteSafetyError } from "../../src/git/ports.ts";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -416,6 +417,12 @@ const makeTrackedStore = async (
             throwIfFailing("clearPendingHandOff");
             await store.clearPendingHandOff(signal);
         },
+        beginGitHubIntent: async (intent, signal) => {
+            await store.beginGitHubIntent(intent, signal);
+        },
+        clearGitHubIntent: async (signal) => {
+            await store.clearGitHubIntent(signal);
+        },
     };
 };
 
@@ -454,8 +461,9 @@ const makeExecutorHarness = async (options: ExecutorHarnessOptions = {}) => {
             execute: async (input) => {
                 trace.push(`implementation:${input.context.issue.number}`);
                 return {
-                    kind: IssueExecutionOutcomeKind.Completed,
-                    completion: "pushed-commit",
+                    kind: IssueExecutionOutcomeKind.AwaitingMerge,
+                    pullRequestUrl: "https://github.com/owner/repo/pull/123",
+                    pullRequestNumber: 123,
                     commitSha: "abc123",
                     reviewCount: 1,
                 };
@@ -487,6 +495,8 @@ const makeExecutorHarness = async (options: ExecutorHarnessOptions = {}) => {
 };
 
 type ImplementationHarnessOptions = {
+    readonly autoMerge?: import("../../src/issues/app/candidate-review.ts").AutoMergeDependencies;
+    readonly remoteSafetyFailure?: GitRemoteSafetyError;
     readonly scripts?: ReadonlyArray<FakeScript>;
     readonly withRouter?: boolean;
     readonly recoveryFailure?: boolean;
@@ -499,6 +509,10 @@ type ImplementationHarnessOptions = {
     readonly beforeRun?: (request: SessionRequest) => Promise<void>;
     /** Size of the range diff the fake git operations return. */
     readonly rangeDiffLength?: number;
+    /** What the delivery branch's pull request reads as, for recovering an intent. */
+    readonly deliveryLookup?: import("../../src/github/ports.ts").GitHubDeliveryLookupService;
+    /** Whether a review of the round and head already reached GitHub. */
+    readonly reviewPosted?: boolean;
     /** Whether the Nth (1-based) `hasStagedChanges` call sees staged changes. */
     readonly hasStaged?: (call: number) => boolean;
 };
@@ -533,7 +547,7 @@ const makeImplementationHarness = async (
         ...options.budgets,
     };
     const trace: string[] = [];
-    const commitMessages: unknown[] = [];
+    const commitMessages: Array<{ subject: string; body?: string }> = [];
     const candidateSubjects: string[] = [];
     const rangeDiffs: Array<{ base: string; head: string }> = [];
     const pushedShas: string[] = [];
@@ -552,6 +566,7 @@ const makeImplementationHarness = async (
             return options.hasStaged?.(stagedChecks) ?? true;
         },
         commit: async (_path, message) => {
+            candidateSubjects.push(message.subject);
             commitMessages.push(message);
             trace.push("ops:commit");
             return { sha: "c".repeat(40), treeSha: "t".repeat(40) };
@@ -582,6 +597,7 @@ const makeImplementationHarness = async (
     const remoteSafety: GitRemoteSafetyService = {
         verifyDirectPush: async () => {
             trace.push("ops:remoteSafety");
+            if (options.remoteSafetyFailure) throw options.remoteSafetyFailure;
             return {
                 repository: "owner/repo",
                 branch: "develop",
@@ -607,6 +623,12 @@ const makeImplementationHarness = async (
         readonly contents: string;
         removed: boolean;
     }> = [];
+    const drafts: Parameters<
+        import("../../src/github/ports.ts").GitHubPullRequestService["openDraft"]
+    >[0][] = [];
+    const prReviews: Parameters<
+        import("../../src/github/ports.ts").GitHubPullRequestService["review"]
+    >[0][] = [];
     const executor = makeImplementationExecutorService(
         preparation,
         operations,
@@ -628,9 +650,35 @@ const makeImplementationHarness = async (
                 };
             },
         },
+        {
+            openDraft: async (input) => {
+                drafts.push(input);
+                return {
+                    number: 123,
+                    url: "https://github.com/owner/repo/pull/123",
+                    nodeId: "PR_123",
+                };
+            },
+            review: async (input) => {
+                prReviews.push(input);
+                trace.push("pr:review");
+            },
+            ready: async () => {
+                trace.push("pr:ready");
+            },
+            reviewPosted: async () => options.reviewPosted ?? false,
+        },
+        {
+            prepare: async () => CHECKPOINT.branch,
+            inspect: async () => undefined,
+        },
+        options.autoMerge,
+        options.deliveryLookup,
     );
     return {
         executor,
+        drafts,
+        prReviews,
         store,
         context,
         creates,
@@ -666,6 +714,7 @@ describe("structured-output hand-off side channel", () => {
         await expect(
             requestStructuredOutput(client, {
                 role: "hand-off-verifier",
+                issue: 1,
                 directory: "/work/repository",
                 title: "Check readiness of issue #42",
                 prompt: "ground the fixture issue",
@@ -684,6 +733,7 @@ describe("structured-output hand-off side channel", () => {
         await expect(
             requestStructuredOutput(client, {
                 role: "hand-off-verifier",
+                issue: 1,
                 directory: "/work/repository",
                 title: "Check readiness of issue #42",
                 prompt: "ground the fixture issue",
@@ -918,8 +968,9 @@ describe("issue executor hand-off routing", () => {
         const harness = await makeExecutorHarness();
         const outcome = await harness.executor.execute(harness.context);
         expect(outcome).toEqual({
-            kind: IssueExecutionOutcomeKind.Completed,
-            completion: "pushed-commit",
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+            pullRequestUrl: "https://github.com/owner/repo/pull/123",
+            pullRequestNumber: 123,
             commitSha: "abc123",
             reviewCount: 1,
         });
@@ -976,7 +1027,11 @@ describe("issue executor hand-off routing", () => {
             });
             expect(harness.recoveryInputs).toHaveLength(0);
             expect(implementation.recoveryInputs).toHaveLength(0);
-            expect(implementation.pushedShas).toHaveLength(0);
+            expect(implementation.pushedShas).toHaveLength(
+                ["standards-reviewer", "spec-reviewer", "fixer"].includes(role)
+                    ? 1
+                    : 0,
+            );
         },
     );
 
@@ -1019,7 +1074,7 @@ describe("issue executor hand-off routing", () => {
             ],
         ],
     ] as const)(
-        "a %s that cannot read the checkout halts instead of handing off",
+        "a %s that cannot read the checkout is deferred instead of handing off",
         async (_name, scripts) => {
             const implementation = await makeImplementationHarness({
                 scripts: [...scripts],
@@ -1036,7 +1091,9 @@ describe("issue executor hand-off routing", () => {
             });
             expect(harness.recoveryInputs).toHaveLength(0);
             expect(implementation.recoveryInputs).toHaveLength(0);
-            expect(implementation.pushedShas).toHaveLength(0);
+            expect(implementation.pushedShas).toHaveLength(
+                _name === "standards reviewer" ? 1 : 0,
+            );
         },
     );
 
@@ -1116,7 +1173,7 @@ describe("issue executor hand-off routing", () => {
             );
         });
 
-        test("expired credentials defer the issue as an auth halt", async () => {
+        test("expired credentials defer the issue as an auth fault", async () => {
             const harness = await makeExecutorHarness({
                 implementation: implementationFailing(
                     sessionFailure("implementer", {
@@ -1494,8 +1551,7 @@ describe("implementation executor hand-off routing", () => {
             artifacts: harness.store,
         });
         expect(outcome).toMatchObject({
-            kind: IssueExecutionOutcomeKind.Completed,
-            completion: "pushed-commit",
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
         });
         expect(verifierPromptsOf(harness.prompts)).toHaveLength(0);
         expect(harness.recoveryInputs).toHaveLength(0);
@@ -1530,8 +1586,7 @@ describe("implementation executor hand-off routing", () => {
                 artifacts: harness.store,
             });
             expect(outcome).toMatchObject({
-                kind: IssueExecutionOutcomeKind.Completed,
-                completion: "pushed-commit",
+                kind: IssueExecutionOutcomeKind.AwaitingMerge,
             });
             expect(verifierPromptsOf(harness.prompts)).toHaveLength(1);
             expect(harness.recoveryInputs).toHaveLength(0);
@@ -1572,7 +1627,7 @@ describe("implementation executor hand-off routing", () => {
         expect(harness.trace).not.toContain("ops:push");
     });
 
-    test("routes a signal from the read-only review path before any commit", async () => {
+    test("routes a review signal after pushing the verified candidate", async () => {
         const harness = await makeImplementationHarness({
             scripts: [
                 {
@@ -1600,8 +1655,8 @@ describe("implementation executor hand-off routing", () => {
         expect(verifierPromptsOf(harness.prompts)).toHaveLength(1);
         expect(harness.recoveryInputs).toHaveLength(1);
         expect(harness.prompts).toHaveLength(4);
-        expect(harness.trace).not.toContain("ops:commit");
-        expect(harness.trace).not.toContain("ops:push");
+        expect(harness.trace).toContain("ops:commit");
+        expect(harness.trace).toContain("ops:push");
     });
 
     test("routes a needs_attention implementer result to a hand-off before any stage or commit", async () => {
@@ -1632,6 +1687,7 @@ describe("implementation executor hand-off routing", () => {
             ),
         ).toMatchObject({
             role: "hand-off-verifier",
+            issue: 42,
             access: "read-only",
             harness: "claude",
         });
@@ -1656,7 +1712,9 @@ describe("implementation executor hand-off routing", () => {
             context: harness.context,
             artifacts: harness.store,
         });
-        expect(harness.commitMessages).toEqual([commitMessage]);
+        expect(harness.commitMessages).toEqual([
+            { ...commitMessage, body: "Ralphie-Run: test-run" },
+        ]);
         expect(
             harness.prompts.some(({ title }) =>
                 title.startsWith("Generate commit message"),
@@ -1709,8 +1767,8 @@ describe("implementation executor hand-off routing", () => {
         );
         expect(reviewPrompts).toHaveLength(REVIEW_ITERATION_LIMIT);
         expect(verifierPromptsOf(harness.prompts)).toHaveLength(0);
-        expect(harness.trace).not.toContain("ops:commit");
-        expect(harness.trace).not.toContain("ops:push");
+        expect(harness.trace).toContain("ops:commit");
+        expect(harness.trace).toContain("ops:push");
     });
 
     test("review exhaustion follows the configured review rounds", async () => {
@@ -2275,6 +2333,69 @@ describe("two-axis review gate", () => {
         description: `Spec finding: ${kind}`,
     });
 
+    test("sends deleted and new-side findings in one combined PR review", async () => {
+        const harness = await makeImplementationHarness({
+            budgets: { reviewRounds: 1 },
+            scripts: [
+                implement,
+                ...reviewScripts(
+                    {
+                        structured: {
+                            summary: "Keep the old guard.",
+                            findings: [
+                                {
+                                    kind: "violation",
+                                    standard: "AGENTS.md: validate",
+                                    description: "Restore the guard.",
+                                    file: "src/a.ts",
+                                    line: 3,
+                                    side: "LEFT",
+                                },
+                            ],
+                        },
+                    },
+                    {
+                        structured: {
+                            summary: "Fix the replacement.",
+                            findings: [
+                                {
+                                    kind: "wrong",
+                                    requirement: "Reject invalid input.",
+                                    description: "Validate input.",
+                                    file: "src/a.ts",
+                                    line: 8,
+                                    side: "RIGHT",
+                                },
+                            ],
+                        },
+                    },
+                ),
+            ],
+        });
+        await run(harness);
+        expect(harness.prReviews).toHaveLength(1);
+        expect(harness.prReviews[0]?.comments).toEqual([
+            {
+                path: "src/a.ts",
+                line: 3,
+                side: "LEFT",
+                body: expect.stringContaining("[blocking]"),
+            },
+            {
+                path: "src/a.ts",
+                line: 8,
+                side: "RIGHT",
+                body: expect.stringContaining("[blocking]"),
+            },
+        ]);
+        expect(harness.prReviews[0]?.body).toContain(
+            "round 1: changes requested",
+        );
+        expect(harness.prReviews[0]?.body).toContain(
+            "Standards: Keep the old guard. Spec: Fix the replacement.",
+        );
+    });
+
     test("runs both reviewers in parallel against the candidate commit", async () => {
         const started = new Set<string>();
         let release: () => void = () => {};
@@ -2299,13 +2420,15 @@ describe("two-axis review gate", () => {
             },
         });
         const outcome = await run(harness);
-        expect(outcome).toMatchObject({ completion: "pushed-commit" });
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+        });
         expect([...started].sort()).toEqual([
             "spec-reviewer",
             "standards-reviewer",
         ]);
         expect(harness.rangeDiffs).toEqual([
-            { base: CHECKPOINT.sha, head: "d".repeat(40) },
+            { base: CHECKPOINT.sha, head: "c".repeat(40) },
         ]);
     });
 
@@ -2380,7 +2503,9 @@ describe("two-axis review gate", () => {
             ],
         });
         const outcome = await run(harness);
-        expect(outcome).toMatchObject({ completion: "pushed-commit" });
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+        });
         expect(harness.candidateSubjects).toHaveLength(1);
     });
 
@@ -2398,10 +2523,12 @@ describe("two-axis review gate", () => {
             ],
         });
         const outcome = await run(harness);
-        expect(outcome).toMatchObject({ completion: "pushed-commit" });
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+        });
         expect(harness.candidateSubjects).toEqual([
             commitMessage.subject,
-            "Address review findings (round 2)",
+            "Address review round 1",
         ]);
     });
 
@@ -2425,12 +2552,134 @@ describe("two-axis review gate", () => {
             });
             const outcome = await run(harness);
             expect(outcome.kind).toBe(IssueExecutionOutcomeKind.HandOff);
-            expect(harness.trace).not.toContain("ops:commit");
-            expect(harness.trace).not.toContain("ops:push");
+            expect(harness.trace).toContain("ops:commit");
+            expect(harness.trace).toContain("ops:push");
         },
     );
 
-    test("delivers exactly one created commit and never pushes a candidate", async () => {
+    test("auto delivery repairs required checks within the shared review budget and confirms merge", async () => {
+        let merged = false;
+        let checks = 0;
+        const harness = await makeImplementationHarness({
+            scripts: [
+                implement,
+                ...reviewScripts({ structured: approvedReview }),
+                { titlePrefix: "Fix failing checks", result: {} },
+            ],
+            autoMerge: {
+                github: {
+                    read: async () => ({
+                        headSha: "c".repeat(40),
+                        mergedSha: merged ? "squash-commit" : undefined,
+                        contained: merged,
+                    }),
+                    requiredChecks: async () =>
+                        ++checks === 1
+                            ? { state: "failed", failures: ["CI: FAILURE"] }
+                            : { state: "passed", failures: [] },
+                    merge: async () => {
+                        merged = true;
+                        return "merged";
+                    },
+                    enableAutoMerge: async () => false,
+                },
+                baseMerge: { merge: async () => "current" },
+                clock: fixedClock(),
+            },
+        });
+        expect(await run(harness)).toMatchObject({
+            kind: IssueExecutionOutcomeKind.Completed,
+            commitSha: "squash-commit",
+            reviewCount: 2,
+        });
+        expect(
+            harness.commitMessages.map((message) => message.subject),
+        ).toEqual([commitMessage.subject, "Fix failing checks"]);
+        expect(harness.prReviews).toHaveLength(2);
+    });
+
+    test("a base conflict is fixed, verified and reviewed before auto merge", async () => {
+        let syncs = 0;
+        let merged = false;
+        const harness = await makeImplementationHarness({
+            scripts: [
+                implement,
+                ...reviewScripts({ structured: approvedReview }),
+                { titlePrefix: "Resolve base merge conflicts", result: {} },
+            ],
+            autoMerge: {
+                github: {
+                    read: async () => ({
+                        headSha: "c".repeat(40),
+                        mergedSha: merged ? "merge-commit" : undefined,
+                        contained: merged,
+                    }),
+                    requiredChecks: async () => ({
+                        state: "passed",
+                        failures: [],
+                    }),
+                    merge: async () => {
+                        merged = true;
+                        return "merged";
+                    },
+                    enableAutoMerge: async () => false,
+                },
+                baseMerge: {
+                    merge: async () =>
+                        ++syncs === 1 ? "conflicted" : "current",
+                },
+                clock: fixedClock(),
+            },
+        });
+        expect(await run(harness)).toMatchObject({
+            kind: IssueExecutionOutcomeKind.Completed,
+            reviewCount: 2,
+        });
+        expect(harness.commitMessages[1]?.subject).toBe(
+            "Resolve base merge conflicts",
+        );
+        expect(harness.prReviews).toHaveLength(2);
+    });
+
+    test("red required checks cannot exceed the review-round budget", async () => {
+        const harness = await makeImplementationHarness({
+            budgets: { reviewRounds: 1 },
+            scripts: [
+                implement,
+                ...reviewScripts({ structured: approvedReview }),
+            ],
+            autoMerge: {
+                github: {
+                    read: async () => ({
+                        headSha: "c".repeat(40),
+                        mergedSha: undefined,
+                        contained: false,
+                    }),
+                    requiredChecks: async () => ({
+                        state: "failed",
+                        failures: ["CI failed"],
+                    }),
+                    merge: async () => {
+                        throw new Error("must not merge");
+                    },
+                    enableAutoMerge: async () => false,
+                },
+                baseMerge: { merge: async () => "current" },
+                clock: fixedClock(),
+            },
+        });
+        expect(await run(harness)).toMatchObject({
+            kind: IssueExecutionOutcomeKind.HandOff,
+            evidence: [
+                expect.stringContaining(
+                    "https://github.com/owner/repo/pull/123",
+                ),
+            ],
+        });
+        expect(harness.commitMessages).toHaveLength(1);
+    });
+
+    test("pushes every verified round as a separate commit before review", async () => {
         const harness = await makeImplementationHarness({
             scripts: [
                 implement,
@@ -2443,24 +2692,45 @@ describe("two-axis review gate", () => {
                 { titlePrefix: "Address review for issue #42", result: {} },
             ],
         });
-        const outcome = await run(harness);
-        expect(outcome).toMatchObject({
-            completion: "pushed-commit",
-            commitSha: "c".repeat(40),
+        expect(await run(harness)).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+            reviewCount: 3,
         });
-        const candidates = harness.trace.filter(
-            (entry) => entry === "ops:commitCandidate",
+        expect(
+            harness.commitMessages.map((message) => message.subject),
+        ).toEqual([
+            commitMessage.subject,
+            "Address review round 1",
+            "Address review round 2",
+        ]);
+        expect(
+            harness.commitMessages.every((message) =>
+                message.body?.includes("Ralphie-Run: test-run"),
+            ),
+        ).toBe(true);
+        expect(harness.pushedShas).toHaveLength(3);
+        expect(harness.drafts).toHaveLength(1);
+        expect(harness.drafts[0]).toMatchObject({
+            title: commitMessage.subject,
+            base: "develop",
+        });
+        expect(harness.drafts[0]?.body).toContain("Closes #42");
+        expect(harness.drafts[0]?.body).toContain(
+            implementationChanged.summary,
         );
-        expect(candidates).toHaveLength(3);
-        expect(harness.trace.filter((e) => e === "ops:commit")).toHaveLength(1);
-        expect(harness.trace.filter((e) => e === "ops:push")).toHaveLength(1);
-        expect(harness.pushedShas).toEqual(["c".repeat(40)]);
-        const squash = harness.trace.indexOf("ops:squash");
-        expect(squash).toBeGreaterThan(
-            harness.trace.lastIndexOf("ops:commitCandidate"),
+        expect(harness.prReviews.map((review) => review.body)).toEqual([
+            expect.stringContaining("round 1: changes requested"),
+            expect.stringContaining("round 2: changes requested"),
+            expect.stringContaining("round 3: approved"),
+        ]);
+        expect(
+            harness.trace.filter((entry) => entry === "pr:review"),
+        ).toHaveLength(3);
+        expect(harness.trace.at(-1)).toBe("pr:ready");
+        expect(harness.trace).not.toContain("ops:squash");
+        expect(harness.trace.indexOf("ops:push")).toBeLessThan(
+            harness.trace.indexOf("ops:readRangeDiff"),
         );
-        expect(harness.trace.indexOf("ops:commit")).toBeGreaterThan(squash);
-        expect(harness.commitMessages).toEqual([commitMessage]);
     });
 
     test("re-reviews when the final reverification repair changes the approved tree", async () => {
@@ -2507,17 +2777,225 @@ describe("two-axis review gate", () => {
             },
         });
         const outcome = await run(harness);
-        expect(outcome).toMatchObject({ completion: "pushed-commit" });
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+        });
         expect(
             harness.prompts.filter(({ title }) =>
                 title.startsWith("Review standards for issue #42"),
             ),
         ).toHaveLength(2);
         expect(
-            harness.trace.filter((entry) => entry === "ops:commitCandidate"),
+            harness.trace.filter((entry) => entry === "ops:commit"),
         ).toHaveLength(2);
     });
 });
+describe("adopted delivery branch (ADR-0009)", () => {
+    const adoption = {
+        pullRequest: {
+            number: 77,
+            url: "https://github.com/owner/repo/pull/77",
+            nodeId: "PR_77",
+        },
+        head: "e".repeat(40),
+        fixedPoint: "f".repeat(40),
+    };
+    const runAdopted = async (
+        harness: Awaited<ReturnType<typeof makeImplementationHarness>>,
+    ) =>
+        await harness.executor.execute({
+            context: { ...harness.context, adoption },
+            artifacts: harness.store,
+        });
+
+    test("reviews the adopted head with fresh budgets and readies the existing draft", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+        });
+
+        const outcome = await runAdopted(harness);
+
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+            pullRequestNumber: 77,
+            commitSha: adoption.head,
+        });
+        expect(harness.drafts).toHaveLength(0);
+        expect(harness.trace).not.toContain("ops:commit");
+        expect(harness.trace).toContain("pr:ready");
+        expect(harness.rangeDiffs[0]).toEqual({
+            base: adoption.fixedPoint,
+            head: adoption.head,
+        });
+        expect(harness.prReviews[0]).toMatchObject({
+            pullRequest: adoption.pullRequest,
+            commitSha: adoption.head,
+        });
+        expect(
+            harness.creates.some(({ title }) =>
+                title?.startsWith("Implement issue"),
+            ),
+        ).toBe(false);
+    });
+});
+
+describe("write-ahead intents in the review gate (ADR-0009)", () => {
+    const adoptedHead = "e".repeat(40);
+    const adoption = {
+        head: adoptedHead,
+        fixedPoint: "f".repeat(40),
+    };
+    const draftPullRequest = {
+        number: 77,
+        url: "https://github.com/owner/repo/pull/77",
+        nodeId: "PR_77",
+        state: "open" as const,
+        draft: true,
+        headSha: adoptedHead,
+    };
+    const implementAndApprove = [
+        {
+            titlePrefix: "Implement issue #42",
+            result: { structured: implementationChanged },
+        },
+        ...reviewScripts({ structured: approvedReview }),
+    ];
+    const runWith = async (
+        harness: Awaited<ReturnType<typeof makeImplementationHarness>>,
+        withAdoption?: typeof adoption,
+    ) =>
+        await harness.executor.execute({
+            context:
+                withAdoption === undefined
+                    ? harness.context
+                    : { ...harness.context, adoption: withAdoption },
+            artifacts: harness.store,
+        });
+
+    test("an adopted branch with no draft opens one draft against the base, then reviews it", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+        });
+
+        const outcome = await runWith(harness, adoption);
+
+        expect(harness.drafts).toEqual([
+            expect.objectContaining({
+                branch: "ralphie/issue-42",
+                base: "develop",
+            }),
+        ]);
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+            pullRequestNumber: 123,
+        });
+        expect(harness.store.has(IssueArtifactKind.GitHubIntent)).toBe(false);
+    });
+
+    test("a draft that landed before a crash is recovered, not opened again", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+            deliveryLookup: {
+                lookupByBranch: async () => draftPullRequest,
+            },
+        });
+        await harness.store.beginGitHubIntent({
+            kind: "pr-open",
+            branch: "ralphie/issue-42",
+        });
+
+        const outcome = await runWith(harness, adoption);
+
+        expect(harness.drafts).toHaveLength(0);
+        expect(outcome).toMatchObject({ pullRequestNumber: 77 });
+    });
+
+    const withDraft = {
+        ...adoption,
+        pullRequest: {
+            number: 123,
+            url: "https://github.com/owner/repo/pull/123",
+            nodeId: "PR_123",
+        },
+    };
+
+    test("a review that landed before a crash is not posted again", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+            reviewPosted: true,
+        });
+        await harness.store.beginGitHubIntent({
+            kind: "pr-review",
+            pullRequest: 123,
+            commitSha: adoptedHead,
+            round: 1,
+        });
+
+        await runWith(harness, withDraft);
+
+        expect(harness.prReviews).toHaveLength(0);
+        expect(harness.trace).toContain("pr:ready");
+        expect(harness.store.has(IssueArtifactKind.GitHubIntent)).toBe(false);
+    });
+
+    test("a review that never reached GitHub is posted once with its round marker", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+            reviewPosted: false,
+        });
+        await harness.store.beginGitHubIntent({
+            kind: "pr-review",
+            pullRequest: 123,
+            commitSha: adoptedHead,
+            round: 1,
+        });
+
+        await runWith(harness, withDraft);
+
+        expect(harness.prReviews).toHaveLength(1);
+        expect(harness.prReviews[0]?.body).toContain("ralphie:review round=1");
+    });
+
+    test("a ready draft that landed before a crash is not marked ready again", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+            deliveryLookup: {
+                lookupByBranch: async () => ({
+                    ...draftPullRequest,
+                    number: 123,
+                    draft: false,
+                    headSha: adoptedHead,
+                }),
+            },
+        });
+        await harness.store.beginGitHubIntent({
+            kind: "pr-ready",
+            pullRequest: 123,
+        });
+
+        await runWith(harness, withDraft);
+
+        expect(harness.trace).not.toContain("pr:ready");
+    });
+
+    test("a normal run leaves no intent behind after its review and ready", async () => {
+        const harness = await makeImplementationHarness({
+            scripts: implementAndApprove,
+        });
+
+        await runWith(harness);
+
+        expect(harness.trace).toContain("pr:ready");
+        expect(harness.store.has(IssueArtifactKind.GitHubIntent)).toBe(false);
+    });
+});
+
 describe("fixes resume the implementer session", () => {
     const implement: FakeScript = {
         titlePrefix: "Implement issue #42",
@@ -2589,7 +3067,9 @@ describe("fixes resume the implementer session", () => {
             ],
         });
         const outcome = await execute(harness);
-        expect(outcome).toMatchObject({ completion: "pushed-commit" });
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+        });
         const [repair] = fixRequests(
             harness.requests,
             "Repair verification for issue #42",
@@ -2609,7 +3089,9 @@ describe("fixes resume the implementer session", () => {
             ],
         });
         const outcome = await execute(harness);
-        expect(outcome).toMatchObject({ completion: "pushed-commit" });
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+        });
         const [fix] = fixRequests(
             harness.requests,
             "Address review for issue #42",
@@ -2654,7 +3136,9 @@ describe("fixes resume the implementer session", () => {
             ],
         });
         const outcome = await execute(harness);
-        expect(outcome).toMatchObject({ completion: "pushed-commit" });
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+        });
         const fixes = fixRequests(
             harness.requests,
             "Address review for issue #42",
@@ -2776,7 +3260,9 @@ describe("no-change implementation attempts", () => {
             ],
         });
         const outcome = await execute(harness);
-        expect(outcome).toMatchObject({ completion: "pushed-commit" });
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+        });
         const prompts = implementPrompts(harness);
         expect(prompts).toHaveLength(2);
         expect(prompts[1]?.prompt).toContain("implementation attempt 2");
@@ -2819,7 +3305,9 @@ describe("no-change implementation attempts", () => {
                 evidence: ["no --flag in options.ts"],
             },
         });
-        expect(outcome).toMatchObject({ completion: "pushed-commit" });
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+        });
         const [first] = implementPrompts(harness);
         expect(first?.prompt).toContain("rejected an earlier tentative");
         expect(first?.prompt).toContain("The checkout lacks the flag.");
@@ -2879,10 +3367,12 @@ describe("implementation executor failure accounting", () => {
             ],
         });
         const outcome = await execute(harness);
-        expect(outcome).toMatchObject({ completion: "pushed-commit" });
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+        });
         expect(harness.candidateSubjects).toEqual(["Address issue #42"]);
         expect(harness.commitMessages).toEqual([
-            { subject: "Address issue #42" },
+            { subject: "Address issue #42", body: "Ralphie-Run: test-run" },
         ]);
         expect(harness.recoveryInputs).toHaveLength(0);
     });
@@ -2900,7 +3390,9 @@ describe("implementation executor failure accounting", () => {
             ],
         });
         const outcome = await execute(harness);
-        expect(outcome).toMatchObject({ completion: "pushed-commit" });
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+        });
         const implementers = harness.fullPrompts.filter(({ title }) =>
             title.startsWith("Implement issue #42"),
         );
@@ -2947,7 +3439,7 @@ describe("implementation executor failure accounting", () => {
         expect(harness.trace).not.toContain("ops:push");
     });
 
-    test("a read-only role denied access fails closed with no commit or push", async () => {
+    test("a read-only role denied access leaves the verified candidate pushed", async () => {
         const harness = await makeImplementationHarness({
             scripts: [
                 implement,
@@ -2967,9 +3459,9 @@ describe("implementation executor failure accounting", () => {
             reason: HandOffReason.ImplementationExhausted,
             summary: expect.stringContaining("access"),
         });
-        expect(harness.trace).not.toContain("ops:commit");
-        expect(harness.trace).not.toContain("ops:push");
-        expect(harness.pushedShas).toEqual([]);
+        expect(harness.trace).toContain("ops:commit");
+        expect(harness.trace).toContain("ops:push");
+        expect(harness.pushedShas).toHaveLength(1);
     });
 
     test("a verification repair that changes the approved tree on the last round fails instead of re-reviewing", async () => {
@@ -3021,7 +3513,31 @@ describe("implementation executor failure accounting", () => {
         expect(titled(harness, "Review standards for issue #42")).toHaveLength(
             1,
         );
-        expect(harness.trace).not.toContain("ops:commit");
-        expect(harness.trace).not.toContain("ops:push");
+        expect(harness.trace).toContain("ops:commit");
+        expect(harness.trace).toContain("ops:push");
     });
+});
+test("foreign movement on a delivery branch hands off without another push", async () => {
+    const harness = await makeImplementationHarness({
+        remoteSafetyFailure: new GitRemoteSafetyError({
+            kind: "diverged-base",
+            policy: "require-expected-base",
+            message: "Delivery branch moved externally.",
+        }),
+        scripts: [
+            {
+                titlePrefix: "Implement issue #42",
+                result: { structured: implementationChanged },
+            },
+        ],
+    });
+    const outcome = await harness.executor.execute({
+        context: harness.context,
+        artifacts: harness.store,
+    });
+    expect(outcome).toMatchObject({
+        kind: IssueExecutionOutcomeKind.HandOff,
+        reason: HandOffReason.NeedsHumanJudgment,
+    });
+    expect(harness.pushedShas).toEqual([]);
 });

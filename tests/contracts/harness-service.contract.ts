@@ -35,6 +35,7 @@ export type ServiceFixtures = {
 
 const request: SessionRequest = {
     role: "implementer",
+    issue: 1,
     harness: "scripted",
     prompt: "Implement the issue",
     directory: "/work/repo",
@@ -69,6 +70,21 @@ export const harnessServiceContract = (fixtures: ServiceFixtures): void => {
                 text: "final message",
                 value: { status: "done", summary: "All good" },
             });
+        });
+
+        test("stamps every event with the request's role and issue", async () => {
+            const { service, events } = fixtures.make([
+                { value: { status: "done", summary: "ok" } },
+            ]);
+            await service.run({ ...request, resultSchema });
+            const delivered = events();
+            expect(delivered.length).toBeGreaterThan(0);
+            for (const { context } of delivered) {
+                expect(context).toMatchObject({
+                    role: "implementer",
+                    issue: 1,
+                });
+            }
         });
 
         test("returns the final text without a value when no schema is given", async () => {
