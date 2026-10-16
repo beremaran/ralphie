@@ -177,3 +177,20 @@ and `commitSha`. Both forms work without a repository, GitHub credentials, or
 a model provider. Release builds embed the immutable commit SHA supplied by
 the build entry point; local builds use the documented `local` commit sentinel
 when no release SHA is supplied.
+
+## Local server
+
+`ralphie run [--open] [--port <n>] [--host <addr>] [--config <dir>]` starts the
+local browser server and stays running until interrupted. The default address
+is `127.0.0.1:7337`; `--port 0` chooses an available port. A busy port fails with
+a hint to use `--port`. `--open` opens the printed launch URL in the default
+browser. A non-loopback bind prints a warning. `--config` chooses the settings
+directory used by server features; `--set` and `--output` are unavailable on
+`run`.
+
+The server prints its launch URL once. Open that exact URL to authenticate a
+browser; its token is exchanged for a session cookie and removed from the URL.
+Restarting the server invalidates existing cookies. The server holds the same
+run-history lock as `drain`; a live drain prevents server startup, and a live
+server prevents a headless drain. SIGINT or SIGTERM stops the server and removes
+the lock.

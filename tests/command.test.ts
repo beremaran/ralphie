@@ -459,3 +459,88 @@ describe("drain command surface", () => {
         expect(lock.held()).toEqual({ kind: "absent" });
     });
 });
+test("run accepts server flags and rejects JSON output, overrides and server flags on drain", () => {
+    expect(
+        parseCliArgs([
+            "run",
+            "--open",
+            "--port",
+            "0",
+            "--host",
+            "0.0.0.0",
+            "--config",
+            "/tmp/settings",
+        ]),
+    ).toMatchObject({
+        run: true,
+        server: { open: true, port: 0, host: "0.0.0.0" },
+        options: { configDirectory: "/tmp/settings" },
+    });
+    for (const args of [
+        ["run", "--output", "json"],
+        ["run", "--set", "branch=main"],
+        ["run", "--port", "65536"],
+        ["drain", "a/b", "--open"],
+    ]) {
+        expect(() => parseCliArgs(args)).toThrow();
+    }
+});
+
+test("run binds before locking, prints one launch URL and removes its token-free lock on shutdown", async () => {
+    const controller = new AbortController();
+    const lock = makeFakeRunLockStore();
+    const records: unknown[] = [];
+    const lines: string[] = [];
+    await runCommand(["run", "--port", "0"], {
+        signal: controller.signal,
+        factories: {
+            makeRunLock: () => ({
+                ...lock,
+                create: async (record) => {
+                    expect((await fetch(record.url!)).status).toBe(401);
+                    records.push(record);
+                    return lock.create(record);
+                },
+            }),
+        },
+        output: {
+            stdout: (line) => {
+                lines.push(line);
+                controller.abort();
+            },
+            stderr: () => {},
+        },
+    });
+    expect(lines).toHaveLength(1);
+    const launch = new URL(lines[0]!.trim());
+    expect(launch.searchParams.get("token")!.length).toBeGreaterThanOrEqual(32);
+    expect(JSON.stringify(records)).not.toContain(
+        launch.searchParams.get("token")!,
+    );
+    expect(records[0]).toMatchObject({
+        kind: "server",
+        pid: process.pid,
+        url: `${launch.origin}/`,
+    });
+    expect(lock.held()).toEqual({ kind: "absent" });
+});
+test("run refuses a drain's live lock naming its pid", async () => {
+    const lock = makeFakeRunLockStore(() => true);
+    lock.seed({
+        kind: "held",
+        record: {
+            pid: 45678,
+            kind: "drain",
+            startedAt: "2026-01-01T00:00:00Z",
+        },
+    });
+    const output: string[] = [];
+    await expect(
+        runCommand(["run", "--port", "0"], {
+            factories: { makeRunLock: () => lock },
+            output: { stdout: (text) => output.push(text), stderr: () => {} },
+        }),
+    ).rejects.toThrow("45678");
+    expect(output).toEqual([]);
+    expect(lock.held().kind).toBe("held");
+});
