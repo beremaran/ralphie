@@ -21,6 +21,7 @@ import {
     type TriageStateLabels,
 } from "../issues/domain/triage.ts";
 import type { ProgressReporterService } from "../progress/ports.ts";
+import type { IssueSlotLease } from "./ports.ts";
 import { RalphieError } from "../shared/error.ts";
 
 type HandOffOutcome = Extract<
@@ -42,6 +43,8 @@ export type TriagePhaseDependencies = {
     readonly githubIssueMutations: GitHubIssueMutationService;
     readonly githubTriage: GitHubTriageService;
     readonly triage: TriageService;
+    /** Each candidate holds one slot of the run's shared pool while it triages. */
+    readonly acquireSlot: () => Promise<IssueSlotLease>;
     /** The context a read-only session for this issue runs in. */
     readonly contextFor: (issue: GitHubIssue) => IssueExecutionContext;
     /** Announce a hand-off and post its comment and label. */
@@ -234,12 +237,33 @@ export const runTriagePhase = async (
                 ? "No issues need triage."
                 : `Triaging ${candidates.length} ${candidates.length === 1 ? "issue" : "issues"}.`,
     });
-    const promoted: number[] = [];
-    for (const candidate of candidates) {
-        dependencies.signal?.throwIfAborted();
-        if (await triageOne(dependencies, candidate)) {
-            promoted.push(candidate.issue.number);
-        }
+    // Candidates race for slots in list order. The first failure stops any
+    // candidate that has not started; every started one settles before return.
+    let fatal: { readonly error: unknown } | undefined;
+    const results = await Promise.allSettled(
+        candidates.map(async (candidate) => {
+            const lease = await dependencies.acquireSlot();
+            try {
+                if (fatal !== undefined) return undefined;
+                dependencies.signal?.throwIfAborted();
+                const promoted = await triageOne(dependencies, candidate);
+                return promoted ? candidate.issue.number : undefined;
+            } catch (error) {
+                fatal ??= { error };
+                throw error;
+            } finally {
+                lease.release();
+            }
+        }),
+    );
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure !== undefined && failure.status === "rejected") {
+        throw failure.reason;
     }
+    const promoted = results.flatMap((result) =>
+        result.status === "fulfilled" && result.value !== undefined
+            ? [result.value]
+            : [],
+    );
     return { promoted };
 };

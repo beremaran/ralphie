@@ -53,6 +53,7 @@ import {
 } from "../src/run/state.ts";
 import { type WorkspaceService } from "../src/workspace/ports.ts";
 import { workflow } from "../src/workflow/workflow.ts";
+import { makeIssueSlotPool } from "../src/workflow/app/issue-slots.ts";
 import { IssueOrder, IssueSort } from "../src/github/domain.ts";
 import type { IssueWorkflowRuntime } from "../src/runtime.ts";
 import { RalphieError } from "../src/shared/error.ts";
@@ -2713,4 +2714,370 @@ test("a hand-off after opening a pull request links it instead of local patch di
         "https://github.com/owner/repo/pull/12",
     );
     expect(handOffs[0]?.body).not.toContain("/tmp/patch");
+});
+describe("workflow parallel scheduling", () => {
+    const issueNumbered = (
+        number: number,
+        extra: Partial<GitHubIssue> = {},
+    ) => ({
+        ...firstIssue,
+        number,
+        title: `Issue ${number}`,
+        url: `https://github.com/owner/repo/issues/${number}`,
+        ...extra,
+    });
+    const gatedExecution = () => {
+        const started: number[] = [];
+        const releases = new Map<number, () => void>();
+        const executeGate = (context: IssueExecutionContext) =>
+            new Promise<void>((resolve) => {
+                started.push(context.issue.number);
+                releases.set(context.issue.number, resolve);
+            });
+        const release = (number: number) => {
+            const resolve = releases.get(number);
+            if (resolve === undefined)
+                throw new Error(`#${number} not running`);
+            releases.delete(number);
+            resolve();
+        };
+        return { started, executeGate, release };
+    };
+    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
+    const waitUntil = async (condition: () => boolean) => {
+        for (let attempt = 0; attempt < 200 && !condition(); attempt += 1) {
+            await settle();
+        }
+        expect(condition()).toBe(true);
+    };
+    const limitsOf = (concurrency: number, maxIssuesInFlight: number) => () =>
+        Promise.resolve({ concurrency, maxIssuesInFlight });
+
+    test("starts independent issues together and holds a third for the run cap", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const gate = gatedExecution();
+        const base = testRuntime(calls, states, {
+            issueLists: [
+                [issueNumbered(42), issueNumbered(43), issueNumbered(44)],
+            ],
+            executeGate: gate.executeGate,
+        });
+        const run = workflow(
+            { ...baseOptions, runId: "parallel" },
+            { ...base, schedulingLimits: limitsOf(2, 4) },
+        );
+        await waitUntil(() => gate.started.length === 2);
+        expect(gate.started).toEqual([42, 43]);
+        gate.release(43);
+        await waitUntil(() => gate.started.length === 3);
+        expect(gate.started).toEqual([42, 43, 44]);
+        gate.release(42);
+        gate.release(44);
+        const summary = await run;
+        expect(summary.counts.completed).toBe(3);
+    });
+
+    test("one process-wide pool caps issues in flight across runs and a lowered cap stops only new starts", async () => {
+        const pool = makeIssueSlotPool();
+        const limits = { concurrency: 4, maxIssuesInFlight: 2 };
+        const read = () => Promise.resolve({ ...limits });
+        const running = new Set<number>();
+        let peak = 0;
+        const gatedRun = (issues: number[]) => {
+            const gate = gatedExecution();
+            const executeGate = async (context: IssueExecutionContext) => {
+                running.add(context.issue.number);
+                peak = Math.max(peak, running.size);
+                await gate.executeGate(context);
+                running.delete(context.issue.number);
+            };
+            return { gate, executeGate, issues };
+        };
+        const a = gatedRun([42, 43]);
+        const b = gatedRun([51, 52]);
+        const runA = workflow(
+            { ...baseOptions, runId: "run-a" },
+            {
+                ...testRuntime([], [], {
+                    issueLists: [
+                        a.issues.map((number) => issueNumbered(number)),
+                    ],
+                    executeGate: a.executeGate,
+                }),
+                issueSlots: pool,
+                schedulingLimits: read,
+            },
+        );
+        const runB = workflow(
+            { ...baseOptions, runId: "run-b", workspace: "/tmp/ralphie-b" },
+            {
+                ...testRuntime([], [], {
+                    issueLists: [
+                        b.issues.map((number) => issueNumbered(number)),
+                    ],
+                    executeGate: b.executeGate,
+                }),
+                issueSlots: pool,
+                schedulingLimits: read,
+            },
+        );
+        const releaseOne = (): void => {
+            const [number] = [...running];
+            if (number === undefined) throw new Error("nothing running");
+            (a.gate.started.includes(number) ? a.gate : b.gate).release(number);
+        };
+        await waitUntil(() => running.size === 2);
+        await settle();
+        expect(running.size).toBe(2);
+        limits.maxIssuesInFlight = 1;
+        releaseOne();
+        await settle();
+        expect(running.size).toBe(1);
+        releaseOne();
+        await waitUntil(() => running.size === 1);
+        expect(peak).toBe(2);
+        let finished = false;
+        const drained = Promise.all([runA, runB]).then(() => {
+            finished = true;
+        });
+        for (let round = 0; round < 200 && !finished; round += 1) {
+            if (running.size > 0) releaseOne();
+            await settle();
+        }
+        await drained;
+        expect(peak).toBe(2);
+    });
+
+    test("a dependent starts only after its blocker is confirmed closed, and waits while the blocker awaits merge", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const blocked = issueNumbered(43);
+        await workflow(
+            { ...baseOptions, runId: "chain" },
+            {
+                ...testRuntime(calls, states, {
+                    issueLists: [[issueNumbered(42), blocked]],
+                    blockers: { 43: [issueNumbered(42)] },
+                    outcomes: [
+                        {
+                            kind: IssueExecutionOutcomeKind.Completed,
+                            completion: "pushed-commit",
+                            commitSha: "abc123",
+                            reviewCount: 1,
+                        },
+                    ],
+                }),
+                schedulingLimits: limitsOf(2, 4),
+            },
+        );
+        const closeIndex = calls.indexOf("closeIssue:42");
+        const dependentIndex = calls.indexOf(
+            "executeIssue:43:/tmp/ralphie/test-run/issues/43:develop:claude",
+        );
+        expect(closeIndex).toBeGreaterThan(-1);
+        expect(dependentIndex).toBeGreaterThan(closeIndex);
+
+        const awaitingCalls: string[] = [];
+        const awaiting = await workflow(
+            { ...baseOptions, runId: "waiting" },
+            {
+                ...testRuntime(awaitingCalls, [], {
+                    issueLists: [[issueNumbered(42), blocked]],
+                    blockers: { 43: [issueNumbered(42)] },
+                    outcomes: [
+                        {
+                            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+                            pullRequestUrl:
+                                "https://github.com/owner/repo/pull/9",
+                            pullRequestNumber: 9,
+                            commitSha: "abc123",
+                            reviewCount: 1,
+                        },
+                    ],
+                }),
+                schedulingLimits: limitsOf(2, 4),
+            },
+        );
+        expect(awaitingCalls).not.toContain(
+            "executeIssue:43:/tmp/ralphie/test-run/issues/43:develop:claude",
+        );
+        expect(awaiting.counts[IssueExecutionOutcomeKind.AwaitingMerge]).toBe(
+            1,
+        );
+        expect(awaiting.outcomes).toContainEqual({
+            issueNumber: 43,
+            outcome: {
+                kind: IssueExecutionOutcomeKind.Skipped,
+                reason: "Blocked by open issue #42.",
+            },
+        });
+    });
+
+    test("a failed issue does not restore, remove or stop an independent sibling", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const gate = gatedExecution();
+        const runtime = testRuntime(calls, states, {
+            issueLists: [[issueNumbered(42), issueNumbered(43)]],
+            outcomes: [
+                { kind: IssueExecutionOutcomeKind.Failed, message: "boom" },
+                {
+                    kind: IssueExecutionOutcomeKind.Completed,
+                    completion: "pushed-commit",
+                    commitSha: "abc123",
+                    reviewCount: 1,
+                },
+            ],
+            executeGate: gate.executeGate,
+        });
+        const run = workflow(
+            { ...baseOptions, runId: "sibling" },
+            { ...runtime, schedulingLimits: limitsOf(2, 4) },
+        );
+        await waitUntil(() => gate.started.length === 2);
+        gate.release(42);
+        await settle();
+        gate.release(43);
+        await expect(run).rejects.toThrow("Run drained with issue failures");
+        expect(calls).toContain("closeIssue:43");
+        expect(
+            states
+                .at(-1)
+                ?.outcomes.map(({ issueNumber }) => issueNumber)
+                .sort(),
+        ).toEqual([42, 43]);
+    });
+
+    test("state saves never overlap and the final state holds every outcome once", async () => {
+        let inSave = 0;
+        let maxInSave = 0;
+        const savedStates: RunState[] = [];
+        const base = testRuntime([], [], {
+            issueLists: [
+                [issueNumbered(42), issueNumbered(43), issueNumbered(44)],
+            ],
+        });
+        const slowStore: RunStateStoreService = {
+            save: async (_path, state) => {
+                inSave += 1;
+                maxInSave = Math.max(maxInSave, inSave);
+                await settle();
+                savedStates.push(structuredClone(state));
+                inSave -= 1;
+            },
+        };
+        await workflow(
+            { ...baseOptions, runId: "saves" },
+            {
+                ...base,
+                runStateStore: slowStore,
+                schedulingLimits: limitsOf(3, 4),
+            },
+        );
+        expect(maxInSave).toBe(1);
+        const final = savedStates.at(-1);
+        expect(final?.status).toBe(RunStateStatus.Complete);
+        expect(
+            final?.outcomes.map(({ issueNumber }) => issueNumber).sort(),
+        ).toEqual([42, 43, 44]);
+        expect(final?.queue.pending).toEqual([]);
+    });
+
+    test("progress from interleaved issues keeps each record tied to its issue", async () => {
+        const progressEvents: ProgressUpdate[] = [];
+        const gate = gatedExecution();
+        const runtime = testRuntime(
+            [],
+            [],
+            {
+                issueLists: [[issueNumbered(42), issueNumbered(43)]],
+                executeGate: gate.executeGate,
+            },
+            progressEvents,
+        );
+        const run = workflow(
+            { ...baseOptions, runId: "events" },
+            { ...runtime, schedulingLimits: limitsOf(2, 4) },
+        );
+        await waitUntil(() => gate.started.length === 2);
+        gate.release(43);
+        await settle();
+        gate.release(42);
+        await run;
+        const executing = progressEvents.filter(
+            (event) =>
+                event.stage === "issue-execution" && event.status === "started",
+        );
+        expect(executing.map((event) => event.issue?.number).sort()).toEqual([
+            42, 43,
+        ]);
+        expect(progressEvents.at(-1)?.stage).toBe("run");
+    });
+});
+describe("workflow parallel AFK triage", () => {
+    const stateLabels = {
+        "needs-triage": "needs-triage",
+        "needs-info": "needs-info",
+        "ready-for-agent": "ready-for-agent",
+        "ready-for-human": "ready-for-human",
+        wontfix: "wontfix",
+    } as const;
+    const handOff = {
+        kind: "hand-off",
+        reason: HandOffReason.NeedsHumanJudgment,
+        summary: "A design call.",
+        evidence: [],
+        questions: ["Decide."],
+    } as const;
+    const needsTriage = (number: number): GitHubIssue => ({
+        ...firstIssue,
+        number,
+        title: `Candidate ${number}`,
+        url: `https://github.com/owner/repo/issues/${number}`,
+        labels: ["needs-triage"],
+    });
+
+    const overlappingTriage = () => {
+        let running = 0;
+        let peak = 0;
+        const service: TriageService = {
+            triage: async () => {
+                running += 1;
+                peak = Math.max(peak, running);
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                running -= 1;
+                return handOff;
+            },
+        };
+        return { service, peak: () => peak };
+    };
+
+    const runTriage = async (concurrency: number) => {
+        const overlap = overlappingTriage();
+        await workflow(
+            {
+                ...baseOptions,
+                runId: `triage-${concurrency}`,
+                triage: { labels: stateLabels, requireLabels: [] },
+            },
+            {
+                ...testRuntime([], [], {
+                    issueLists: [[], [needsTriage(60), needsTriage(61)]],
+                    triageService: overlap.service,
+                }),
+                schedulingLimits: () =>
+                    Promise.resolve({ concurrency, maxIssuesInFlight: 4 }),
+            },
+        );
+        return overlap.peak();
+    };
+
+    test("a single slot per run serializes triage candidates", async () => {
+        expect(await runTriage(1)).toBe(1);
+    });
+
+    test("candidates triage together when the run has slots to spare", async () => {
+        expect(await runTriage(2)).toBe(2);
+    });
 });

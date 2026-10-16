@@ -64,6 +64,16 @@ export type IssueWorkflowRuntime = {
     readonly gitIssueOperations: GitIssueOperationsService;
     readonly issueExecutor: IssueExecutorService;
     readonly harness: HarnessService;
+    /**
+     * The slot pool every run in the process shares. Absent means a fresh pool
+     * for this run, which is how single-run tests behave.
+     */
+    readonly issueSlots?: IssueSlotPool;
+    /**
+     * Reads the live `concurrency` and `maxIssuesInFlight` at each scheduling
+     * decision. Absent means the workflow options (or serial defaults) apply.
+     */
+    readonly schedulingLimits?: () => Promise<SchedulingLimits>;
 };
 
 /** Opt-in AFK triage of issues that are not agent-ready yet. */
@@ -96,6 +106,12 @@ export type WorkflowOptions = {
     readonly handOffLabels?: HandOffLabels;
     /** AFK triage runs before the queue when set; absent means disabled. */
     readonly triage?: WorkflowTriageOptions;
+    /**
+     * Fallback caps used only when the runtime supplies no live reader:
+     * one issue at a time, at most four in flight across runs.
+     */
+    readonly concurrency?: number;
+    readonly maxIssuesInFlight?: number;
 };
 
 export type WorkflowSummary = {
@@ -113,4 +129,27 @@ export type IssueWorkflow = {
         options: WorkflowOptions,
         runtime: IssueWorkflowRuntime,
     ) => Promise<WorkflowSummary>;
+};
+/**
+ * Live scheduling caps, read at each scheduling decision. `concurrency` caps
+ * one run's issues in flight (triage included); `maxIssuesInFlight` caps every
+ * run in the process together.
+ */
+export type SchedulingLimits = {
+    readonly concurrency: number;
+    readonly maxIssuesInFlight: number;
+};
+
+/** A granted slot; `release` is idempotent. */
+export type IssueSlotLease = {
+    readonly release: () => void;
+};
+
+/** One slot pool shared by every run in the process. */
+export type IssueSlotPool = {
+    readonly acquire: (input: {
+        readonly runId: string;
+        readonly limits: () => Promise<SchedulingLimits>;
+        readonly signal?: AbortSignal;
+    }) => Promise<IssueSlotLease>;
 };

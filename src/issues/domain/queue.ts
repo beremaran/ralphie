@@ -37,6 +37,8 @@ export const createIssueQueue = (
     const pending: QueuedIssue[] = [];
     const known = new Set<number>();
     const completed = new Set<number>();
+    /** Discovery order: a deferred issue returns to this position. */
+    const sequence = new Map<number, number>();
     let processed = 0;
 
     const refresh = (issues: ReadonlyArray<QueuedIssue>): number => {
@@ -50,11 +52,22 @@ export const createIssueQueue = (
             }
             if (!known.has(issue.issue.number)) {
                 known.add(issue.issue.number);
+                sequence.set(issue.issue.number, sequence.size);
                 pending.push(issue);
                 added += 1;
             }
         }
         return added;
+    };
+
+    const insertInDiscoveryOrder = (entry: QueuedIssue): void => {
+        const order = sequence.get(entry.issue.number) ?? sequence.size;
+        sequence.set(entry.issue.number, order);
+        const index = pending.findIndex(
+            (candidate) => (sequence.get(candidate.issue.number) ?? 0) > order,
+        );
+        if (index === -1) pending.push(entry);
+        else pending.splice(index, 0, entry);
     };
 
     refresh(initialIssues);
@@ -83,7 +96,7 @@ export const createIssueQueue = (
         refresh,
         defer: (issue, reason) => {
             processed = Math.max(0, processed - 1);
-            pending.push({ issue, blockedReason: reason });
+            insertInDiscoveryOrder({ issue, blockedReason: reason });
         },
         updateBlock: (issueNumber, reason) => {
             const index = pending.findIndex(
