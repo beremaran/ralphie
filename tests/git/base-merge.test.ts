@@ -87,6 +87,16 @@ test.each([false, true])(
                     allowBaseMerge: true,
                 }),
             ).resolves.toMatchObject({ pushMode: "non-force" });
+            await expect(
+                makeGitRemoteSafetyService(runner).verifyDirectPush({
+                    repository: "owner/repo",
+                    repositoryPath: clone,
+                    branch: "ralphie/issue-42",
+                    intendedBaseSha: base,
+                    expectedCommitSha: commit.sha,
+                    allowBaseMerge: true,
+                }),
+            ).rejects.toThrow("first parent");
             expect(await readFile(join(clone, "a.txt"), "utf8")).toContain(
                 "base change",
             );

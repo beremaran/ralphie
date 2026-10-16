@@ -750,7 +750,7 @@ export const makeCandidateReview = ({
         if (attempt >= reviewBudget(input.context))
             return {
                 kind: IssueExecutionOutcomeKind.Failed,
-                message: `Auto delivery exhausted the review-round budget: ${reason}`,
+                message: `Auto delivery exhausted the review-round budget: ${reason} Pull request: ${state.pullRequest!.url}`,
                 exhausted: true,
             };
         const { context } = input;
