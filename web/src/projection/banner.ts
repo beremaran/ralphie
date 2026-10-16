@@ -3,7 +3,12 @@ import type { RunProjection } from "./run.ts";
 
 export type RunBanner =
     | { readonly kind: "interrupted" }
-    | { readonly kind: "stalled"; readonly message: string }
+    | {
+          readonly kind: "stalled";
+          /** The environmental fault kind, such as `auth` or `transient`. */
+          readonly fault: string;
+          readonly message: string;
+      }
     | { readonly kind: "stopping" }
     | { readonly kind: "paused" };
 
@@ -18,7 +23,8 @@ export const runBanner = (
 ): RunBanner | undefined => {
     if (live?.status === "interrupted") return { kind: "interrupted" };
     const stall = Object.values(run.stalls)[0];
-    if (stall !== undefined) return { kind: "stalled", message: stall.message };
+    if (stall !== undefined)
+        return { kind: "stalled", fault: stall.fault, message: stall.message };
     if (live?.phase === "stopping") return { kind: "stopping" };
     if (live?.phase === "paused") return { kind: "paused" };
     return undefined;
