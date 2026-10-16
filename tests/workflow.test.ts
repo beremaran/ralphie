@@ -1,9 +1,6 @@
-import {
-    exitCodeForError,
-    RalphieExitCode,
-} from "../src/workflow/exit-code.ts";
+import { exitCodeForError } from "../src/workflow/exit-code.ts";
 import { sessionFailure } from "../src/agent/sessions.ts";
-import { RunHaltedError } from "../src/shared/error.ts";
+import { CONTINUE_PROMPT } from "../src/workflow/app/stall.ts";
 import { describe, expect, test } from "bun:test";
 
 import { type GitRepositoryService } from "../src/git/ports.ts";
@@ -425,6 +422,51 @@ const baseOptions = {
     runId: "test-run",
 } as const;
 
+/** Lets queued callbacks and microtasks run before the next check. */
+const settleTurns = (): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Polls until the condition holds; fails the test if it never does. */
+const waitUntil = async (condition: () => boolean): Promise<void> => {
+    for (let turn = 0; turn < 500 && !condition(); turn += 1) {
+        await settleTurns();
+    }
+    if (!condition()) throw new Error("The expected run state never occurred.");
+};
+
+const stallEvents = (
+    events: ReadonlyArray<ProgressUpdate>,
+): ReadonlyArray<ProgressUpdate> =>
+    events.filter((event) => event.stage === "stall");
+
+/**
+ * Runs each issue's implementer session through the guarded harness the
+ * workflow hands the executor, as the real executors do.
+ */
+const sessionExecutor = (calls: string[]): IssueExecutorService => ({
+    execute: async (context) => {
+        const outcome = await context.agent.harness.run({
+            role: "implementer",
+            issue: context.issue.number,
+            harness: "claude",
+            prompt: "Implement the issue.",
+            directory: context.repositoryPath,
+            access: "safe",
+            timeoutMs: 60_000,
+        });
+        calls.push(
+            `session:${context.issue.number}:${outcome.ok ? "ok" : outcome.failure.kind}`,
+        );
+        if (!outcome.ok) throw sessionFailure("implementer", outcome.failure);
+        return {
+            kind: IssueExecutionOutcomeKind.Completed,
+            completion: "pushed-commit",
+            commitSha: "abc123",
+            reviewCount: 1,
+        };
+    },
+});
+
 describe("workflow", () => {
     test("isolates each run and executes issues in disposable worktrees", async () => {
         const calls: string[] = [];
@@ -453,28 +495,42 @@ describe("workflow", () => {
         expect(removed).toEqual(worktrees);
     });
 
-    test("retains the issue worktree when an environmental fault defers it", async () => {
-        const runtime = testRuntime([], [], {
-            outcomes: [
-                {
-                    kind: IssueExecutionOutcomeKind.Deferred,
-                    reason: "quota exhausted",
-                    cause: "transient",
-                },
-            ],
+    test("retains the issue worktree when Stop ends its stalled session", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const events: ProgressUpdate[] = [];
+        const control = makeRunControl();
+        const fake = makeFakeHarness({
+            roles: {
+                implementer: [
+                    { failure: { kind: "model", message: "Unknown model x" } },
+                ],
+            },
         });
+        const runtime = testRuntime(
+            calls,
+            states,
+            {
+                issueLists: [[firstIssue]],
+                issueExecutor: sessionExecutor(calls),
+            },
+            events,
+        );
         const removed: string[] = [];
-        await expect(
-            workflow(baseOptions, {
-                ...runtime,
-                gitRepository: {
-                    ...runtime.gitRepository,
-                    removeWorktree: async (_clone, path) => {
-                        removed.push(path);
-                    },
+        const run = workflow(baseOptions, {
+            ...runtime,
+            gitRepository: {
+                ...runtime.gitRepository,
+                removeWorktree: async (_clone, path) => {
+                    removed.push(path);
                 },
-            }),
-        ).rejects.toThrow("Run halted");
+            },
+            harness: fake.service,
+            runControl: control,
+        });
+        await waitUntil(() => stallEvents(events).length === 1);
+        control.stop();
+        await run;
         expect(removed).toEqual([]);
     });
 
@@ -1208,133 +1264,161 @@ describe("workflow", () => {
         expect(calls).toContain("restoreCheckout");
     });
 
-    test("a deferred issue halts the queue, changes nothing and names the reset time", async () => {
+    test("a transient fault freezes the issue, resumes its session by id and completes without a hand-off", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
-        await expect(
-            workflow(
-                baseOptions,
-                testRuntime(calls, states, {
-                    issueLists: [[firstIssue, secondIssue]],
-                    outcomes: [
-                        {
-                            kind: IssueExecutionOutcomeKind.Deferred,
-                            reason: "You've hit your session limit",
-                            cause: "transient",
+        const events: ProgressUpdate[] = [];
+        const fake = makeFakeHarness({
+            roles: {
+                implementer: [
+                    {
+                        failure: {
+                            kind: "transient",
+                            message: "You've hit your session limit",
                             resetHint: "3:10pm",
+                            harnessSessionID: "claude-session-1",
                         },
-                    ],
-                }),
-            ),
-        ).rejects.toMatchObject({
-            message: expect.stringMatching(
-                /Run halted at issue #\d+.*left untouched.*resets 3:10pm/,
-            ),
+                    },
+                    { text: "done", harnessSessionID: "claude-session-1" },
+                ],
+            },
         });
-        expect(
-            exitCodeForError(
-                new RunHaltedError({ message: "x" }),
-                new AbortController().signal,
+        await workflow(baseOptions, {
+            ...testRuntime(
+                calls,
+                states,
+                {
+                    issueLists: [[firstIssue]],
+                    issueExecutor: sessionExecutor(calls),
+                },
+                events,
             ),
-        ).toBe(RalphieExitCode.Halted);
-        // The command boundary wraps errors; the halt must survive the wrap.
-        expect(
-            exitCodeForError(
-                new Error("wrapped", {
-                    cause: new RunHaltedError({ message: "x" }),
-                }),
-                new AbortController().signal,
-            ),
-        ).toBe(RalphieExitCode.Halted);
-        expect(
-            calls.filter((call) => call.startsWith("executeIssue:")),
-        ).toHaveLength(1);
-        expect(calls).toContain("restoreCheckout");
-        expect(calls.some((call) => /handOff|close|label/i.test(call))).toBe(
-            false,
-        );
+            harness: fake.service,
+        });
+        expect(fake.requests).toHaveLength(2);
+        expect(fake.requests[1]).toMatchObject({
+            resumeSessionID: "claude-session-1",
+            prompt: CONTINUE_PROMPT,
+        });
+        expect(calls.filter((call) => call.startsWith("session:"))).toEqual([
+            "session:42:ok",
+        ]);
+        expect(calls.some((call) => /hand-?off/i.test(call))).toBe(false);
+        expect(stallEvents(events)).toMatchObject([
+            { status: "started", details: { fault: "transient" } },
+            { status: "succeeded", details: { fault: "transient" } },
+        ]);
         expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
-        expect(states.at(-1)?.outcomes[0]).toMatchObject({
-            outcome: { kind: IssueExecutionOutcomeKind.Deferred },
-        });
     });
 
-    test("a rejected model restores the checkout and stops the queue with exit 1", async () => {
+    test("a model fault waits for Resume, and each Resume probes the session once", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
-        let error: unknown;
-        try {
-            await workflow(
-                baseOptions,
-                testRuntime(calls, states, {
-                    issueLists: [[firstIssue, secondIssue]],
-                    outcomes: [
-                        {
-                            kind: IssueExecutionOutcomeKind.Deferred,
-                            cause: "model",
-                            reason: "Unknown model no-such-model",
-                        },
-                    ],
-                }),
-            );
-        } catch (failure) {
-            error = failure;
-        }
-        expect(error).toBeInstanceOf(RalphieError);
-        expect(exitCodeForError(error, new AbortController().signal)).toBe(
-            RalphieExitCode.Failure,
-        );
-        expect((error as RalphieError).message).toContain(
-            "correct the model configuration",
-        );
-        expect(
-            calls.filter((call) => call.startsWith("executeIssue:")),
-        ).toHaveLength(1);
-        expect(calls).toContain("restoreCheckout");
-        expect(calls.some((call) => /handOff|close|label/i.test(call))).toBe(
-            false,
-        );
-        expect(states.at(-1)?.outcomes[0]).toMatchObject({
-            outcome: { kind: "deferred", cause: "model" },
+        const events: ProgressUpdate[] = [];
+        const control = makeRunControl();
+        const fake = makeFakeHarness({
+            roles: {
+                implementer: [
+                    { failure: { kind: "model", message: "Unknown model x" } },
+                    { failure: { kind: "model", message: "Unknown model x" } },
+                    { text: "done" },
+                ],
+            },
         });
-        expect(runStateSchema.safeParse(states.at(-1)).success).toBe(true);
+        const run = workflow(baseOptions, {
+            ...testRuntime(
+                calls,
+                states,
+                {
+                    issueLists: [[firstIssue]],
+                    issueExecutor: sessionExecutor(calls),
+                },
+                events,
+            ),
+            harness: fake.service,
+            runControl: control,
+        });
+        await waitUntil(() => stallEvents(events).length === 1);
+        await settleTurns();
+        expect(fake.requests).toHaveLength(1);
+        control.resume();
+        await waitUntil(() => fake.requests.length === 2);
+        await settleTurns();
+        await settleTurns();
+        expect(stallEvents(events).map((event) => event.status)).toEqual([
+            "started",
+        ]);
+        control.resume();
+        await run;
+        expect(fake.requests).toHaveLength(3);
+        expect(stallEvents(events).map((event) => event.status)).toEqual([
+            "started",
+            "succeeded",
+        ]);
+        expect(calls.filter((call) => call.startsWith("session:"))).toEqual([
+            "session:42:ok",
+        ]);
     });
 
-    test("a session that cannot read the checkout stops the queue with exit 1", async () => {
+    test("a stalled run starts nothing new, and Stop ends the frozen issue interrupted", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
-        let error: unknown;
-        try {
-            await workflow(
-                baseOptions,
-                testRuntime(calls, states, {
-                    issueLists: [[firstIssue, secondIssue]],
-                    outcomes: [
-                        {
-                            kind: IssueExecutionOutcomeKind.Deferred,
-                            cause: "checkout_unreadable",
-                            reason: "The standards-reviewer session could not read the checkout.",
-                        },
-                    ],
-                }),
-            );
-        } catch (failure) {
-            error = failure;
-        }
-        expect(error).toBeInstanceOf(RalphieError);
-        expect(error).not.toBeInstanceOf(RunHaltedError);
-        expect(exitCodeForError(error, new AbortController().signal)).toBe(
-            RalphieExitCode.Failure,
+        const events: ProgressUpdate[] = [];
+        const control = makeRunControl();
+        const fake = makeFakeHarness({
+            roles: {
+                implementer: (request) =>
+                    request.issue === 42
+                        ? {
+                              failure: {
+                                  kind: "model",
+                                  message: "Unknown model x",
+                              },
+                          }
+                        : { text: "done" },
+            },
+        });
+        const run = workflow(
+            { ...baseOptions, concurrency: 2 },
+            {
+                ...testRuntime(
+                    calls,
+                    states,
+                    {
+                        issueLists: [
+                            [
+                                firstIssue,
+                                secondIssue,
+                                { ...firstIssue, number: 44 },
+                            ],
+                        ],
+                        issueExecutor: sessionExecutor(calls),
+                    },
+                    events,
+                ),
+                harness: fake.service,
+                runControl: control,
+            },
         );
-        expect((error as RalphieError).message).toContain(
-            "fix the harness's read-only access",
-        );
+        await waitUntil(() => calls.includes("session:43:ok"));
+        await waitUntil(() => stallEvents(events).length === 1);
+        for (let turn = 0; turn < 5; turn += 1) await settleTurns();
+        expect(calls.some((call) => call.includes(":44"))).toBe(false);
+        control.stop();
+        const summary = await run;
         expect(
-            calls.filter((call) => call.startsWith("executeIssue:")),
-        ).toHaveLength(1);
-        expect(calls.some((call) => /handOff|close|label/i.test(call))).toBe(
+            summary.outcomes.find(({ issueNumber }) => issueNumber === 42)
+                ?.outcome.kind,
+        ).toBe(IssueExecutionOutcomeKind.Interrupted);
+        expect(calls.some((call) => call.includes(":44"))).toBe(false);
+        expect(calls.some((call) => /hand-?off|closeIssue:42/.test(call))).toBe(
             false,
         );
+        expect(stallEvents(events).map((event) => event.status)).toEqual([
+            "started",
+            "info",
+        ]);
+        expect(states.at(-1)?.runOutcome).toEqual({ kind: "stopped" });
         expect(runStateSchema.safeParse(states.at(-1)).success).toBe(true);
     });
 

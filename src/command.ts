@@ -335,8 +335,8 @@ Environment:
   GITHUB_TOKEN                 Fallback GitHub.com token alias for gh
                                Interactive \`gh auth login\` or a mounted GitHub CLI profile is not required
 
-Exit codes: 0 the queue drained (hand-offs count), 1 failure, 75 a limit,
-outage or expired login halted the run, 130 interrupted.
+Exit codes: 0 the queue drained (hand-offs count), 1 failure, 130 interrupted.
+A limit, outage or expired login stalls the run until it clears; it never exits.
 
 Sessions run through the harness CLIs named in the config file (claude by
 default), which bring their own login or credentials.
@@ -479,7 +479,9 @@ const makeCommandCoordinator = (
     factory({
         runId,
         eventLog,
-        ...(config.json ? { json: output.stdout } : {}),
+        ...(config.json
+            ? { json: output.stdout }
+            : { lifecycle: output.stderr }),
     });
 
 /**
