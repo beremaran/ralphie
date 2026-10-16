@@ -16,7 +16,8 @@ test("the built UI is served through the real server's token, cookie and asset r
         });
         expect(redirect.status).toBe(303);
         const cookie = redirect.headers.get("Set-Cookie")!.split(";")[0]!;
-        const response = await fetch(`${server.url}repositories/acme`, {
+        const pageUrl = `${server.url}repos/acme/project/history/run-1`;
+        const response = await fetch(pageUrl, {
             headers: { Cookie: cookie },
         });
         expect(response.status).toBe(200);
@@ -26,11 +27,17 @@ test("the built UI is served through the real server's token, cookie and asset r
         );
         const html = await response.text();
         const script = html.match(/src="([^\"]+\.js)"/)![1]!;
-        const asset = await fetch(new URL(script, server.url), {
+        const asset = await fetch(new URL(script, pageUrl), {
             headers: { Cookie: cookie },
         });
         expect(asset.status).toBe(200);
         expect(asset.headers.get("Cache-Control")).toContain("immutable");
+        for (const match of html.matchAll(/(?:src|href)="([^"#]+)"/g)) {
+            const linked = await fetch(new URL(match[1]!, pageUrl), {
+                headers: { Cookie: cookie },
+            });
+            expect(linked.status).toBe(200);
+        }
         const unknown = await fetch(`${server.url}api/unknown`, {
             headers: { Cookie: cookie },
         });

@@ -166,7 +166,10 @@ test("a finished run opens read-only on the Run screen, replayed from its events
                                   status: "info",
                                   message: "Issue queue ready with 1 issue.",
                                   details: {
-                                      issues: [{ number: 7, title: "Seven" }],
+                                      issues: [
+                                          { number: 7, title: "Seven" },
+                                          { number: 8, title: "Eight" },
+                                      ],
                                   },
                                   runId: "run-1",
                                   timestamp: "2026-10-14T09:00:00.000Z",
@@ -185,7 +188,19 @@ test("a finished run opens read-only on the Run screen, replayed from its events
         ),
     );
     const run = await view.findByRole("region", { name: "Run" });
-    expect(await within(run).findByText(/#7 Seven/)).toBeTruthy();
+    expect(
+        within(within(run).getByRole("tree", { name: "Issues" })).getByText(
+            /#7 Seven/,
+        ),
+    ).toBeTruthy();
+    expect(within(run).getByRole("region", { name: "Issue #7" })).toBeTruthy();
+    fireEvent.click(within(run).getByRole("button", { name: /#8 Eight/ }));
+    await waitFor(() =>
+        expect(view.router.state.location.pathname).toBe(
+            "/repos/acme/one/history/run-1/issues/8",
+        ),
+    );
+    expect(within(run).getByRole("region", { name: "Issue #8" })).toBeTruthy();
     expect(
         within(run).queryByRole("group", { name: "Run controls" }),
     ).toBeNull();

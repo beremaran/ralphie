@@ -67,15 +67,19 @@ export const RepositoryRail = ({
 }) => (
     <nav
         aria-label="Repositories"
-        className="flex w-64 shrink-0 flex-col gap-1 border-r p-3"
+        className="flex w-60 shrink-0 flex-col gap-1 border-r bg-card p-2"
     >
+        <div className="px-2 py-2 font-semibold">Ralphie</div>
+        <div className="px-2 pb-1 text-[11px] uppercase tracking-wide text-muted-foreground">
+            Repositories
+        </div>
         {status === "pending" && (
             <p className="px-2 py-1.5">Loading repositories...</p>
         )}
         {status === "error" && (
             <p className="px-2 py-1.5">Could not load repositories.</p>
         )}
-        <ul className="flex flex-col gap-0.5">
+        <ul className="flex min-h-0 flex-col gap-0.5 overflow-y-auto">
             {repositories?.map((entry) => (
                 <RepositoryItem key={entry.repository} entry={entry} />
             ))}
@@ -87,7 +91,7 @@ export const RepositoryRail = ({
             Reports &amp; fixes
         </Link>
         <Link
-            className="mt-auto rounded px-2 py-1.5 hover:bg-accent"
+            className="mt-auto rounded border-t px-2 py-2 text-muted-foreground hover:bg-accent"
             to="/settings"
         >
             Global settings

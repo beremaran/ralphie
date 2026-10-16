@@ -23,26 +23,32 @@ export const RepositoryLayout = () => {
     const [, , owner = "", repo = ""] = pathname.split("/");
     const active = activeTab(pathname);
     return (
-        <div className="flex flex-col">
-            <header className="border-b px-8 pt-6">
-                <RepositoryTitle repository={`${owner}/${repo}`} />
-                <nav aria-label="Repository tabs" className="mt-4 flex gap-4">
-                    {tabs.map((tab) => (
-                        <Link
-                            key={tab.tab}
-                            className="border-b-2 border-transparent px-1 pb-2 aria-[current=page]:border-foreground"
-                            to={tab.to}
-                            params={{ owner, repo }}
-                            aria-current={
-                                active === tab.tab ? "page" : undefined
-                            }
-                        >
-                            {tab.label}
-                        </Link>
-                    ))}
-                </nav>
+        <div className="flex h-full min-h-0 flex-col">
+            <header className="shrink-0 border-b px-6">
+                <RepositoryTitle repository={`${owner}/${repo}`}>
+                    <nav
+                        aria-label="Repository tabs"
+                        className="flex self-stretch gap-1"
+                    >
+                        {tabs.map((tab) => (
+                            <Link
+                                key={tab.tab}
+                                className="flex items-center border-b-2 border-transparent px-3 text-muted-foreground hover:text-foreground aria-[current=page]:border-foreground aria-[current=page]:text-foreground"
+                                to={tab.to}
+                                params={{ owner, repo }}
+                                aria-current={
+                                    active === tab.tab ? "page" : undefined
+                                }
+                            >
+                                {tab.label}
+                            </Link>
+                        ))}
+                    </nav>
+                </RepositoryTitle>
             </header>
-            <Outlet />
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                <Outlet />
+            </div>
         </div>
     );
 };
