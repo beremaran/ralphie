@@ -65,6 +65,8 @@ const persist = async (
     try {
         const handle = await open(temporary, "wx", mode);
         try {
+            // open() applies the umask; restore the original permission bits.
+            await handle.chmod(mode & 0o7777);
             await handle.writeFile(text, "utf8");
             await handle.sync();
         } finally {
@@ -74,6 +76,7 @@ const persist = async (
         if (latest?.hash !== expectedHash) return { kind: "conflict" };
         const backup = await open(backupTemporary, "wx", mode);
         try {
+            await backup.chmod(mode & 0o7777);
             await backup.writeFile(current.text, "utf8");
             await backup.sync();
         } finally {
