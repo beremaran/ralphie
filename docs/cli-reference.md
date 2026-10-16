@@ -99,8 +99,11 @@ These options remain on the command line:
 | --- | --- |
 | `0` | The queue drained. Hand-offs count as success. |
 | `1` | Failure, including an untracked repository or a held run-history lock. |
-| `75` | A limit, outage or expired login halted the run (until [environmental faults stall the run](https://github.com/beremaran/ralphie/issues/809)). |
 | `130` | Interrupted by Ctrl-C or SIGTERM. |
+
+A limit, outage, expired login, unknown model or unreadable checkout does not
+exit the run: it stalls until it clears. See
+[Stalls](operations-and-recovery.md#stalls).
 
 The short aliases are `-h` for `--help` and `-v` for `--version`. Former flags
 fail with an error naming the configuration key that replaces them; the
