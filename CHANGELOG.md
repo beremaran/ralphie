@@ -12,6 +12,16 @@ All notable changes to Ralphie are documented here. The project follows
   inline diagnostics, a reviewed diff before saving, conflict reload on a
   changed file, and a warning when `workspace` changes.
 
+- Run several issues at once. Each run starts eligible issues (every native
+  blocker closed) in queue order, up to `concurrency` in flight per run,
+  triage included, and `maxIssuesInFlight` across every run in the process.
+  Both caps are live. A merged dependency releases its dependents within the
+  run; dependents of an issue awaiting merge stay queued and the summary names
+  the blocker each one waits on. Event-log records from parallel issues interleave, each with its
+  issue. Run state saves stay serialized; a parallel run's active stage is
+  recorded only while one issue is in flight, and every in-flight issue is
+  saved as pending.
+
 ### Changed
 
 - Serve tracked repositories, read-only queue previews and raw config documents
