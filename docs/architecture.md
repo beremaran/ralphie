@@ -160,3 +160,20 @@ the normal check gate.
 | Durable run state, artifacts, diagnostics, and event audit | `src/issues/app/artifacts.ts`, `src/issues/app/recovery.ts`, `src/run/`, `src/issues/adapters/` |
 | Driving port and runtime bundle | `src/workflow/ports.ts`, `src/runtime.ts` |
 | Execution contracts, presentation, and exit semantics | `src/*/ports.ts`, `src/progress/adapters/` (JSON Lines and lifecycle lines), `src/workflow/exit-code.ts` |
+
+## Browser application
+
+The React 19 application lives in `web/`, outside the server's `src/` tree. Its
+TypeScript configuration provides DOM types without Bun globals; browser tests
+use a separate configuration. The server never imports browser modules. Browser
+imports from `src/` are type-only and target ports or domain modules. Browser
+code uses no Node, Bun, lockfile or harness SDK modules. Network access (`fetch`
+and `EventSource`) belongs in `web/src/api/`. Projection code in
+`web/src/projection/` receives time and identity as inputs. Architecture tests
+enforce these boundaries.
+
+The placeholder is bundled ahead of time. UI dependencies are development
+dependencies because the browser consumes emitted assets. Tailwind v4 and the
+hand-written shadcn `radix-nova` configuration live in `web/`; complexity checks
+are disabled only for copied components under `components/ui` and
+`components/ai-elements`.
