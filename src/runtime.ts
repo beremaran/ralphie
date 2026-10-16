@@ -1,6 +1,8 @@
 import { makeRepositoryApi } from "./server/app/repository-api.ts";
 import { makeYamlDocumentStore } from "./config/adapters/yaml-document-store.ts";
 import { makeGitHubRepositoryService } from "./github/adapters/repositories.ts";
+import { makeGitHubMergeService } from "./github/adapters/auto-merge.ts";
+import { makeGitBaseMergeService } from "./git/adapters/base-merge.ts";
 import type { GitHubDeliveryLookupService } from "./github/ports.ts";
 import { makeGitHubPullRequestService } from "./github/adapters/pull-requests.ts";
 import { makeGitDeliveryBranchService } from "./git/adapters/delivery-branch.ts";
@@ -248,6 +250,11 @@ export const makeLiveRuntime = ({
         nodeReviewEvidenceFiles,
         githubPullRequests,
         makeGitDeliveryBranchService(commandRunner),
+        {
+            github: makeGitHubMergeService(githubConnection.session),
+            baseMerge: makeGitBaseMergeService(commandRunner),
+            clock,
+        },
     );
     const triage = makeTriageService({ progress, resolutionVerification });
     const issueExecutor = makeIssueExecutorService(

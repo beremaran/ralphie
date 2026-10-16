@@ -1,3 +1,5 @@
+import { GitHubDeliveryError } from "../../github/ports.ts";
+import type { AutoMergeDependencies } from "./candidate-review.ts";
 import { GitPushError, GitRemoteSafetyError } from "../../git/ports.ts";
 import type { GitHubPullRequestService } from "../../github/ports.ts";
 import type { GitDeliveryBranchService } from "../../git/ports.ts";
@@ -95,6 +97,7 @@ export const makeImplementationExecutorService = (
     reviewEvidence?: ReviewEvidenceFiles,
     pullRequests?: GitHubPullRequestService,
     deliveryBranches?: GitDeliveryBranchService,
+    autoMerge?: AutoMergeDependencies,
 ): ImplementationExecutorService => {
     const routeSignal = async (
         input: WorkflowExecutorInput,
@@ -251,6 +254,7 @@ export const makeImplementationExecutorService = (
         reviewEvidence,
         pullRequests,
         routeSignal,
+        autoMerge,
     });
 
     /** A timeout is a failed attempt: it retries while attempts remain. */
@@ -430,6 +434,7 @@ export const makeImplementationExecutorService = (
         } catch (error) {
             if (
                 error instanceof ReviewRecoveryError ||
+                error instanceof GitHubDeliveryError ||
                 input.context.signal?.aborted === true ||
                 haltingFailure(error) !== undefined
             ) {

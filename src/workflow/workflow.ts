@@ -1089,6 +1089,7 @@ export const workflow = async (
             const delivery = await runtime.githubPullRequests?.lookupByBranch(
                 repo,
                 `ralphie/issue-${issueNumber}`,
+                branch,
             );
             const openPullRequest =
                 delivery?.state === "open" ? delivery : undefined;
@@ -1312,6 +1313,7 @@ export const workflow = async (
             const previous = await runtime.githubPullRequests?.lookupByBranch(
                 repo,
                 `ralphie/issue-${issue.number}`,
+                branch,
             );
             if (previous !== undefined) {
                 const issueContext = await prepareIssue(issue);
