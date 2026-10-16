@@ -1,3 +1,4 @@
+import { GitRemoteSafetyError } from "../../src/git/ports.ts";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -488,6 +489,7 @@ const makeExecutorHarness = async (options: ExecutorHarnessOptions = {}) => {
 };
 
 type ImplementationHarnessOptions = {
+    readonly remoteSafetyFailure?: GitRemoteSafetyError;
     readonly scripts?: ReadonlyArray<FakeScript>;
     readonly withRouter?: boolean;
     readonly recoveryFailure?: boolean;
@@ -584,6 +586,7 @@ const makeImplementationHarness = async (
     const remoteSafety: GitRemoteSafetyService = {
         verifyDirectPush: async () => {
             trace.push("ops:remoteSafety");
+            if (options.remoteSafetyFailure) throw options.remoteSafetyFailure;
             return {
                 repository: "owner/repo",
                 branch: "develop",
@@ -3168,4 +3171,28 @@ describe("implementation executor failure accounting", () => {
         expect(harness.trace).toContain("ops:commit");
         expect(harness.trace).toContain("ops:push");
     });
+});
+test("foreign movement on a delivery branch hands off without another push", async () => {
+    const harness = await makeImplementationHarness({
+        remoteSafetyFailure: new GitRemoteSafetyError({
+            kind: "diverged-base",
+            policy: "require-expected-base",
+            message: "Delivery branch moved externally.",
+        }),
+        scripts: [
+            {
+                titlePrefix: "Implement issue #42",
+                result: { structured: implementationChanged },
+            },
+        ],
+    });
+    const outcome = await harness.executor.execute({
+        context: harness.context,
+        artifacts: harness.store,
+    });
+    expect(outcome).toMatchObject({
+        kind: IssueExecutionOutcomeKind.HandOff,
+        reason: HandOffReason.NeedsHumanJudgment,
+    });
+    expect(harness.pushedShas).toEqual([]);
 });
