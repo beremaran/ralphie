@@ -4,9 +4,12 @@ import type {
     RunDetailResponse,
     RunEventSource,
     RunEventsPage,
+    RunListEntry,
     RunResponse,
     RunsListResponse,
+    RunView,
 } from "../ports.ts";
+import { summarizeRun } from "./run-summary.ts";
 import type { ServerChangeHub } from "./changes.ts";
 import { serverError } from "./http.ts";
 import { RunApiError, type RunManager } from "./runs.ts";
@@ -88,11 +91,29 @@ const runList = async (
     const repository = url.searchParams.get("repository");
     if (repository === null)
         throw badRequest("Provide ?repository=owner/repository.");
+    const slug = repositoryOf(repository);
     const body: RunsListResponse = {
-        runs: await deps.runs.list(repositoryOf(repository)),
+        runs: await Promise.all(
+            (await deps.runs.list(slug)).map(
+                async (run): Promise<RunListEntry> =>
+                    run.status === "complete"
+                        ? { ...run, summary: await summaryOf(slug, run, deps) }
+                        : run,
+            ),
+        ),
     };
     return json(body);
 };
+
+const summaryOf = async (
+    repository: string,
+    run: RunView,
+    deps: RunsApiDependencies,
+) =>
+    summarizeRun(
+        await deps.runs.saved(repository, run.runId),
+        await deps.events.read(repository, run.runId),
+    );
 
 const runStart = async (
     request: Request,
