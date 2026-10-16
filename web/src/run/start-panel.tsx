@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { RunView } from "../../../src/server/ports.ts";
 import {
     type QueuePreviewIssue,
     queuePreviewQuery,
@@ -54,19 +53,11 @@ const QueuePreview = ({ repository }: { repository: string }) => {
  * The Run tab with no active run: the queue a run would pick up, and Start.
  * The click is the confirmation; runs never start paused.
  */
-export const StartPanel = ({
-    repository,
-    onStarted,
-}: {
-    readonly repository: string;
-    /** Called with the started run; the live stream reports it too. */
-    readonly onStarted?: (run: RunView) => void;
-}) => {
+export const StartPanel = ({ repository }: { readonly repository: string }) => {
     const queryClient = useQueryClient();
     const start = useMutation({
         mutationFn: () => startRun(repository),
-        onSuccess: async (run) => {
-            onStarted?.(run);
+        onSuccess: async () => {
             await queryClient.invalidateQueries({
                 queryKey: runKeys.list(repository),
             });

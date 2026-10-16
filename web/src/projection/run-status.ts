@@ -1,4 +1,5 @@
 import type { RunView } from "../../../src/server/ports.ts";
+import { classifyRun } from "./phase.ts";
 import type { IssueState, RunProjection } from "./run.ts";
 
 /**
@@ -26,11 +27,9 @@ export const enabledControls = (
     run: Pick<RunView, "status" | "live" | "phase"> | undefined,
     stalled: boolean,
 ): EnabledControls => {
-    if (run === undefined) return NONE;
-    if (run.status === "interrupted")
-        return { ...NONE, resume: true, end: true };
-    if (!run.live) return NONE;
-    switch (run.phase) {
+    switch (classifyRun(run)) {
+        case "interrupted":
+            return { ...NONE, resume: true, end: true };
         case "running":
             return { pause: true, resume: stalled, stop: true, end: true };
         case "paused":
@@ -47,16 +46,22 @@ export const runStatusLabel = (
     run: RunProjection,
     live?: Pick<RunView, "status" | "live" | "phase">,
 ): string => {
-    if (live?.status === "interrupted") return "Interrupted";
-    if (live?.live === true) {
-        if (live.phase === "paused") return "Paused";
-        if (live.phase === "stopping") return "Stopping";
-        if (live.phase === "ended") return "Ended";
-        return Object.keys(run.stalls).length > 0 ? "Stalled" : "Running";
+    switch (classifyRun(live)) {
+        case "interrupted":
+            return "Interrupted";
+        case "paused":
+            return "Paused";
+        case "stopping":
+            return "Stopping";
+        case "ended":
+            return "Ended";
+        case "running":
+            return Object.keys(run.stalls).length > 0 ? "Stalled" : "Running";
+        default:
+            if (run.status === "succeeded") return "Finished";
+            if (run.status === "failed") return "Failed";
+            return "Unfinished";
     }
-    if (run.status === "succeeded") return "Finished";
-    if (run.status === "failed") return "Failed";
-    return "Unfinished";
 };
 
 const STATE_LABELS: ReadonlyArray<readonly [IssueState, string]> = [

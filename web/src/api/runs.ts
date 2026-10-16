@@ -25,13 +25,12 @@ const PAGE = 1000;
 /** Every persisted record of a run, read page by page from `/api/runs/:id/events`. */
 export const readRunEvents = async (
     runId: string,
-    pageSize = PAGE,
 ): Promise<IndexedRecord[]> => {
     const events: IndexedRecord[] = [];
     let from = 0;
     for (;;) {
         const page = await requestJson<RunEventsPage>(
-            `/api/runs/${encodeURIComponent(runId)}/events?from=${from}&limit=${pageSize}`,
+            `/api/runs/${encodeURIComponent(runId)}/events?from=${from}&limit=${PAGE}`,
         );
         events.push(...page.events);
         if (page.next <= from) return events;

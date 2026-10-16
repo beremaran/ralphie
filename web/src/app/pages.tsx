@@ -1,7 +1,8 @@
 import { Link, useParams } from "@tanstack/react-router";
+import type { RunView } from "../../../src/server/ports.ts";
 import { useRunReplay } from "../live/hooks.ts";
 import type { RunProjection } from "../projection/run.ts";
-import { RunOverview } from "../run/run-overview.tsx";
+import { RunScreen } from "../run/run-screen.tsx";
 import { RunTab as LiveRunTab } from "../run/run-tab.tsx";
 import { TranscriptPane } from "../transcript/transcript-pane.tsx";
 
@@ -15,10 +16,15 @@ const RunWithIssue = ({
     live,
 }: {
     run: RunProjection;
-    live?: Parameters<typeof RunOverview>[0]["live"];
+    live?: RunView;
 }) => {
     const { n } = useParams({ strict: false });
-    const overview = <RunOverview run={run} live={live} />;
+    const overview =
+        live === undefined ? (
+            <RunScreen run={run} readOnly />
+        ) : (
+            <RunScreen run={run} live={live} />
+        );
     if (n === undefined) return overview;
     return (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">

@@ -7,6 +7,7 @@ import type {
     UsageTotal,
 } from "../../../src/server/ports.ts";
 import { deleteRun, runKeys, runListQuery } from "../api/runs.ts";
+import { CONTROL_CLASS } from "../components/ui/control.ts";
 
 type FinishedRun = RunListEntry & { readonly summary: RunSummary };
 
@@ -92,7 +93,7 @@ const RunRow = ({
             <td className="py-2">
                 <button
                     type="button"
-                    className="rounded border px-3 py-1"
+                    className={CONTROL_CLASS}
                     onClick={onDelete}
                 >
                     Delete
@@ -136,7 +137,7 @@ const DeleteDialog = ({
         <div className="mt-3 flex gap-3">
             <button
                 type="button"
-                className="rounded border px-3 py-1"
+                className={CONTROL_CLASS}
                 disabled={pending}
                 onClick={onConfirm}
             >
@@ -144,7 +145,7 @@ const DeleteDialog = ({
             </button>
             <button
                 type="button"
-                className="rounded border px-3 py-1"
+                className={CONTROL_CLASS}
                 disabled={pending}
                 onClick={onCancel}
             >
