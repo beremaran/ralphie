@@ -66,6 +66,8 @@
     "@types/react-dom": "19",
     "bun-plugin-tailwind": "0.1.2",
     "happy-dom": "21.0.3",
+    "monaco-editor": "0.55.1",
+    "monaco-yaml": "5.5.1",
     "react": "19",
     "react-dom": "19",
     "tailwindcss": "4",

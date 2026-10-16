@@ -11,8 +11,8 @@ export class ApiError extends Error {
     }
 }
 
-const errorFrom = async (response: Response): Promise<ApiError> => {
-    const body: unknown = await response.json().catch(() => undefined);
+/** Builds an `ApiError` from a non-OK response and its parsed body. */
+export const apiErrorFrom = (response: Response, body: unknown): ApiError => {
     if (
         body !== null &&
         typeof body === "object" &&
@@ -36,16 +36,26 @@ const errorFrom = async (response: Response): Promise<ApiError> => {
     );
 };
 
+/** Sends one `/api` request and parses its JSON body (`undefined` when there is none). */
+export const sendApi = async (
+    path: string,
+    init: RequestInit = {},
+): Promise<{ readonly response: Response; readonly body: unknown }> => {
+    const response = await fetch(path, {
+        ...init,
+        headers: { Accept: "application/json", ...init.headers },
+    });
+    const body: unknown = await response.json().catch(() => undefined);
+    return { response, body };
+};
+
 /** JSON request helper for `/api`. Resolves `undefined` for 204 responses. */
 export const requestJson = async <T>(
     path: string,
     init: RequestInit = {},
 ): Promise<T> => {
-    const response = await fetch(path, {
-        ...init,
-        headers: { Accept: "application/json", ...init.headers },
-    });
-    if (!response.ok) throw await errorFrom(response);
+    const { response, body } = await sendApi(path, init);
+    if (!response.ok) throw apiErrorFrom(response, body);
     if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
+    return body as T;
 };
