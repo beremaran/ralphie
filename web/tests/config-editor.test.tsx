@@ -163,9 +163,10 @@ test("/settings loads config.yaml into the Raw tab, with Form and Raw tabs", asy
         path: "/api/config/config",
     });
     fireEvent.click(tabs.getByRole("tab", { name: "Form" }));
+    expect(await view.findByRole("group", { name: "workspace" })).toBeTruthy();
     expect(
-        await view.findByText("The form editor arrives in the next slice."),
-    ).toBeTruthy();
+        (view.getByLabelText("Max issues in flight") as HTMLInputElement).value,
+    ).toBe("4");
 });
 
 test("the repository settings route loads that repository's file", async () => {
@@ -346,5 +347,233 @@ test("changing workspace warns before saving that Ralphie deletes run directorie
     );
     expect(
         within(dialog).getByText("Applies on the next run", { exact: false }),
+    ).toBeTruthy();
+});
+/**
+ * Types into a text input through the onChange React attached to it. happy-dom
+ * does not deliver React's change events for text inputs to `fireEvent`, so
+ * this calls the handler the way React would.
+ */
+const typeInto = async (input: HTMLInputElement, value: string) => {
+    const propsKey = Object.keys(input).find((key) =>
+        key.startsWith("__reactProps"),
+    );
+    if (propsKey === undefined)
+        throw new Error("The input has no React props.");
+    const props = (
+        input as unknown as Record<
+            string,
+            { onChange: (event: unknown) => void }
+        >
+    )[propsKey]!;
+    input.value = value;
+    await act(async () => {
+        props.onChange({ target: input });
+    });
+};
+
+const formTab = (view: RenderResult) =>
+    within(view.getByRole("tablist", { name: "Settings editor" })).getByRole(
+        "tab",
+        { name: "Form" },
+    );
+
+const rawTab = (view: RenderResult) =>
+    within(view.getByRole("tablist", { name: "Settings editor" })).getByRole(
+        "tab",
+        { name: "Raw" },
+    );
+
+const commented = [
+    "# yaml-language-server: $schema=https://example.test/config.schema.json",
+    "# Global settings. Keep these notes.",
+    "maxIssuesInFlight: 4 # the cap",
+    "roles:",
+    "  # the default harness",
+    "  default: claude",
+    "harnesses:",
+    "  opencode:",
+    "    model: m1 # keep",
+    "",
+].join("\n");
+
+test("a form round trip keeps comments, the shared assignment and the experimental toggle", async () => {
+    const fake: Fake = {
+        text: commented,
+        etag: '"v1"',
+        changesFor: () => [],
+        requests: [],
+    };
+    serveConfig(fake);
+    const view = renderAt("/settings");
+    await editor(view);
+    fireEvent.click(formTab(view));
+
+    await typeInto(
+        view.getByLabelText("Max issues in flight") as HTMLInputElement,
+        "6",
+    );
+    fireEvent.change(view.getByLabelText("Approval mode"), {
+        target: { value: "yolo" },
+    });
+    fireEvent.change(view.getByLabelText("reviewer harness"), {
+        target: { value: "codex" },
+    });
+    fireEvent.click(
+        view.getByRole("checkbox", { name: "opencode experimental" }),
+    );
+    await waitFor(() => expect(reviewButton(view).disabled).toBe(false));
+
+    fireEvent.click(reviewButton(view));
+    const dialog = await view.findByRole("dialog", { name: "Review changes" });
+    const diff = within(dialog).getByLabelText("Diff").textContent ?? "";
+    expect(diff).toContain("reviewer: codex");
+    expect(diff).toContain("experimental: true");
+    fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save changes" }),
+    );
+    expect(await view.findByText("Saved.")).toBeTruthy();
+
+    const saved = fake.text;
+    expect(saved).toContain(
+        "# yaml-language-server: $schema=https://example.test/config.schema.json",
+    );
+    expect(saved).toContain("# Global settings. Keep these notes.");
+    expect(saved).toContain("maxIssuesInFlight: 6 # the cap");
+    expect(saved).toContain("approval: yolo");
+    expect(saved).toContain("  # the default harness\n  default: claude\n");
+    expect(saved).toContain("  reviewer: codex\n");
+    expect(saved).toContain("  # the default harness\n  default: claude\n");
+    expect(saved).toContain("    model: m1 # keep\n");
+    expect(saved).toContain("    experimental: true\n");
+
+    fireEvent.click(rawTab(view));
+    expect((await editor(view)).value).toBe(saved);
+});
+
+test("the form and the raw tab share one draft, so switching tabs keeps unsaved edits", async () => {
+    const fake: Fake = { text: commented, etag: '"v1"', requests: [] };
+    serveConfig(fake);
+    const view = renderAt("/settings");
+    await editor(view);
+    fireEvent.click(formTab(view));
+    await typeInto(
+        view.getByLabelText("Workspace") as HTMLInputElement,
+        "/srv/ralphie",
+    );
+    fireEvent.click(rawTab(view));
+    expect((await editor(view)).value).toContain("workspace: /srv/ralphie");
+});
+
+test("each role row shows the assignment it inherits, and the shared assignment lists its inheritors", async () => {
+    const fake: Fake = {
+        text: "roles:\n  default: codex\n",
+        etag: '"v1"',
+        requests: [],
+    };
+    serveConfig(fake);
+    const view = renderAt("/settings");
+    await editor(view);
+    fireEvent.click(formTab(view));
+    await view.findAllByText(/Runs on codex, from roles\.default/);
+    // Every role but the fixer inherits roles.default; the fixer follows the implementer.
+    expect(
+        view.getAllByText(/Runs on codex, from roles\.default/),
+    ).toHaveLength(6);
+    expect(view.getByText(/Runs on codex, from the implementer/)).toBeTruthy();
+    const roles = view.getByRole("group", { name: "roles" });
+    expect(within(roles).getByText(/Inherited by .*implementer/)).toBeTruthy();
+});
+
+test("the experimental toggle is offered only for unverified harnesses, and it warns", async () => {
+    const fake: Fake = { text: "", etag: '"v1"', requests: [] };
+    serveConfig(fake);
+    const view = renderAt("/settings");
+    await editor(view);
+    fireEvent.click(formTab(view));
+    expect(
+        view.getAllByRole("checkbox", { name: /experimental$/ }),
+    ).toHaveLength(1);
+    expect(
+        view.getByText(/has not been verified against a live model/),
+    ).toBeTruthy();
+});
+
+test("a validation error for an unopted unverified harness links to its toggle in the form", async () => {
+    const fake: Fake = {
+        text: "",
+        etag: '"v1"',
+        diagnosticsFor: (text) =>
+            text.includes("default: opencode")
+                ? [
+                      {
+                          file: "config",
+                          message:
+                              "harnesses.opencode.experimental: Harness opencode has not been verified against a live model yet.",
+                      },
+                  ]
+                : [],
+        requests: [],
+    };
+    serveConfig(fake);
+    const view = renderAt("/settings");
+    await typeDraft(view, "roles:\n  default: opencode\n");
+    const problems = await view.findByRole("list", {
+        name: "Configuration problems",
+    });
+    fireEvent.click(
+        within(problems).getByRole("button", {
+            name: "Turn on experimental for opencode in the form",
+        }),
+    );
+    expect(
+        within(view.getByRole("tablist", { name: "Settings editor" }))
+            .getByRole("tab", { name: "Form" })
+            .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(
+        (
+            view.getByRole("checkbox", {
+                name: "opencode experimental",
+            }) as HTMLInputElement
+        ).checked,
+    ).toBe(false);
+});
+
+test("a repository form shows the effective concurrency when it exceeds the global cap", async () => {
+    stubApi((request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/api/repositories")
+            return Response.json({ repositories: serveRepositories() });
+        if (pathname === "/api/config/config")
+            return Response.json(
+                { text: "maxIssuesInFlight: 2\n" },
+                { headers: { ETag: '"g1"' } },
+            );
+        if (pathname === "/api/config/repos/acme/one")
+            return Response.json(
+                { text: "concurrency: 5\n" },
+                { headers: { ETag: '"r1"' } },
+            );
+        return notFound();
+    });
+    const view = renderAt("/repos/acme/one/settings");
+    await editor(view);
+    fireEvent.click(formTab(view));
+    expect(
+        await view.findByText(
+            "Effective concurrency is 2: maxIssuesInFlight in config.yaml caps every repository.",
+        ),
+    ).toBeTruthy();
+});
+
+test("the form explains when the YAML does not parse and points at the raw tab", async () => {
+    const fake: Fake = { text: "", etag: '"v1"', requests: [] };
+    serveConfig(fake);
+    const view = renderAt("/settings");
+    await typeDraft(view, "roles: [\n");
+    fireEvent.click(formTab(view));
+    expect(
+        await view.findByText(/does not parse, so the form cannot show it/),
     ).toBeTruthy();
 });
