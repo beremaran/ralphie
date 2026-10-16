@@ -1059,7 +1059,7 @@ describe("issue executor hand-off routing", () => {
             ],
         ],
     ] as const)(
-        "a %s that cannot read the checkout halts instead of handing off",
+        "a %s that cannot read the checkout is deferred instead of handing off",
         async (_name, scripts) => {
             const implementation = await makeImplementationHarness({
                 scripts: [...scripts],
@@ -1158,7 +1158,7 @@ describe("issue executor hand-off routing", () => {
             );
         });
 
-        test("expired credentials defer the issue as an auth halt", async () => {
+        test("expired credentials defer the issue as an auth fault", async () => {
             const harness = await makeExecutorHarness({
                 implementation: implementationFailing(
                     sessionFailure("implementer", {

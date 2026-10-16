@@ -75,9 +75,10 @@ it with `--output json`, and prints the path of the saved JSON Lines log with
 the final `Run completed` line. The implementation scenario passes only when
 the log shows Ralphie closing the issue as completed and a new commit on the
 default branch added `greeting.txt` containing `hello`; a closed issue alone is
-not evidence. Each harness ends as PASS, FAIL or INCONCLUSIVE. When Ralphie exits `75` because a usage limit, outage or
-expired login halted the run, the harness is INCONCLUSIVE, not a pass or a
-failure; rerun it once the limit clears.
+not evidence. Each harness ends as PASS or FAIL. A usage limit, outage or
+expired login stalls the run instead of exiting (see
+[Stalls](operations-and-recovery.md#stalls)), so a smoke run that stalls never
+finishes on its own: stop it by hand and rerun it once the fault clears.
 
 It is never run by `bun run test`, `bun run check`, or CI: it needs live
 harness logins, model spend, and GitHub credentials. Run it by hand before a

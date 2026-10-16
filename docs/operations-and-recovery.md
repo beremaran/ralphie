@@ -223,22 +223,10 @@ stateDiagram-v2
 - One issue failure restores its checkout, persists the failed outcome, retains
   artifacts, and continues to later issues.
 - Ordinary failures set process exit code `1`.
-- A limit, outage or expired login ends the run early. The affected issue is
-  recorded as `deferred` after its checkout is restored, nothing on GitHub
-  changes, no later issue starts, and the process exits `75` with a message
-  that names the failure and the reset time when the harness reports one. State
-  and artifacts are kept and cleanup is skipped. Rerun after the limit clears
-  or you sign in again. Why this halts instead of handing off is recorded in
-  [ADR-0004](adr/0004-environmental-failures-halt-instead-of-handing-off.md).
-- An unknown or unavailable model stops the run with exit code `1`. During
-  implementation, the checkout is restored and the local outcome is `deferred`
-  with cause `model`; labels and comments stay unchanged, later issues do not
-  start, and state and artifacts are retained. During AFK triage, the run stops
-  before applying a decision to the affected issue. Correct the model
-  configuration and rerun.
-- A session that reports it cannot read the checkout stops the run the same
-  way, with exit code `1` and cause `checkout_unreadable`. Fix the harness's
-  read-only access and rerun.
+- An environmental fault stalls the run instead of ending it: a limit, outage
+  or expired login, an unknown or unavailable model, or a session that cannot
+  read the checkout. [Stalls](#stalls) describes how it clears. The process does
+  not exit for it.
 - End (Ctrl-C, SIGTERM, or the run's End control) is checked before
   long-running boundaries and passed to the running sessions, which are cut.
   Each in-flight issue ends `interrupted`, keeps its worktree, and nothing on
@@ -249,6 +237,34 @@ stateDiagram-v2
   (after protected-path checks). Cleanup is skipped when the run drains with
   issue failures, fails, or is cancelled, so state and diagnostics remain
   available.
+
+### Stalls
+
+An environmental fault (kinds `transient`, `auth`, `model` and
+`checkout_unreadable`) freezes the work instead of failing it. The decision is
+recorded in [ADR-0007](adr/0007-environmental-faults-stall-the-run.md).
+
+- The run starts no new issue. Issues already in flight finish on their own.
+- The faulted issue freezes with its checkout and its harness session. A stall
+  never hands the issue off and never uses up an attempt; labels and comments
+  stay unchanged.
+- stderr prints `stall started for #<n>: ...` when a fault freezes an issue and
+  `stall cleared for #<n>: ...` when it clears. The event log records both as
+  `stall` progress events whose `details.fault` names the kind, with
+  `resetHint` and `harnessSessionID` when the harness reported them.
+- `transient` and `auth` clear by probing automatically, with a backoff that
+  starts at 30 seconds, doubles and stops at 15 minutes, or at the reset time
+  the harness reports plus one minute. `model` and `checkout_unreadable` clear
+  only when you resume the run, and each Resume probes once. A probe that still
+  fails keeps the stall.
+- When a fault clears, the frozen session resumes by its harness session id. If
+  the harness cannot resume it, the step restarts with a fresh session built
+  from the same request and the checkpointed checkout.
+- There is no timeout. A stalled `drain` waits until the fault clears or you stop
+  the run.
+- Stop ends each frozen issue `interrupted` at once. Its worktree is kept,
+  nothing on GitHub changes for it, and the run saves `runOutcome` `stopped`.
+  End cuts the sessions and exits `130`.
 
 An ordinary issue failure never stops the queue. Ralphie restores the failed
 issue checkout, records its outcome, and continues independent issues. Failed
