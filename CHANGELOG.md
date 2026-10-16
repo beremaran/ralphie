@@ -7,6 +7,8 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Add the React browser app toolchain, split UI asset build and `dev:web` watch command.
+
 - Inline PR review findings preserve their diff side, so findings on deleted
   lines attach to the old (`LEFT`) side instead of the new (`RIGHT`) side.
 
