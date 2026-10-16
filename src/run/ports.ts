@@ -50,6 +50,10 @@ export type IdGenerator = {
 export type RunLayout = {
     /** Expanded workspace root. */
     readonly workspaceRoot: string;
+    /** Disposable checkout directory for this run only. */
+    readonly runWorkspace: string;
+    readonly clonePath: string;
+    readonly issueWorktreePath: (issueNumber: number) => string;
     /** Run history, outside the workspace; one directory per run. */
     readonly runsDirectory: string;
     /** `<runsDirectory>/<runId>` */

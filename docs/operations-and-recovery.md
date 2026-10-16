@@ -93,7 +93,10 @@ on `harness` as well as `name`.
 
 ## State and artifacts
 
-The workspace contains only repository checkouts. Run history (state, events
+Each run uses `<workspace>/<run-id>/`, containing `clone/` and
+`issues/<issue-number>/` worktrees. Issues still execute one at a time. The
+injected run layout builds all these paths. A finished issue loses its
+worktree; a deferred issue keeps it for recovery. Run history (state, events
 and recovery artifacts) lives outside it, so removing the workspace never
 deletes an earlier run's log or diagnostics:
 
@@ -207,7 +210,7 @@ stateDiagram-v2
 - Cancellation is checked before long-running boundaries and passed to the running session, which is killed.
   Ralphie attempts to restore the clean issue checkpoint, saves state with the
   active issue, skips cleanup, and exits `130`.
-- Successful completion persists `complete`, then removes the entire workspace
+- Successful completion persists `complete`, then removes that run's workspace
   (after protected-path checks). Cleanup is skipped when the run drains with
   issue failures, fails, or is cancelled, so state and diagnostics remain
   available.
@@ -289,14 +292,14 @@ There is no resume command. When a run fails or is interrupted:
    for diagnosis, and the workspace keeps the checkout;
 3. issues that were not closed remain open and are selected again on the next
    run; and
-4. the next run removes the workspace, prepares a fresh checkout, and
+4. the next run uses a separate workspace, prepares a fresh checkout, and
    re-evaluates every matching open issue from scratch.
 
 A hard crash (a killed process, a power loss) in the middle of the review gate
 is the one case that leaves the retained checkout unclean: Ralphie creates
 delivery commits while review is in progress, so HEAD may sit at a
 candidate commit. Verified candidates are pushed and retained on the delivery
-branch and draft PR. The next run discards the workspace; existing remote
+branch and draft PR. The next run uses its own workspace; existing remote
 delivery branches are refused rather than overwritten. Inspect the PR and
 retained diagnostics before starting another run. Ordinary failures and cancellation restore the
 checkpoint first.
@@ -327,10 +330,11 @@ ordinary failure boundary. When the checkout has no pre-commit hook and no
 
 ## Cleanup
 
-Ralphie removes the entire workspace before preparing a run, after
-protected-path checks, and again after a successful run. This deletes the
-repository checkout; run history is outside the workspace and is not touched.
+Ralphie removes only the run's `<workspace>/<run-id>/` directory before
+preparing the run, after protected-path checks, and again after a successful
+run. This deletes its clone and remaining issue worktrees; run history is outside the workspace and is not touched.
 Cleanup is skipped when the run drains with issue failures, fails, or is
-cancelled, so the checkout remains available. Run history is cleaned
+cancelled, so the clone and any unfinished issue worktrees remain available.
+Finished issues' worktrees are removed even if another issue failed. Run history is cleaned
 up separately, per repository (see [State and artifacts](#state-and-artifacts)). Use a path dedicated to Ralphie; see
 [Safety](safety.md) for the destructive workspace contract.
