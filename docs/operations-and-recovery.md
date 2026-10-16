@@ -6,6 +6,38 @@ authoritative reference for progress output, artifacts, state, cancellation,
 and cleanup. Start at the [documentation index](README.md) for other audience
 paths.
 
+## Config documents and conflicts
+
+The local server exposes `GET /api/repositories` with validation diagnostics
+per tracked repository. `POST /api/repositories` accepts
+`{"repository":"owner/repo"}`, resolves GitHub's canonical casing and creates
+its repository file. `DELETE /api/repositories/<owner>/<repo>` untracks that
+file and keeps run history. A case-colliding file can be removed by its exact
+spelling. `GET /api/repositories/<owner>/<repo>/queue` previews intake order
+and native blockers without starting sessions or mutating GitHub.
+
+`GET /api/config/<file>` returns `{text}` and a quoted SHA-256 `ETag`.
+`<file>` is the logical name `config` or `repos/<owner>/<repo>`, with no file
+extension or disk path. `POST /api/config/<file>/validate` accepts `{text}`
+and returns `{valid, diagnostics, changes}` without writing. Each diagnostic
+identifies its file and message; each change gives a setting `path` and
+`scope`. The same checks run again on save.
+
+`PUT /api/config/<file>` accepts `{text}` and requires `If-Match` with the
+loaded ETag. Missing `If-Match` returns `428`; changed content returns `412`.
+Reload the document, review the changes and save against its new ETag. Invalid
+content returns `422` with diagnostics and leaves the file unchanged. A
+successful save returns its text, change scopes and new ETag.
+
+The config adapter serializes saves, writes an exclusive temporary file next
+to the target, flushes it with `fsync`, rechecks the old hash, preserves one
+rolling `<file>.bak`, and atomically renames the new document into place.
+Permissions are preserved. A symlinked config keeps its symlink and updates
+the resolved target; its backup is next to that target. Backups are never
+YAML files under `repos/` and never enter run history. External edits detected
+before replacement cause a conflict; writers outside Ralphie do not
+participate in its serialization. Temporary files are removed on failure.
+
 ## Progress output
 
 While each session runs, Ralphie translates its harness's native event stream
