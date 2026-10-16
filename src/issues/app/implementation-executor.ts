@@ -1,7 +1,10 @@
 import { GitHubDeliveryError } from "../../github/ports.ts";
 import type { AutoMergeDependencies } from "./candidate-review.ts";
 import { GitPushError, GitRemoteSafetyError } from "../../git/ports.ts";
-import type { GitHubPullRequestService } from "../../github/ports.ts";
+import type {
+    GitHubDeliveryLookupService,
+    GitHubPullRequestService,
+} from "../../github/ports.ts";
 import type { GitDeliveryBranchService } from "../../git/ports.ts";
 import { ReviewRecoveryError } from "./recovery.ts";
 import { haltingFailure } from "../../agent/sessions.ts";
@@ -100,6 +103,7 @@ export const makeImplementationExecutorService = (
     pullRequests?: GitHubPullRequestService,
     deliveryBranches?: GitDeliveryBranchService,
     autoMerge?: AutoMergeDependencies,
+    deliveryLookup?: GitHubDeliveryLookupService,
 ): ImplementationExecutorService => {
     const routeSignal = async (
         input: WorkflowExecutorInput,
@@ -261,6 +265,7 @@ export const makeImplementationExecutorService = (
         verification,
         reviewEvidence,
         pullRequests,
+        deliveryLookup,
         routeSignal,
         autoMerge,
     });

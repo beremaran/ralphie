@@ -417,6 +417,12 @@ const makeTrackedStore = async (
             throwIfFailing("clearPendingHandOff");
             await store.clearPendingHandOff(signal);
         },
+        beginGitHubIntent: async (intent, signal) => {
+            await store.beginGitHubIntent(intent, signal);
+        },
+        clearGitHubIntent: async (signal) => {
+            await store.clearGitHubIntent(signal);
+        },
     };
 };
 
@@ -503,6 +509,10 @@ type ImplementationHarnessOptions = {
     readonly beforeRun?: (request: SessionRequest) => Promise<void>;
     /** Size of the range diff the fake git operations return. */
     readonly rangeDiffLength?: number;
+    /** What the delivery branch's pull request reads as, for recovering an intent. */
+    readonly deliveryLookup?: import("../../src/github/ports.ts").GitHubDeliveryLookupService;
+    /** Whether a review of the round and head already reached GitHub. */
+    readonly reviewPosted?: boolean;
     /** Whether the Nth (1-based) `hasStagedChanges` call sees staged changes. */
     readonly hasStaged?: (call: number) => boolean;
 };
@@ -656,12 +666,14 @@ const makeImplementationHarness = async (
             ready: async () => {
                 trace.push("pr:ready");
             },
+            reviewPosted: async () => options.reviewPosted ?? false,
         },
         {
             prepare: async () => CHECKPOINT.branch,
             inspect: async () => undefined,
         },
         options.autoMerge,
+        options.deliveryLookup,
     );
     return {
         executor,
@@ -2825,6 +2837,162 @@ describe("adopted delivery branch (ADR-0009)", () => {
                 title?.startsWith("Implement issue"),
             ),
         ).toBe(false);
+    });
+});
+
+describe("write-ahead intents in the review gate (ADR-0009)", () => {
+    const adoptedHead = "e".repeat(40);
+    const adoption = {
+        head: adoptedHead,
+        fixedPoint: "f".repeat(40),
+    };
+    const draftPullRequest = {
+        number: 77,
+        url: "https://github.com/owner/repo/pull/77",
+        nodeId: "PR_77",
+        state: "open" as const,
+        draft: true,
+        headSha: adoptedHead,
+    };
+    const implementAndApprove = [
+        {
+            titlePrefix: "Implement issue #42",
+            result: { structured: implementationChanged },
+        },
+        ...reviewScripts({ structured: approvedReview }),
+    ];
+    const runWith = async (
+        harness: Awaited<ReturnType<typeof makeImplementationHarness>>,
+        withAdoption?: typeof adoption,
+    ) =>
+        await harness.executor.execute({
+            context:
+                withAdoption === undefined
+                    ? harness.context
+                    : { ...harness.context, adoption: withAdoption },
+            artifacts: harness.store,
+        });
+
+    test("an adopted branch with no draft opens one draft against the base, then reviews it", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+        });
+
+        const outcome = await runWith(harness, adoption);
+
+        expect(harness.drafts).toEqual([
+            expect.objectContaining({
+                branch: "ralphie/issue-42",
+                base: "develop",
+            }),
+        ]);
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+            pullRequestNumber: 123,
+        });
+        expect(harness.store.has(IssueArtifactKind.GitHubIntent)).toBe(false);
+    });
+
+    test("a draft that landed before a crash is recovered, not opened again", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+            deliveryLookup: {
+                lookupByBranch: async () => draftPullRequest,
+            },
+        });
+        await harness.store.beginGitHubIntent({
+            kind: "pr-open",
+            branch: "ralphie/issue-42",
+        });
+
+        const outcome = await runWith(harness, adoption);
+
+        expect(harness.drafts).toHaveLength(0);
+        expect(outcome).toMatchObject({ pullRequestNumber: 77 });
+    });
+
+    const withDraft = {
+        ...adoption,
+        pullRequest: {
+            number: 123,
+            url: "https://github.com/owner/repo/pull/123",
+            nodeId: "PR_123",
+        },
+    };
+
+    test("a review that landed before a crash is not posted again", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+            reviewPosted: true,
+        });
+        await harness.store.beginGitHubIntent({
+            kind: "pr-review",
+            pullRequest: 123,
+            commitSha: adoptedHead,
+            round: 1,
+        });
+
+        await runWith(harness, withDraft);
+
+        expect(harness.prReviews).toHaveLength(0);
+        expect(harness.trace).toContain("pr:ready");
+        expect(harness.store.has(IssueArtifactKind.GitHubIntent)).toBe(false);
+    });
+
+    test("a review that never reached GitHub is posted once with its round marker", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+            reviewPosted: false,
+        });
+        await harness.store.beginGitHubIntent({
+            kind: "pr-review",
+            pullRequest: 123,
+            commitSha: adoptedHead,
+            round: 1,
+        });
+
+        await runWith(harness, withDraft);
+
+        expect(harness.prReviews).toHaveLength(1);
+        expect(harness.prReviews[0]?.body).toContain("ralphie:review round=1");
+    });
+
+    test("a ready draft that landed before a crash is not marked ready again", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+            deliveryLookup: {
+                lookupByBranch: async () => ({
+                    ...draftPullRequest,
+                    number: 123,
+                    draft: false,
+                    headSha: adoptedHead,
+                }),
+            },
+        });
+        await harness.store.beginGitHubIntent({
+            kind: "pr-ready",
+            pullRequest: 123,
+        });
+
+        await runWith(harness, withDraft);
+
+        expect(harness.trace).not.toContain("pr:ready");
+    });
+
+    test("a normal run leaves no intent behind after its review and ready", async () => {
+        const harness = await makeImplementationHarness({
+            scripts: implementAndApprove,
+        });
+
+        await runWith(harness);
+
+        expect(harness.trace).toContain("pr:ready");
+        expect(harness.store.has(IssueArtifactKind.GitHubIntent)).toBe(false);
     });
 });
 

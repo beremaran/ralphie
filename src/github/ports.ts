@@ -148,6 +148,13 @@ export type GitHubPullRequestService = {
         repository: string,
         pullRequest: GitHubPullRequest,
     ) => Promise<void>;
+    /** Whether a review for this round and head was already posted (ADR-0009). */
+    readonly reviewPosted: (input: {
+        readonly repository: string;
+        readonly pullRequest: GitHubPullRequest;
+        readonly commitSha: string;
+        readonly round: number;
+    }) => Promise<boolean>;
 };
 
 /** Delivery state re-read from GitHub before an issue is scheduled. */
