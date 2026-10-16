@@ -145,6 +145,7 @@ const testRuntime = (
     const repository: GitRepositoryService = {
         createWorktree: async () => {},
         removeWorktree: async () => {},
+        worktreeHead: async () => undefined,
         verifyInstalled: async () => {
             calls.push("verifyGitInstalled");
             if (options.gitFailure) throw options.gitFailure;
@@ -552,18 +553,26 @@ describe("workflow", () => {
         );
         expect(summary.counts.completed).toBe(1);
         expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
-        const started = states.find(
-            ({ activeIssue }) => activeIssue?.stage === "issue-execution",
+        const started = states.find(({ inFlight }) =>
+            inFlight?.some(({ stage }) => stage === "issue-execution"),
         );
-        expect(started?.activeIssue).toEqual({
-            issueNumber: 42,
-            stage: "issue-execution",
-        });
+        expect(started?.inFlight).toMatchObject([
+            {
+                issueNumber: 42,
+                stage: "issue-execution",
+            },
+        ]);
         expect(
             runStateSchema.parse({
                 ...started,
-                activeIssue: { issueNumber: 42, stage: "preflight" },
-            }).activeIssue?.stage,
+                inFlight: [
+                    {
+                        issueNumber: 42,
+                        stage: "preflight",
+                        checkpoint: { branch: "develop", head: "a".repeat(40) },
+                    },
+                ],
+            }).inFlight?.[0]?.stage,
         ).toBe("preflight");
         const resumed = runStateSchema.parse({
             ...started,
@@ -1064,7 +1073,9 @@ describe("workflow", () => {
                     onStateSave: (state) => {
                         if (
                             !savedOutcome &&
-                            state.activeIssue?.issueNumber === 42 &&
+                            state.inFlight?.some(
+                                ({ issueNumber }) => issueNumber === 42,
+                            ) === true &&
                             state.checkout?.head === "head-1" &&
                             state.queue.pending
                                 .map(({ number }) => number)
@@ -1087,7 +1098,9 @@ describe("workflow", () => {
 
         const pendingState = states.find(
             (state) =>
-                state.activeIssue?.issueNumber === 42 &&
+                state.inFlight?.some(
+                    ({ issueNumber }) => issueNumber === 42,
+                ) === true &&
                 state.outcomes.some(({ issueNumber }) => issueNumber === 42),
         );
         if (pendingState === undefined) {
@@ -1096,7 +1109,7 @@ describe("workflow", () => {
         expect(pendingState).toMatchObject({
             status: RunStateStatus.Active,
             runId: "test-run",
-            activeIssue: { issueNumber: 42, stage: "hand-off" },
+            inFlight: [{ issueNumber: 42, stage: "hand-off" }],
             checkout: { branch: "develop", head: "head-1" },
             queue: {
                 pending: [
@@ -1221,7 +1234,9 @@ describe("workflow", () => {
         expect(
             states.some(
                 (state) =>
-                    state.activeIssue?.issueNumber === 42 &&
+                    state.inFlight?.some(
+                        ({ issueNumber }) => issueNumber === 42,
+                    ) === true &&
                     state.queue.pending
                         .map(({ number }) => number)
                         .includes(42),
@@ -1438,10 +1453,9 @@ describe("workflow", () => {
             ),
         ).rejects.toThrow("close response lost");
         expect(calls).toContain("closeIssue:42");
-        expect(states.at(-1)?.activeIssue).toEqual({
-            issueNumber: 42,
-            stage: "issue-closure",
-        });
+        expect(states.at(-1)?.inFlight).toMatchObject([
+            { issueNumber: 42, stage: "issue-closure" },
+        ]);
         expect(
             states.at(-1)?.queue.pending.map(({ number }) => number),
         ).toEqual([42]);
@@ -1567,13 +1581,13 @@ describe("workflow", () => {
         expect(calls).not.toContain(
             "executeIssue:51:/tmp/ralphie/test-run/issues/51:develop:claude",
         );
-        expect(states.at(-1)?.status).toBe(RunStateStatus.Active);
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Interrupted);
         expect(
             states.at(-1)?.queue.pending.map(({ number }) => number),
         ).toEqual([51]);
     });
 
-    test("restores the active checkout and saves active state on cancellation", async () => {
+    test("an interrupt keeps the active worktree and saves the run as interrupted", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
         const controller = new AbortController();
@@ -1583,9 +1597,13 @@ describe("workflow", () => {
                 testRuntime(calls, states, { abortOnExecute: controller }),
             ),
         ).rejects.toThrow("Run cancelled");
-        expect(states.at(-1)?.status).toBe(RunStateStatus.Active);
-        expect(states.at(-1)?.activeIssue?.issueNumber).toBe(42);
-        expect(calls).toContain("restoreCheckout");
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Interrupted);
+        expect(states.at(-1)?.runOutcome).toBeUndefined();
+        expect(states.at(-1)?.inFlight).toMatchObject([
+            { issueNumber: 42, stage: "issue-execution" },
+        ]);
+        expect(calls).not.toContain("restoreCheckout");
+        // Only the workspace the run started with is removed; the interrupt keeps it.
         expect(
             calls.filter(
                 (call) => call === "removeWorkspace:/tmp/ralphie/test-run",
@@ -1624,8 +1642,9 @@ describe("workflow", () => {
             calls.indexOf("listIssues:owner/repo:bug:created:asc"),
         ).toBeLessThan(calls.indexOf("refreshIssue:42"));
         expectNoIssueWork(calls);
+        // A failure stops the run mid-way, so it stays resumable, like an interrupt.
         expect(states.at(-1)).toMatchObject({
-            status: RunStateStatus.Active,
+            status: RunStateStatus.Interrupted,
             queue: { processedCount: 0 },
         });
         expect(
@@ -1833,7 +1852,7 @@ describe("workflow", () => {
                     processedCount: 0,
                 },
             });
-            expect(completedState?.activeIssue).toBeUndefined();
+            expect(completedState?.inFlight).toBeUndefined();
             if (completedState === undefined)
                 throw new Error("Missing completed state");
         },
@@ -2289,7 +2308,7 @@ describe("workflow native blockers", () => {
             ),
         ).rejects.toThrow("Run cancelled");
         expect(executedNumbers(calls)).toEqual([]);
-        expect(states.at(-1)?.status).toBe(RunStateStatus.Active);
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Interrupted);
         expect(
             states.at(-1)?.queue.pending.map(({ number }) => number),
         ).toEqual([42]);
@@ -3300,7 +3319,7 @@ describe("workflow run control", () => {
         } catch (error) {
             thrown = error;
         }
-        expect(String(thrown)).toContain("Run cancelled");
+        expect(String(thrown)).toContain("Run ended");
         expect(exitCodeForError(thrown, control.signal)).toBe(130);
         expect(states.at(-1)?.runOutcome).toEqual({ kind: "ended" });
         expect(
@@ -3541,5 +3560,362 @@ describe("workflow issue settings (ADR-0010)", () => {
             "succeeded",
         ]);
         expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
+    });
+});
+
+describe("workflow interrupted runs (ADR-0009)", () => {
+    test("an interrupt with two issues in flight saves both as in flight, with their outcomes interrupted and no checkout restored", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const controller = new AbortController();
+        let started = 0;
+        let bothStarted!: () => void;
+        const ready = new Promise<void>((resolve) => {
+            bothStarted = resolve;
+        });
+        const run = workflow(
+            { ...baseOptions, concurrency: 2, signal: controller.signal },
+            testRuntime(calls, states, {
+                issueLists: [[firstIssue, secondIssue]],
+                executeGate: async (context) => {
+                    started += 1;
+                    if (started === 2) bothStarted();
+                    await new Promise<never>((_resolve, reject) => {
+                        const cut = () =>
+                            reject(
+                                new RalphieError({ message: "session cut" }),
+                            );
+                        if (context.signal?.aborted === true) cut();
+                        context.signal?.addEventListener("abort", cut, {
+                            once: true,
+                        });
+                    });
+                },
+            }),
+        );
+        await ready;
+        controller.abort();
+        await expect(run).rejects.toThrow("Run cancelled");
+        const saved = states.at(-1);
+        expect(saved?.status).toBe(RunStateStatus.Interrupted);
+        expect(
+            saved?.inFlight?.map(({ issueNumber, stage }) => [
+                issueNumber,
+                stage,
+            ]),
+        ).toEqual([
+            [42, "issue-execution"],
+            [43, "issue-execution"],
+        ]);
+        expect(
+            saved?.outcomes.map(({ issueNumber, outcome }) => [
+                issueNumber,
+                outcome.kind,
+            ]),
+        ).toEqual([
+            [42, IssueExecutionOutcomeKind.Interrupted],
+            [43, IssueExecutionOutcomeKind.Interrupted],
+        ]);
+        expect(calls).not.toContain("restoreCheckout");
+    });
+
+    const delivered = { ...baseOptions, branch: "develop" };
+    const cutAt = (signal: AbortSignal | undefined) =>
+        new Promise<never>((_resolve, reject) => {
+            const cut = () =>
+                reject(new RalphieError({ message: "session cut" }));
+            if (signal?.aborted === true) cut();
+            signal?.addEventListener("abort", cut, { once: true });
+        });
+
+    /** Interrupts the first run while issue 42 is in flight, returning its saved state. */
+    const interruptedState = async (
+        options: TestRuntimeOptions = {},
+    ): Promise<RunState> => {
+        const states: RunState[] = [];
+        const controller = new AbortController();
+        await expect(
+            workflow(
+                { ...delivered, signal: controller.signal },
+                testRuntime([], states, {
+                    issueLists: [[firstIssue, secondIssue]],
+                    abortOnExecute: controller,
+                    ...options,
+                }),
+            ),
+        ).rejects.toThrow("Run cancelled");
+        const state = states.at(-1);
+        if (state === undefined) throw new Error("No state was saved");
+        return state;
+    };
+
+    test("a resumed run keeps its id and workspace, finishes the interrupted issue, then takes the queue", async () => {
+        const saved = await interruptedState();
+        expect(saved.status).toBe(RunStateStatus.Interrupted);
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: saved },
+            testRuntime(calls, states, {
+                issueLists: [[firstIssue, secondIssue]],
+            }),
+        );
+        // Only the final cleanup removes the workspace; a resume never clears it first.
+        expect(
+            calls.filter((call) => call.startsWith("removeWorkspace:")),
+        ).toEqual(["removeWorkspace:/tmp/ralphie/test-run"]);
+        expect(
+            calls
+                .filter((call) => call.startsWith("executeIssue:"))
+                .map((call) => call.split(":")[1]),
+        ).toEqual(["42", "43"]);
+        expect(states[0]?.runId).toBe(saved.runId);
+        expect(states[0]?.status).toBe(RunStateStatus.Active);
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
+        expect(
+            states.at(-1)?.outcomes.map(({ issueNumber }) => issueNumber),
+        ).toEqual([42, 43]);
+    });
+
+    test("a resumed run does not save the same issue's settings twice", async () => {
+        const saved = await interruptedState();
+        const states: RunState[] = [];
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: saved },
+            testRuntime([], states, {
+                issueLists: [[firstIssue, secondIssue]],
+            }),
+        );
+        expect(
+            states.at(-1)?.issueSettings?.map(({ issueNumber }) => issueNumber),
+        ).toEqual([42, 43]);
+    });
+
+    test("a resumed run keeps the intake settings it started with", async () => {
+        const saved = await interruptedState();
+        const states: RunState[] = [];
+        await workflow(
+            {
+                ...delivered,
+                issueFilters: {
+                    labels: ["changed"],
+                    sort: IssueSort.Updated,
+                    order: IssueOrder.Descending,
+                },
+                runId: saved.runId,
+                resume: saved,
+            },
+            testRuntime([], states, { issueLists: [[firstIssue]] }),
+        );
+        expect(states.at(-1)?.runSettings?.issueFilters).toEqual({
+            labels: ["bug"],
+            sort: IssueSort.Created,
+            order: IssueOrder.Ascending,
+        });
+    });
+
+    test("an issue whose closure was saved finishes from its saved outcome without running again", async () => {
+        const states: RunState[] = [];
+        await expect(
+            workflow(
+                delivered,
+                testRuntime([], states, {
+                    issueLists: [[firstIssue]],
+                    closeFailure: new RalphieError({
+                        message: "close response lost",
+                    }),
+                }),
+            ),
+        ).rejects.toThrow("close response lost");
+        const saved = states.at(-1);
+        if (saved === undefined) throw new Error("No state was saved");
+        expect(saved.inFlight).toMatchObject([
+            { issueNumber: 42, stage: "issue-closure" },
+        ]);
+        const calls: string[] = [];
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: saved },
+            testRuntime(calls, [], { issueLists: [[firstIssue]] }),
+        );
+        expect(calls).toContain("closeIssue:42");
+        expect(
+            calls.filter((call) => call.startsWith("executeIssue:")),
+        ).toEqual([]);
+    });
+
+    test("a missing or mismatched worktree is rebuilt at the saved base, and the step restarts", async () => {
+        const saved = await interruptedState({
+            refreshedIssues: {},
+        });
+        const saved2: RunState = {
+            ...saved,
+            inFlight: (saved.inFlight ?? []).map((record) => ({
+                ...record,
+                worktreeHead: "f".repeat(40),
+            })),
+        };
+        const calls: string[] = [];
+        const rebuilt: string[] = [];
+        const runtime = testRuntime(calls, [], {
+            issueLists: [[firstIssue, secondIssue]],
+        });
+        await workflow(
+            { ...delivered, runId: saved2.runId, resume: saved2 },
+            {
+                ...runtime,
+                gitRepository: {
+                    ...runtime.gitRepository,
+                    worktreeHead: async () => "0".repeat(40),
+                    removeWorktree: async (_clone, path) => {
+                        rebuilt.push(`remove:${path}`);
+                    },
+                    createWorktree: async (_clone, path, base) => {
+                        rebuilt.push(`create:${path}:${base}`);
+                    },
+                },
+            },
+        );
+        const checkpointHead = saved2.inFlight?.[0]?.checkpoint.head;
+        // The rebuild comes first; the finished issue's worktree is removed after it.
+        expect(
+            rebuilt.filter((entry) => entry.includes("/issues/42")).slice(0, 2),
+        ).toEqual([
+            "remove:/tmp/ralphie/test-run/issues/42",
+            `create:/tmp/ralphie/test-run/issues/42:${checkpointHead}`,
+        ]);
+        expect(
+            calls.filter(
+                (call) =>
+                    call ===
+                    "executeIssue:42:/tmp/ralphie/test-run/issues/42:develop:claude",
+            ),
+        ).toHaveLength(1);
+    });
+
+    test("an interrupted issue closed while the run was down leaves the run and its worktree is removed", async () => {
+        const saved = await interruptedState();
+        const removed: string[] = [];
+        const runtime = testRuntime([], [], {
+            issueLists: [[secondIssue]],
+            refreshedIssues: {
+                42: { ...firstIssue, state: "closed" },
+            },
+        });
+        const states: RunState[] = [];
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: saved },
+            {
+                ...runtime,
+                runStateStore: {
+                    save: async (_path, state) => {
+                        states.push(state);
+                    },
+                },
+                gitRepository: {
+                    ...runtime.gitRepository,
+                    worktreeHead: async () => "1".repeat(40),
+                    removeWorktree: async (_clone, path) => {
+                        removed.push(path);
+                    },
+                },
+            },
+        );
+        // Issue 43's worktree is removed once it finishes; 42's leaves with the closure.
+        expect(removed).toContain("/tmp/ralphie/test-run/issues/42");
+        expect(
+            states
+                .at(-1)
+                ?.outcomes.find(({ issueNumber }) => issueNumber === 42)
+                ?.outcome.kind,
+        ).toBe(IssueExecutionOutcomeKind.Skipped);
+    });
+
+    test("a resumed run whose branch changed ends with that reason and says so", async () => {
+        const saved = await interruptedState();
+        const states: RunState[] = [];
+        await expect(
+            workflow(
+                {
+                    ...delivered,
+                    runId: saved.runId,
+                    resume: { ...saved, branch: "main" },
+                },
+                testRuntime([], states, { issueLists: [[firstIssue]] }),
+            ),
+        ).rejects.toThrow("the branch changed from main to develop");
+        expect(states.at(-1)).toMatchObject({
+            status: RunStateStatus.Complete,
+            runOutcome: { kind: "ended" },
+        });
+    });
+
+    test("the saved session id of an interrupted issue resumes its session, and a failed resume starts a fresh one", async () => {
+        const controller = new AbortController();
+        const states: RunState[] = [];
+        const first = makeFakeHarness({
+            roles: {
+                implementer: [{ text: "ok", harnessSessionID: "session-1" }],
+            },
+        });
+        const interruptingExecutor: IssueExecutorService = {
+            execute: async (context) => {
+                await context.agent.harness.run({
+                    role: "implementer",
+                    issue: context.issue.number,
+                    harness: "claude",
+                    prompt: "Implement the issue.",
+                    directory: context.repositoryPath,
+                    access: "safe",
+                    timeoutMs: 60_000,
+                });
+                controller.abort();
+                await cutAt(context.signal);
+                throw new Error("unreachable");
+            },
+        };
+        await expect(
+            workflow(
+                { ...delivered, signal: controller.signal },
+                {
+                    ...testRuntime([], states, {
+                        issueLists: [[firstIssue]],
+                        issueExecutor: interruptingExecutor,
+                    }),
+                    harness: first.service,
+                },
+            ),
+        ).rejects.toThrow("Run cancelled");
+        const saved = states.at(-1);
+        if (saved === undefined) throw new Error("No state was saved");
+        expect(saved.inFlight?.[0]?.sessions).toEqual([
+            { role: "implementer", harnessSessionID: "session-1" },
+        ]);
+
+        const second = makeFakeHarness({
+            roles: {
+                implementer: [
+                    {
+                        failure: {
+                            kind: "harness",
+                            message: "could not resume",
+                        },
+                    },
+                    { text: "ok", harnessSessionID: "session-2" },
+                ],
+            },
+        });
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: saved },
+            {
+                ...testRuntime([], [], {
+                    issueLists: [[firstIssue]],
+                    issueExecutor: sessionExecutor([]),
+                }),
+                harness: second.service,
+            },
+        );
+        expect(
+            second.requests.map((request) => request.resumeSessionID),
+        ).toEqual(["session-1", undefined]);
     });
 });

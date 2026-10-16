@@ -9,10 +9,18 @@ import {
     HandOffReason,
     nonBlankStringSchema,
 } from "../issues/domain/decisions.ts";
-export const RUN_STATE_VERSION = 18 as const;
+import { IssueOrder, IssueSort } from "../github/domain.ts";
+export const RUN_STATE_VERSION = 19 as const;
 
+/**
+ * `active` while the run is live (a crash leaves it so until the next start
+ * finds the lock free), `interrupted` after Ctrl-C, SIGTERM or a failure that
+ * stopped it mid-run (resumable), and `complete` once it has finished or End
+ * ended it (terminal).
+ */
 export enum RunStateStatus {
     Active = "active",
+    Interrupted = "interrupted",
     Complete = "complete",
 }
 
@@ -185,8 +193,10 @@ const migrateSavedRoles = (value: unknown): unknown => {
 };
 
 /**
- * How a run ended: `drained` when the queue ran out, `stopped` after a
- * graceful stop, `ended` after End (Ctrl-C, SIGTERM or the server).
+ * How a run finished: `drained` when the queue ran out, `stopped` after a
+ * graceful Stop, `ended` after End (the server) or when startup ended a run
+ * that cannot resume (`reason` says why). Ctrl-C and SIGTERM interrupt a run
+ * instead, so they leave no outcome.
  */
 export const runOutcomeSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("drained") }).strict(),
@@ -237,6 +247,55 @@ const issueSettingsSchema = z.object({
 
 export type IssueSettingsRecord = z.infer<typeof issueSettingsSchema>;
 
+/** The harness session a role last ran for an issue, by the harness's own id. */
+const resumableSessionSchema = z.object({
+    role: z.enum(HARNESS_ROLES),
+    harnessSessionID: z.string().min(1),
+});
+
+/**
+ * One issue in flight. `checkpoint` is the issue base it started from;
+ * `worktreeHead` is its worktree's HEAD at the last save, which a resume
+ * compares with the live worktree before it trusts the checkout.
+ */
+const inFlightIssueSchema = z.object({
+    issueNumber: z.number().int().positive(),
+    stage: z.string().min(1),
+    checkpoint: z.object({
+        branch: z.string().min(1),
+        head: z.string().min(1),
+    }),
+    worktreeHead: z.string().min(1).optional(),
+    sessions: z.array(resumableSessionSchema).readonly().optional(),
+});
+
+export type InFlightIssueRecord = z.infer<typeof inFlightIssueSchema>;
+
+/**
+ * The settings that shape the run itself (ADR-0010): intake, hand-off labels
+ * and triage. A resumed run keeps the values it started with.
+ */
+const runSettingsSchema = z.object({
+    issueFilters: z.object({
+        labels: z.array(z.string()).readonly(),
+        sort: z.enum(IssueSort),
+        order: z.enum(IssueOrder),
+    }),
+    handOffLabels: z.object({
+        "needs-info": z.string().min(1),
+        "ready-for-human": z.string().min(1),
+        replaces: z.array(z.string().min(1)).readonly(),
+    }),
+    triage: z
+        .object({
+            labels: z.record(z.string(), z.string().min(1)),
+            requireLabels: z.array(z.string().min(1)).readonly(),
+        })
+        .optional(),
+});
+
+export type RunSettingsRecord = z.infer<typeof runSettingsSchema>;
+
 const runStateFields = {
     status: z.enum(RunStateStatus),
     runId: z.string().min(1),
@@ -267,22 +326,22 @@ const runStateFields = {
             outcome: outcomeSchema,
         }),
     ),
-    /** Active issue stage for progress reporting, when known. */
-    activeIssue: z
-        .object({
-            issueNumber: z.number().int().positive(),
-            stage: z.string().min(1),
-        })
-        .optional(),
+    /**
+     * Every issue in flight, in start order: its step and the state needed to
+     * resume it. Absent or empty when nothing is in flight.
+     */
+    inFlight: z.array(inFlightIssueSchema).optional(),
     checkout: z
         .object({
             branch: z.string().min(1),
             head: z.string().min(1),
         })
         .optional(),
+    /** The run-scoped settings the run started with; a resume reuses them. */
+    runSettings: runSettingsSchema.optional(),
     /** A graceful stop was accepted; persisted so a resumed run finishes stopping. */
     stopRequested: z.boolean().optional(),
-    /** Set once the run has finished; absent while active or interrupted. */
+    /** Set once the run has finished (or was ended); absent while active or interrupted. */
     runOutcome: runOutcomeSchema.optional(),
     updatedAt: z.string().datetime(),
 };

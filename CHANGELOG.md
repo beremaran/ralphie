@@ -7,6 +7,17 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Added
 
+- Interrupted runs resume from saved state (ADR-0009). Ctrl-C or SIGTERM saves
+  the run as `interrupted` instead of restoring checkouts: each in-flight
+  issue keeps its worktree and harness sessions, and `drain` exits `130`.
+  `ralphie drain owner/repo --resume` continues that run under its own run id.
+  A plain `drain` fails while a run is interrupted, and names it. Resuming
+  re-reads issues, labels, pull requests and the delivery branch live; a
+  missing or mismatched worktree is rebuilt at its saved base; an in-flight
+  session resumes by its harness id, or restarts fresh without using an
+  attempt. Startup ends a run that cannot resume (another state version, an
+  unreadable state, or a changed branch) with a notice. A run that fails
+  before its final state is also resumable.
 - Environmental faults stall the run instead of ending it (ADR-0007). A limit,
   outage or expired login (`transient`, `auth`), an unknown or unavailable
   model, or a session that cannot read the checkout (`model`,
@@ -59,13 +70,20 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Run state version `19`: `activeIssue` is replaced by `inFlight` (one record
+  per issue in flight, with its step, checkpoint, worktree head and sessions),
+  `runSettings` saves the intake, hand-off labels and triage, `interrupted` is a
+  status, and `ended` takes a `reason`. Version `18` state is not migrated.
+- `ralphie drain` `--resume` is new; `130` now means the run is interrupted and
+  resumable, and End (server) ends a run as `complete` with outcome `ended`,
+  which cannot be resumed.
 - `drain` no longer exits with status `75` for a limit, outage or expired
   login. Those faults stall the run until they clear, and the process waits.
   Exit status `75` is removed; `1` is a failure and `130` an interruption.
-- Run state version is `18`: it records each run's `runOutcome` and
+- Run state version `18` records each run's `runOutcome` and
   `stopRequested`, an issue can end `interrupted`, and `issueSettings` holds
   the issue-scoped settings every started issue ran with. Version `17` and
-  earlier state is not migrated.
+  earlier state is not migrated; version `18` is superseded by `19`.
 - Serve tracked repositories, read-only queue previews and raw config documents
   through the guarded local API. Config saves require a matching ETag, validate
   inherited settings, preserve comments and permissions, keep one rolling backup,

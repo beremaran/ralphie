@@ -184,7 +184,10 @@ export type PreparedRepository = {
 };
 
 export type GitRepositoryService = {
-    /** Create a detached issue checkout from the current remote base. */
+    /**
+     * Create a detached issue checkout. `base` is a remote branch name, read
+     * from `origin`, or a full commit sha, used as it is.
+     */
     readonly createWorktree: (
         clonePath: string,
         path: string,
@@ -192,6 +195,8 @@ export type GitRepositoryService = {
     ) => Promise<void>;
     /** Remove an issue checkout after its outcome is finalized. */
     readonly removeWorktree: (clonePath: string, path: string) => Promise<void>;
+    /** The HEAD of an issue checkout, or undefined when no checkout exists at `path`. */
+    readonly worktreeHead: (path: string) => Promise<string | undefined>;
     readonly verifyInstalled: () => Promise<void>;
     readonly prepare: (
         repository: string,

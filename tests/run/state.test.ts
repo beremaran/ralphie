@@ -35,8 +35,60 @@ describe("run outcome and controls in run state", () => {
         updatedAt: "2026-10-16T00:00:00.000Z",
     };
 
-    test("bumps the run-state version for the issue settings contract", () => {
-        expect(RUN_STATE_VERSION).toBe(18);
+    test("bumps the run-state version for the in-flight and interrupted contract", () => {
+        expect(RUN_STATE_VERSION).toBe(19);
+    });
+
+    test("saves every in-flight issue with its step, base, worktree head and sessions", () => {
+        const inFlight = [
+            {
+                issueNumber: 42,
+                stage: "issue-execution",
+                checkpoint: { branch: "main", head: "a".repeat(40) },
+                worktreeHead: "b".repeat(40),
+                sessions: [
+                    { role: "implementer", harnessSessionID: "session-1" },
+                ],
+            },
+            {
+                issueNumber: 43,
+                stage: "hand-off",
+                checkpoint: { branch: "main", head: "a".repeat(40) },
+            },
+        ];
+        expect(
+            runStateSchema.safeParse({
+                ...base,
+                status: "interrupted",
+                inFlight,
+            }).success,
+        ).toBe(true);
+        expect(
+            runStateSchema.safeParse({
+                ...base,
+                inFlight: [{ issueNumber: 42, stage: "issue-execution" }],
+            }).success,
+        ).toBe(false);
+    });
+
+    test("saves the run-scoped settings a resume keeps", () => {
+        expect(
+            runStateSchema.safeParse({
+                ...base,
+                runSettings: {
+                    issueFilters: {
+                        labels: ["ready-for-agent"],
+                        sort: "created",
+                        order: "asc",
+                    },
+                    handOffLabels: {
+                        "needs-info": "needs-info",
+                        "ready-for-human": "ready-for-human",
+                        replaces: ["needs-triage"],
+                    },
+                },
+            }).success,
+        ).toBe(true);
     });
 
     test.each([

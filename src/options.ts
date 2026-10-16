@@ -13,6 +13,8 @@ export type RalphieCliOptions = {
     readonly configDirectory?: string;
     readonly overrides?: ReadonlyArray<string>;
     readonly json?: boolean;
+    /** `drain --resume`: continue the repository's interrupted run. */
+    readonly resume?: boolean;
 };
 
 /** Where configuration comes from, supplied by the composition root. */
