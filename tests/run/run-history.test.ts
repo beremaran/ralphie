@@ -36,6 +36,14 @@ describe("run history location", () => {
             "/state/ralphie/runs",
         );
         expect(layout.workspaceRoot).toBe("/work/ralphie");
+        expect(layout.runWorkspace).toBe("/work/ralphie/run-1");
+        expect(layout.clonePath).toBe("/work/ralphie/run-1/clone");
+        expect(layout.issueWorktreePath(42)).toBe(
+            "/work/ralphie/run-1/issues/42",
+        );
+        expect(
+            makeRunLayout("/work/ralphie", "run-2", "/state").runWorkspace,
+        ).not.toBe(layout.runWorkspace);
         expect(layout.runRoot).toBe("/state/ralphie/runs/run-1");
         for (const path of [
             layout.statePath,

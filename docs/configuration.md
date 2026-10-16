@@ -193,7 +193,7 @@ later release uses them.
 | Key | Default | Description |
 | --- | --- | --- |
 | `approval` | `safe` | Approval mode of the editing roles (`implementer`, `fixer`): `safe` or `yolo`. Overridable per repository and per harness. See [Approval modes](safety.md#approval-modes). |
-| `workspace` | `~/.ralphie` | Root directory for repository checkouts. Run state and artifacts live in run history instead (see [Operations and recovery](operations-and-recovery.md#state-and-artifacts)). Ralphie deletes this directory; use a path dedicated to Ralphie (see [Workspace risk](safety.md#workspace-risk)). `config.yaml` only. |
+| `workspace` | `~/.ralphie` | Root directory for per-run workspaces (`<workspace>/<run-id>/`), each holding one clone and issue worktrees. Run state and artifacts live in run history instead (see [Operations and recovery](operations-and-recovery.md#state-and-artifacts)). Ralphie deletes each run's subdirectory; use a path dedicated to Ralphie (see [Workspace risk](safety.md#workspace-risk)). `config.yaml` only. |
 | `maxIssuesInFlight` | `4` | Positive integer. Cap on issues in flight across all repositories. `config.yaml` only. |
 | `history.autoCleanup` | `true` | Whether a repository's oldest finished runs are deleted when a run finishes. Overridable per repository. |
 | `history.keep` | `20` | Positive integer. Finished runs kept per repository; active and interrupted runs are never counted. Read when a run finishes. Overridable per repository. |
