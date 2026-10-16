@@ -11,6 +11,8 @@ const dirname = (path: string): string => path.slice(0, path.lastIndexOf("/"));
 
 /** File-system operations skill injection needs; implemented in `adapters/`. */
 export type SkillFileSystem = {
+    /** Git local excludes, including the common directory of a linked worktree. */
+    readonly localExcludePath: (directory: string) => Promise<string>;
     readonly exists: (path: string) => Promise<boolean>;
     /** Names of the immediate subdirectories, empty when the path is absent. */
     readonly listDirectories: (path: string) => Promise<readonly string[]>;
@@ -128,8 +130,8 @@ const exclude = async (
     directory: string,
     entries: readonly string[],
 ): Promise<void> => {
-    const infoDirectory = join(directory, ".git", "info");
-    const file = join(infoDirectory, "exclude");
+    const file = await fileSystem.localExcludePath(directory);
+    const infoDirectory = dirname(file);
     const current = (await fileSystem.readText(file)) ?? "";
     const present = new Set(current.split("\n"));
     const missing = entries.filter((entry) => !present.has(entry));
