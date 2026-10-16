@@ -1,38 +1,8 @@
 import { expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { RunView } from "../../src/server/ports.ts";
-import type { EventSourceLike } from "../src/api/stream.ts";
 import { createLiveClient } from "../src/live/client.ts";
-
-class FakeSource implements EventSourceLike {
-    readyState = 1;
-    closed = false;
-    readonly listeners = new Map<
-        string,
-        Array<(event: MessageEvent) => void>
-    >();
-
-    constructor(readonly url: string) {}
-
-    addEventListener(type: string, listener: (event: MessageEvent) => void) {
-        this.listeners.set(type, [
-            ...(this.listeners.get(type) ?? []),
-            listener,
-        ]);
-    }
-
-    close() {
-        this.closed = true;
-    }
-
-    emit(type: string, data: unknown, lastEventId = "") {
-        const event = {
-            data: JSON.stringify(data),
-            lastEventId,
-        } as MessageEvent;
-        for (const listener of this.listeners.get(type) ?? []) listener(event);
-    }
-}
+import { FakeSource } from "./support.ts";
 
 const setup = () => {
     const sources: FakeSource[] = [];
@@ -116,4 +86,18 @@ test("switching runs starts a fresh projection", () => {
     });
     sources[1]!.emit("record", started, "1");
     expect(client.store.getState().run.issueOrder).toEqual([]);
+});
+
+test("clearing the view drops the run, so viewing it again streams it anew", () => {
+    const { client, sources } = setup();
+    client.view("run-1");
+    sources[1]!.emit("record", started, "0");
+    client.view(undefined);
+    expect(client.store.getState().runId).toBeUndefined();
+    expect(client.store.getState().run.lastIndex).toBe(-1);
+    client.view("run-1");
+    expect(sources).toHaveLength(4);
+    expect(sources[3]!.url).toBe("/api/stream?run=run-1");
+    expect(client.store.getState().runId).toBe("run-1");
+    expect(client.store.getState().run.lastIndex).toBe(-1);
 });

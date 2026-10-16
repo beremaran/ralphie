@@ -87,7 +87,8 @@
     "tailwind-merge": "3.7.0",
     "tailwindcss": "4",
     "typescript": "^5",
-    "use-stick-to-bottom": "1.1.6"
+    "use-stick-to-bottom": "1.1.6",
+    "zustand": "5.0.15"
   },
   "dependencies": {
     "octokit": "^5.0.5",
