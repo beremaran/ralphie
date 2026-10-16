@@ -1,3 +1,4 @@
+import { errorMessage } from "../../shared/error.ts";
 import type { GitHubIssue } from "../../github/domain.ts";
 import type { GitHubIssueRelationshipService } from "../../github/ports.ts";
 
@@ -55,4 +56,53 @@ export const createNativeDependencyResolver = (
     };
 
     return { openLeaves };
+};
+export type NativeBlockers = {
+    readonly blockers: ReadonlyArray<GitHubIssue>;
+    readonly reason?: string;
+};
+
+/** Read-only blocker reconciliation shared by scheduling and queue preview. */
+export const readNativeBlockers = async (
+    relationships: GitHubIssueRelationshipService,
+    repository: string,
+    issue: GitHubIssue,
+    checkCancellation: () => void = () => {},
+): Promise<NativeBlockers> => {
+    try {
+        const blockers = await relationships.listBlockedBy(
+            repository,
+            issue.number,
+        );
+        checkCancellation();
+        const unreadable = blockers.filter(
+            (blocker) => blocker.state !== "open" && blocker.state !== "closed",
+        );
+        if (unreadable.length > 0)
+            return {
+                blockers: unreadable,
+                reason: `Cannot determine native blocker states: ${unreadable.map((blocker) => blocker.url).join(", ")}.`,
+            };
+        const open = await createNativeDependencyResolver(
+            relationships,
+            checkCancellation,
+        ).openLeaves(blockers);
+        if (open.length === 0) return { blockers: [] };
+        const names = open.map((blocker) =>
+            blocker.url ===
+            `https://github.com/${repository}/issues/${blocker.number}`
+                ? `#${blocker.number}`
+                : blocker.url,
+        );
+        return {
+            blockers: open,
+            reason: `Blocked by open ${open.length === 1 ? "issue" : "issues"} ${names.join(", ")}.`,
+        };
+    } catch (error) {
+        checkCancellation();
+        return {
+            blockers: [],
+            reason: `Cannot read native blockers for #${issue.number}: ${errorMessage(error)}`,
+        };
+    }
 };

@@ -235,3 +235,26 @@ assets are immutable. Content Security Policy limits sources to the server,
 allows blob workers for Monaco and inline styles for its layout, and prevents
 framing. Referrers are disabled. The lock records only the server's token-free
 URL and is acquired after binding, then removed on clean shutdown.
+
+
+## Repository tracking and configuration saves
+
+The authenticated local API may create a tracked repository file, delete that
+file, or save an existing configuration document. These mutations use the
+same Host, Origin, Fetch Metadata and JSON request guard as every server
+mutation. Logical config names are validated before the adapter maps them to
+disk; request strings are never used as arbitrary filesystem paths.
+
+Tracking resolves the repository's canonical casing from GitHub, then creates
+`repos/<owner>/<repo>.yaml` exclusively with only the schema modeline.
+Untracking removes the selected file and leaves run history, workspaces and
+GitHub untouched. The run API adds the active-run conflict check separately.
+Queue preview reads configured intake and native blockers through the same
+helpers as a run, and performs no sessions or Git/GitHub mutations.
+
+A save requires the loaded content hash and full per-file and merged
+validation. Invalid content and stale hashes leave the document unchanged.
+Raw comments are retained; parser diagnostics omit source excerpts. Config
+and backup contents stay outside run history. See
+[Operations and recovery](operations-and-recovery.md#config-documents-and-conflicts)
+for the atomic replacement and rolling backup contract.

@@ -1,3 +1,6 @@
+import { makeRepositoryApi } from "./server/app/repository-api.ts";
+import { makeYamlDocumentStore } from "./config/adapters/yaml-document-store.ts";
+import { makeGitHubRepositoryService } from "./github/adapters/repositories.ts";
 import type { GitHubDeliveryLookupService } from "./github/ports.ts";
 import { makeGitHubPullRequestService } from "./github/adapters/pull-requests.ts";
 import { makeGitDeliveryBranchService } from "./git/adapters/delivery-branch.ts";
@@ -283,4 +286,56 @@ export const makeLiveRuntime = ({
         ids,
         workspace,
     };
+};
+/** Assemble the server's read-only GitHub capabilities and config mutations. */
+export const makeRepositoryServerApi = (input: {
+    readonly configDirectory: string;
+    readonly homeDirectory: string;
+    readonly version: string;
+    readonly commandRunner?: CommandRunnerService;
+}): ((request: Request) => Promise<Response | undefined>) => {
+    const connection = makeGitHubConnection(
+        input.commandRunner ?? CommandRunnerLive,
+    );
+    const repositories = makeGitHubRepositoryService(connection.session);
+    const issues = makeGitHubIssuesService(connection.session);
+    const relationships = makeGitHubIssueRelationshipService(
+        connection.session,
+    );
+    let connecting: Promise<void> | undefined;
+    const connect = (): Promise<void> =>
+        (connecting ??= connection.connect().catch((error) => {
+            connecting = undefined;
+            throw error;
+        }));
+    return makeRepositoryApi({
+        ...input,
+        store: makeYamlDocumentStore(input.configDirectory),
+        repositories: {
+            resolve: async (slug) => {
+                await connect();
+                return repositories.resolve(slug);
+            },
+        },
+        issues: {
+            listOpen: async (repository, filters) => {
+                await connect();
+                return issues.listOpen(repository, filters);
+            },
+            refresh: async (repository, number) => {
+                await connect();
+                return issues.refresh(repository, number);
+            },
+        },
+        relationships: {
+            listBlockedBy: async (repository, number) => {
+                await connect();
+                return relationships.listBlockedBy(repository, number);
+            },
+            listSubIssues: async (repository, number) => {
+                await connect();
+                return relationships.listSubIssues(repository, number);
+            },
+        },
+    });
 };

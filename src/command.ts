@@ -1,3 +1,5 @@
+import { makeRepositoryServerApi } from "./runtime.ts";
+import { intakeFilters } from "./config/app/intake.ts";
 import { startHttpServer } from "./server/adapters/http.ts";
 import { makeLaunchToken } from "./server/adapters/token.ts";
 import { openBrowser } from "./server/adapters/browser.ts";
@@ -17,7 +19,6 @@ import { fileConfigDocumentWriter } from "./config/adapters/file-writer.ts";
 import { type InitDependencies, initializeConfig } from "./config/init.ts";
 import { defaultConfigDirectory } from "./config/load.ts";
 import type { ConfigDocumentWriter } from "./config/ports.ts";
-import { intakeOrdering } from "./config/settings.ts";
 import { handOffLabelsFrom } from "./issues/domain/hand-off.ts";
 import { yamlConfigDocumentReader } from "./config/adapters/yaml-file.ts";
 import { makeGitHubViewerService } from "./github/adapters/viewer.ts";
@@ -498,16 +499,6 @@ const skillSettingsFor = (
     labels: config.settings.labels,
 });
 
-/** The mapped agent-ready label plus every configured `intake.requireLabels`. */
-const agentReadyLabels = (
-    settings: ResolvedRalphieConfig["settings"],
-): ReadonlyArray<string> => [
-    ...new Set([
-        settings.labels["ready-for-agent"],
-        ...settings.intake.requireLabels,
-    ]),
-];
-
 const workflowOptionsFor = (
     config: ResolvedRalphieConfig,
     input: RunCommandInput,
@@ -517,10 +508,7 @@ const workflowOptionsFor = (
     return {
         repo: config.repo,
         ...(settings.branch === undefined ? {} : { branch: settings.branch }),
-        issueFilters: {
-            labels: agentReadyLabels(settings),
-            ...intakeOrdering(settings.intake.sort),
-        },
+        issueFilters: intakeFilters(settings),
         verificationCommands: settings.verify,
         merge: settings.merge,
         implementationAttempts: settings.limits.implementationAttempts,
@@ -770,7 +758,16 @@ const runServerCommand = async (
         output.stderr(
             "WARNING: Ralphie is exposed on a non-loopback address. Anyone with the launch URL can access all server controls. Use a trusted network.\n",
         );
-    const server = startHttpServer({ ...parsed.server, token });
+    const homeDirectory = input.homeDirectory ?? homedir();
+    const configDirectory =
+        parsed.options.configDirectory ??
+        defaultConfigDirectory(input.environment ?? process.env, homeDirectory);
+    const api = makeRepositoryServerApi({
+        configDirectory,
+        homeDirectory,
+        version: BUILD_INFO.version,
+    });
+    const server = startHttpServer({ ...parsed.server, token, api });
     let lock: Awaited<ReturnType<typeof acquireRunLock>> | undefined;
     try {
         lock = await acquireRunLock(

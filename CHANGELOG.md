@@ -7,6 +7,12 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Serve tracked repositories, read-only queue previews and raw config documents
+  through the guarded local API. Config saves require a matching ETag, validate
+  inherited settings, preserve comments and permissions, keep one rolling backup,
+  and report when each changed key applies. Tracking resolves GitHub casing;
+  untracking keeps run history and GitHub unchanged. Pin `yaml` to `2.9.1`.
+
 - Add `ralphie run` with a guarded local browser server, per-launch authentication,
   static UI delivery, `--open`, `--host` and `--port`.
 
