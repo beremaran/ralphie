@@ -1,7 +1,12 @@
 import { join, relative, sep } from "node:path";
 import { loadSettings, validateConfigLayer } from "../load.ts";
 import { configDocumentName } from "../document-name.ts";
-import { repositorySettingsSchema } from "../settings.ts";
+import {
+    repositorySettingsSchema,
+    type RepositorySettings,
+} from "../settings.ts";
+import { resolveRoleAssignments } from "../../harness/app/roles.ts";
+import { UNVERIFIED_HARNESSES } from "../../harness/ports.ts";
 import { discoverRepositories, assertNoStrayFiles } from "../repositories.ts";
 import { parseRepositorySlug } from "../../github/repository.ts";
 import type { ConfigDocumentStore, ConfigDocumentReader } from "../ports.ts";
@@ -94,6 +99,50 @@ const validateGlobalDefaults = (
           ];
 };
 
+/**
+ * The editor's form of the startup check: a role that uses an unverified
+ * harness is an error until `harnesses.<name>.experimental` opts in. The
+ * message starts with that key path so the form can link to its toggle.
+ */
+export const unverifiedHarnessMessages = (
+    settings: RepositorySettings,
+): string[] => {
+    const used = new Map<string, string[]>();
+    for (const [role, assignment] of Object.entries(
+        resolveRoleAssignments(settings),
+    )) {
+        if (role === "triager" && !settings.triage.enabled) continue;
+        used.set(assignment.harness, [
+            ...(used.get(assignment.harness) ?? []),
+            role,
+        ]);
+    }
+    return UNVERIFIED_HARNESSES.filter(
+        (harness) =>
+            used.has(harness) &&
+            settings.harnesses[harness as keyof typeof settings.harnesses]
+                ?.experimental !== true,
+    ).map(
+        (harness) =>
+            `harnesses.${harness}.experimental: Harness ${harness} has not been verified against a live model yet. Set harnesses.${harness}.experimental: true to use it anyway, or assign its roles (${used.get(harness)!.join(", ")}) to another harness with roles.default or roles.<role>.`,
+    );
+};
+
+/** Adds each message once per file, since layered repositories repeat the same problem. */
+const addUnique = (
+    diagnostics: ConfigDiagnostic[],
+    file: string,
+    messages: ReadonlyArray<string>,
+): void => {
+    for (const message of messages)
+        if (
+            !diagnostics.some(
+                (known) => known.file === file && known.message === message,
+            )
+        )
+            diagnostics.push({ file, message });
+};
+
 const validateMerged = async (
     input: ConfigEditorDependencies,
     file: string,
@@ -131,10 +180,12 @@ const validateMerged = async (
               );
     for (const repository of repositories) {
         try {
-            await resolveEditorSettings(input, repository.slug, {
-                file,
-                text,
-            });
+            const { settings } = await resolveEditorSettings(
+                input,
+                repository.slug,
+                { file, text },
+            );
+            addUnique(diagnostics, file, unverifiedHarnessMessages(settings));
         } catch (error) {
             record(file, error);
         }
