@@ -243,8 +243,8 @@ history as these endpoints become available. Untracking preserves run history
 and GitHub state. Static files are confined to the built UI directory, including
 symlink resolution. API responses and the HTML shell use `no-store`; hashed
 assets are immutable. Content Security Policy limits sources to the server,
-allows blob workers for Monaco and inline styles for its layout, and prevents
-framing. Referrers are disabled. The lock records only the server's token-free
+allows blob workers, data-URI fonts (Monaco's icons) and inline styles for
+its layout, and prevents framing. Referrers are disabled. The lock records only the server's token-free
 URL and is acquired after binding, then removed on clean shutdown.
 
 
