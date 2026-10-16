@@ -65,6 +65,10 @@ export const startHttpServer = (options: ServerOptions): RunningServer => {
         token: options.token,
         assets: browserAssets,
         ...(options.api === undefined ? {} : { api: options.api }),
+        // The live stream is idle between records; Bun must not time it out.
+        keepStreamOpen: (request) => {
+            server.timeout(request, 0);
+        },
     });
     const host =
         options.host.includes(":") && !options.host.startsWith("[")

@@ -318,6 +318,7 @@ export const makeRepositoryServerApi = (input: {
     readonly homeDirectory: string;
     readonly version: string;
     readonly commandRunner?: CommandRunnerService;
+    readonly hasUnfinishedRun?: (repository: string) => Promise<boolean>;
 }): ((request: Request) => Promise<Response | undefined>) => {
     const connection = makeGitHubConnection(
         input.commandRunner ?? CommandRunnerLive,

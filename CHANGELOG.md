@@ -7,6 +7,17 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Added
 
+- The local server runs. `ralphie run` starts, pauses, resumes, stops and ends
+  runs over `/api`, one active or interrupted run per repository, through the
+  same workflow path as `drain`. Interrupted runs are listed at startup and
+  resume or end only on request, and stopping the server interrupts live runs.
+  `GET /api/runs`, `GET /api/runs/:id`, `GET /api/runs/:id/events` and
+  `DELETE /api/runs/:id` expose run state, paged records and history deletion.
+  `DELETE /api/repositories/:owner/:repo` returns `409` while the repository has
+  an unfinished run.
+- `GET /api/stream?run=<id>` streams server-level changes and the viewed run's
+  records as SSE. The record id is its `events.jsonl` line index, and
+  `Last-Event-ID` replays from the log before tailing it.
 - GitHub mutations are write-ahead intents (ADR-0009). The draft, review,
   ready mark, merge, auto-merge, issue closure and hand-off comment are each
   recorded in the issue's artifacts before they are sent, and a landed mutation
