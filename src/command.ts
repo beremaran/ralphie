@@ -52,11 +52,15 @@ import {
 import {
     makeHarnessStartupChecker,
     type HarnessStartupChecker,
+    type StartupReport,
 } from "./harness/app/startup-checks.ts";
+import type { RoleAssignment, RoleAssignments } from "./harness/app/roles.ts";
 import type { ProgressReporterService } from "./progress/ports.ts";
 import { exitCodeForError, RalphieExitCode } from "./workflow/exit-code.ts";
 import { issueWorkflow } from "./workflow/workflow.ts";
 import type {
+    IssueSettings,
+    IssueSettingsReading,
     IssueWorkflow,
     SchedulingLimits,
     WorkflowOptions,
@@ -505,12 +509,38 @@ const skillSettingsFor = (
     labels: config.settings.labels,
 });
 
+/**
+ * The issue-scoped settings of one resolved configuration (ADR-0010): what
+ * each issue takes when it starts. Run-scoped keys stay in the workflow options.
+ */
+const issueSettingsFor = (config: ResolvedRalphieConfig): IssueSettings => {
+    const { settings } = config;
+    return {
+        merge: settings.merge,
+        roles: config.roles,
+        sessionLimits: {
+            editTimeoutMs: settings.limits.sessionTimeoutMinutes.edit * 60_000,
+            readOnlyTimeoutMs:
+                settings.limits.sessionTimeoutMinutes.readOnly * 60_000,
+            ...(settings.limits.maxBudgetUsd === undefined
+                ? {}
+                : { maxBudgetUsd: settings.limits.maxBudgetUsd }),
+        },
+        verificationCommands: settings.verify,
+        implementationAttempts: settings.limits.implementationAttempts,
+        reviewRounds: settings.limits.reviewRounds,
+        verificationFixes: settings.limits.verificationFixes,
+        skillsDirectory: skillSettingsFor(config).directory,
+    };
+};
+
 const workflowOptionsFor = (
     config: ResolvedRalphieConfig,
     input: RunCommandInput,
     runId: string,
 ): WorkflowOptions => {
     const { settings } = config;
+    const issue = issueSettingsFor(config);
     return {
         repo: config.repo,
         ...(settings.branch === undefined ? {} : { branch: settings.branch }),
@@ -521,14 +551,9 @@ const workflowOptionsFor = (
         reviewRounds: settings.limits.reviewRounds,
         verificationFixes: settings.limits.verificationFixes,
         roles: config.roles,
-        sessionLimits: {
-            editTimeoutMs: settings.limits.sessionTimeoutMinutes.edit * 60_000,
-            readOnlyTimeoutMs:
-                settings.limits.sessionTimeoutMinutes.readOnly * 60_000,
-            ...(settings.limits.maxBudgetUsd === undefined
-                ? {}
-                : { maxBudgetUsd: settings.limits.maxBudgetUsd }),
-        },
+        ...(issue.sessionLimits === undefined
+            ? {}
+            : { sessionLimits: issue.sessionLimits }),
         workspace: settings.workspace,
         ...(input.signal === undefined ? {} : { signal: input.signal }),
         runId,
@@ -547,40 +572,137 @@ const workflowOptionsFor = (
 /**
  * Re-reads `concurrency` and `maxIssuesInFlight` from the same config sources
  * the run started with, so command-line overrides still win and an edit to a
- * config file takes effect at the next scheduling decision.
+ * config file takes effect at the next scheduling decision. While the settings
+ * are invalid the last valid limits apply; the issue-start read stalls the run.
  */
-const liveSchedulingLimits =
+const liveSchedulingLimits = (
+    config: ResolvedRalphieConfig,
+    options: RalphieCliOptions,
+    input: RunCommandInput,
+    factories: Required<CommandFactories>,
+): (() => Promise<SchedulingLimits>) => {
+    let last: SchedulingLimits = {
+        concurrency: config.settings.concurrency,
+        maxIssuesInFlight: config.settings.maxIssuesInFlight,
+    };
+    return async () => {
+        try {
+            const current = await resolveRalphieConfig(
+                { ...options, repo: config.repo },
+                configSourcesFor(input, factories.githubLogin),
+            );
+            last = {
+                concurrency: current.settings.concurrency,
+                maxIssuesInFlight: current.settings.maxIssuesInFlight,
+            };
+        } catch {
+            // Keeps the last valid limits; the next issue start reports the error.
+        }
+        return last;
+    };
+};
+
+/**
+ * Startup checks for one run. Each role's assignment is checked once: a check
+ * covers the roles not seen before, and a cached result is reused, so a
+ * re-read checks only what it newly assigns. Warnings come back for new checks only.
+ */
+const makeStartupChecks = (
+    check: HarnessStartupChecker,
+): ((config: ResolvedRalphieConfig) => Promise<StartupReport>) => {
+    const reports = new Map<string, StartupReport>();
+    return async (config) => {
+        const triageEnabled = config.settings.triage.enabled;
+        const maxBudgetUsd = config.settings.limits.maxBudgetUsd;
+        const experimental: ReadonlyArray<string> = HARNESS_NAMES.filter(
+            (name) => config.settings.harnesses[name]?.experimental === true,
+        );
+        const roles = Object.entries(config.roles).filter(
+            ([role]) => role !== "triager" || triageEnabled,
+        ) as Array<[string, RoleAssignment]>;
+        const keyOf = ([role, assignment]: [string, RoleAssignment]) =>
+            JSON.stringify([
+                role,
+                assignment.harness,
+                assignment.approval,
+                experimental.includes(assignment.harness),
+                maxBudgetUsd !== undefined,
+            ]);
+        const unchecked = roles.filter((entry) => !reports.has(keyOf(entry)));
+        const warnings: string[] = [];
+        if (unchecked.length > 0) {
+            const report = await check({
+                roles: Object.fromEntries(
+                    unchecked,
+                ) as Partial<RoleAssignments>,
+                maxBudgetUsd,
+                triageEnabled,
+                experimentalHarnesses: experimental,
+            });
+            for (const entry of unchecked) reports.set(keyOf(entry), report);
+            warnings.push(...report.warnings);
+        }
+        const errors = roles.flatMap(
+            (entry) => reports.get(keyOf(entry))?.errors ?? [],
+        );
+        return {
+            errors: [...new Set(errors)],
+            warnings: [...new Set(warnings)],
+        };
+    };
+};
+
+/**
+ * Re-reads the issue-scoped settings for each issue start (ADR-0010). Settings
+ * that do not resolve, or that name a harness the startup checks reject, give
+ * an invalid reading, which the workflow turns into a `config` stall.
+ */
+const issueSettingsReader =
     (
         config: ResolvedRalphieConfig,
         options: RalphieCliOptions,
         input: RunCommandInput,
         factories: Required<CommandFactories>,
-    ): (() => Promise<SchedulingLimits>) =>
+        checks: (config: ResolvedRalphieConfig) => Promise<StartupReport>,
+        progress: ProgressReporterService,
+    ): (() => Promise<IssueSettingsReading>) =>
     async () => {
-        const current = await resolveRalphieConfig(
-            { ...options, repo: config.repo },
-            configSourcesFor(input, factories.githubLogin),
-        );
-        return {
-            concurrency: current.settings.concurrency,
-            maxIssuesInFlight: current.settings.maxIssuesInFlight,
-        };
+        let current: ResolvedRalphieConfig;
+        let report: StartupReport;
+        try {
+            current = await resolveRalphieConfig(
+                { ...options, repo: config.repo },
+                configSourcesFor(input, factories.githubLogin),
+            );
+            report = await checks(current);
+        } catch (error) {
+            return { valid: false, message: errorMessage(error) };
+        }
+        for (const warning of report.warnings) {
+            await progress.emit({
+                stage: "agent-runtime",
+                status: "info",
+                message: `Warning: ${warning}`,
+            });
+        }
+        if (report.errors.length > 0) {
+            return {
+                valid: false,
+                message: `Harness startup checks failed:\n${report.errors
+                    .map((error) => `  - ${error}`)
+                    .join("\n")}`,
+            };
+        }
+        return { valid: true, settings: issueSettingsFor(current) };
     };
 
 /** Fail fast, naming the fix, when the configured harnesses cannot run. */
 const runStartupChecks = async (
+    checks: (config: ResolvedRalphieConfig) => Promise<StartupReport>,
     config: ResolvedRalphieConfig,
-    check: HarnessStartupChecker,
     progress: ProgressReporterService,
 ): Promise<void> => {
-    const report = await check({
-        roles: config.roles,
-        maxBudgetUsd: config.settings.limits.maxBudgetUsd,
-        triageEnabled: config.settings.triage.enabled,
-        experimentalHarnesses: HARNESS_NAMES.filter(
-            (name) => config.settings.harnesses[name]?.experimental === true,
-        ),
-    });
+    const report = await checks(config);
     for (const warning of report.warnings) {
         await progress.emit({
             stage: "agent-runtime",
@@ -718,11 +840,8 @@ const runDrainCommand = async (
             output,
             runEventLog,
         );
-        await runStartupChecks(
-            config,
-            factories.checkHarnesses,
-            coordinator.progress,
-        );
+        const checks = makeStartupChecks(factories.checkHarnesses);
+        await runStartupChecks(checks, config, coordinator.progress);
         runtime = factories.makeRuntime({
             progress: coordinator.progress,
             layout,
@@ -738,6 +857,14 @@ const runDrainCommand = async (
                     options,
                     input,
                     factories,
+                ),
+                issueSettings: issueSettingsReader(
+                    config,
+                    options,
+                    input,
+                    factories,
+                    checks,
+                    coordinator.progress,
                 ),
             },
         );

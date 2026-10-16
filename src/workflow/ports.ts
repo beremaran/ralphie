@@ -80,7 +80,35 @@ export type IssueWorkflowRuntime = {
      * fresh control for this run; Ctrl-C/SIGTERM on the signal is End.
      */
     readonly runControl?: RunControlService;
+    /**
+     * Re-reads the issue-scoped settings at each issue start (ADR-0010). An
+     * invalid reading stalls the run with a `config` fault until a later read
+     * is valid. Absent means the workflow options apply for the whole run.
+     */
+    readonly issueSettings?: () => Promise<IssueSettingsReading>;
 };
+
+/**
+ * The issue-scoped settings one issue runs with, fixed when it starts. Every
+ * attempt and review round of the issue uses these values, except that a
+ * frozen issue takes the current values when it resumes from a stall.
+ */
+export type IssueSettings = {
+    readonly merge?: "auto" | "human";
+    readonly roles: RoleAssignments;
+    readonly sessionLimits?: SessionLimits;
+    readonly verificationCommands?: ReadonlyArray<string>;
+    readonly implementationAttempts?: number;
+    readonly reviewRounds?: number;
+    readonly verificationFixes?: number;
+    /** Where the skills injected into this issue's sessions come from. */
+    readonly skillsDirectory?: string;
+};
+
+/** One re-read of the issue-scoped settings: usable, or why not. */
+export type IssueSettingsReading =
+    | { readonly valid: true; readonly settings: IssueSettings }
+    | { readonly valid: false; readonly message: string };
 
 /** Opt-in AFK triage of issues that are not agent-ready yet. */
 export type WorkflowTriageOptions = {

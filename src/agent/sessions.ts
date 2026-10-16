@@ -16,6 +16,8 @@ export type AgentSessions = {
     readonly roles: RoleAssignments;
     /** Session limits; the defaults below apply when omitted. */
     readonly limits?: SessionLimits;
+    /** Directory the skills injected into this run's sessions come from. */
+    readonly skillsDirectory?: string;
 };
 
 /** Wall-clock and spend limits applied to every session. */
@@ -87,6 +89,9 @@ export const sessionRequest = (
         ...(assignment.effort === undefined
             ? {}
             : { effort: assignment.effort }),
+        ...(sessions.skillsDirectory === undefined
+            ? {}
+            : { skillsDirectory: sessions.skillsDirectory }),
         ...(input.resumeSessionID === undefined
             ? {}
             : { resumeSessionID: input.resumeSessionID }),
