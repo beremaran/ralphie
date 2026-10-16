@@ -19,6 +19,7 @@ import type { TriageService } from "../issues/app/triage.ts";
 import type { TriageStateLabels } from "../issues/domain/triage.ts";
 import type { HandOffLabels } from "../issues/domain/hand-off.ts";
 import type {
+    GitDeliveryBranchService,
     GitIssueCheckpointService,
     GitIssueOperationsService,
     GitRepositoryInvariantService,
@@ -58,6 +59,8 @@ export type IssueWorkflowRuntime = {
     /** Posts Agent Briefs and already-implemented comments for AFK triage. */
     readonly githubTriage: GitHubTriageService;
     readonly githubPullRequests?: GitHubDeliveryLookupService;
+    /** Reads an issue's delivery branch from origin, to adopt an open draft (ADR-0009). */
+    readonly gitDeliveryBranches?: GitDeliveryBranchService;
     /** The read-only triager; only used when `WorkflowOptions.triage` is set. */
     readonly triage: TriageService;
     readonly gitRepository: GitRepositoryService;

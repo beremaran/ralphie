@@ -7,7 +7,20 @@ import type {
     HandOffReason,
 } from "../domain/decisions.ts";
 import { type GitRepositoryInvariantService } from "../../git/ports.ts";
+import type { GitHubPullRequest } from "../../github/ports.ts";
 import type { RunLayout } from "../../run/ports.ts";
+
+/**
+ * An open draft pull request a later run adopts instead of implementing again
+ * (ADR-0009): its delivery head is the candidate under review.
+ */
+export type DeliveryAdoption = {
+    readonly pullRequest: GitHubPullRequest;
+    /** The adopted delivery head on origin. */
+    readonly head: string;
+    /** The merge base with the base branch, where the review range starts. */
+    readonly fixedPoint: string;
+};
 
 /**
  * The terminal state reported by an issue executor.
@@ -152,6 +165,8 @@ export type IssueExecutionContext = {
      * Labels that gate intake.
      */
     readonly intakeLabels?: ReadonlyArray<string>;
+    /** Set when the issue resumes an adopted delivery branch rather than implementing. */
+    readonly adoption?: DeliveryAdoption;
 };
 
 /**
