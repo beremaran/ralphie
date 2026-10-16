@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { RunStateStoreLive } from "../../src/run/adapters/state.ts";
+import { HARNESS_ROLES } from "../../src/harness/ports.ts";
 import { RUN_STATE_VERSION, runStateSchema } from "../../src/run/state.ts";
 
 describe("run state version", () => {
@@ -17,5 +18,65 @@ describe("run state version", () => {
         await expect(
             RunStateStoreLive.save("/nonexistent/state.json", stale),
         ).rejects.toThrow("Failed to persist run state");
+    });
+});
+describe("run outcome and controls in run state", () => {
+    const base = {
+        version: RUN_STATE_VERSION,
+        status: "complete",
+        runId: "run-1",
+        repository: "owner/repo",
+        branch: "web-ui",
+        roles: Object.fromEntries(
+            HARNESS_ROLES.map((role) => [role, { harness: "claude" }]),
+        ),
+        queue: { pending: [], completedIssueNumbers: [], processedCount: 0 },
+        outcomes: [],
+        updatedAt: "2026-10-16T00:00:00.000Z",
+    };
+
+    test("bumps the run-state version for the outcome and interrupted contract", () => {
+        expect(RUN_STATE_VERSION).toBe(17);
+    });
+
+    test.each([
+        [{ kind: "drained" }],
+        [{ kind: "stopped" }],
+        [{ kind: "ended" }],
+        [{ kind: "ended", reason: "Ended from the server." }],
+    ])("records the run outcome %j", (runOutcome) => {
+        expect(runStateSchema.safeParse({ ...base, runOutcome }).success).toBe(
+            true,
+        );
+    });
+
+    test("rejects an unknown run outcome", () => {
+        expect(
+            runStateSchema.safeParse({
+                ...base,
+                runOutcome: { kind: "paused" },
+            }).success,
+        ).toBe(false);
+    });
+
+    test("records a persisted stop request", () => {
+        const parsed = runStateSchema.safeParse({
+            ...base,
+            stopRequested: true,
+        });
+        expect(parsed.success && parsed.data.stopRequested).toBe(true);
+    });
+
+    test("accepts an interrupted issue outcome", () => {
+        const parsed = runStateSchema.safeParse({
+            ...base,
+            outcomes: [
+                {
+                    issueNumber: 42,
+                    outcome: { kind: "interrupted", reason: "Run ended." },
+                },
+            ],
+        });
+        expect(parsed.success).toBe(true);
     });
 });
