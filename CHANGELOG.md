@@ -7,6 +7,9 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Add `ralphie run` with a guarded local browser server, per-launch authentication,
+  static UI delivery, `--open`, `--host` and `--port`.
+
 - Reconcile earlier delivery PRs before scheduling: ready PRs await merge,
   merged PRs close issues, and drafts or closed unmerged PRs hand off. Human
   merge policy hands proven no-change resolutions off as `already_resolved`.
