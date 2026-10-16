@@ -2655,6 +2655,11 @@ describe("two-axis review gate", () => {
         });
         expect(await run(harness)).toMatchObject({
             kind: IssueExecutionOutcomeKind.HandOff,
+            evidence: [
+                expect.stringContaining(
+                    "https://github.com/owner/repo/pull/123",
+                ),
+            ],
         });
         expect(harness.commitMessages).toHaveLength(1);
     });
