@@ -17,7 +17,6 @@ import {
 } from "../github/domain.ts";
 import {
     IssueExecutionOutcomeKind,
-    type HaltCause,
     type IssueExecutionContext,
     type IssueExecutionOutcome,
 } from "../issues/app/execution-model.ts";
@@ -42,12 +41,7 @@ import {
     holdSessionsWhilePaused,
     makeRunControl,
 } from "../run/app/run-control.ts";
-import {
-    RalphieError,
-    errorMessage,
-    throwIfAborted,
-    RunHaltedError,
-} from "../shared/error.ts";
+import { RalphieError, errorMessage, throwIfAborted } from "../shared/error.ts";
 import type {
     IssueSlotLease,
     IssueWorkflow,
@@ -59,6 +53,7 @@ import type {
 } from "./ports.ts";
 import { runTriagePhase } from "./triage-phase.ts";
 import { makeIssueSlotPool } from "./app/issue-slots.ts";
+import { makeStallTracker } from "./app/stall.ts";
 
 export type { WorkflowOptions, WorkflowSummary } from "./ports.ts";
 
@@ -597,45 +592,6 @@ const summaryMessage = (
     `${counts[IssueExecutionOutcomeKind.HandOff]} hand-off, ` +
     `${counts.skipped} skipped, ${counts.deferred} deferred, ${counts.failed} failed.`;
 
-/** What the operator must do about each halt cause. */
-const HALT_ADVICE: Readonly<Record<HaltCause, string>> = {
-    transient:
-        "A harness limit or outage stopped the run; retry once it clears",
-    auth: "The harness credentials are missing or expired; sign in again",
-    model: "The configured model is unknown or unavailable; correct the model configuration before retrying",
-    checkout_unreadable:
-        "A session could not read the checkout, so its decision would have been blind; fix the harness's read-only access before retrying",
-};
-
-/** Halt causes a rerun cannot clear; they exit `1` instead of `75`. */
-const CONFIGURATION_HALTS: ReadonlyArray<HaltCause> = [
-    "model",
-    "checkout_unreadable",
-];
-
-/** The final message of a run halted by an environmental failure. */
-const haltMessage = (
-    issueNumber: number,
-    outcome: Extract<
-        IssueExecutionOutcome,
-        { readonly kind: IssueExecutionOutcomeKind.Deferred }
-    >,
-    counts: Readonly<Record<IssueExecutionOutcomeKind, number>>,
-): string => {
-    const cause = HALT_ADVICE[outcome.cause];
-    const reset =
-        outcome.resetHint === undefined
-            ? ""
-            : ` The limit resets ${outcome.resetHint}.`;
-    return (
-        `Run halted at issue #${issueNumber}, which was left untouched ` +
-        `(no hand-off, labels unchanged): ${outcome.reason} ${cause}.${reset} ` +
-        `${counts.completed} completed, ` +
-        `${counts[IssueExecutionOutcomeKind.HandOff]} hand-off, ` +
-        `${counts.failed} failed before the halt.`
-    );
-};
-
 const emitRunStarted = async (
     progress: ProgressReporterService,
     config: WorkflowConfiguration,
@@ -783,15 +739,21 @@ type IssueTaskInput = {
     /** Admission waits here while the run is paused. */
     readonly waitWhilePaused: () => Promise<void>;
     readonly processIssue: (issue: GitHubIssue) => Promise<void>;
-    /** True once an issue halted the run; no further issue starts. */
+    /** True while an issue is frozen by an environmental fault; nothing new starts. */
+    readonly isStalled: () => boolean;
+    /** Admission waits here until no issue is frozen. */
+    readonly waitWhileStalled: () => Promise<void>;
+    /** True once Stop or End is accepted; no further issue starts. */
     readonly stopRequested: () => boolean;
 };
 
 /**
  * Starts eligible issues in queue order while slots are free. With nothing
  * eligible it waits for a running issue, since that finish may release blocked
- * dependents. A fault or halt stops admissions; started issues settle before
- * this returns, and the first fault is rethrown.
+ * dependents. A stalled run starts nothing new: admissions wait for the stall
+ * to clear while the other in-flight issues finish. A fault or Stop stops
+ * admissions; started issues settle before this returns, and the first fault
+ * is rethrown.
  */
 const runIssueTasks = async (input: IssueTaskInput): Promise<void> => {
     const tasks = new Set<Promise<void>>();
@@ -814,6 +776,10 @@ const runIssueTasks = async (input: IssueTaskInput): Promise<void> => {
     /** Returns false when admissions should stop. */
     const admitNext = async (): Promise<boolean> => {
         checkCancellation(input.signal);
+        if (input.isStalled()) {
+            await Promise.race([...tasks, input.waitWhileStalled()]);
+            return true;
+        }
         if (input.queue.state() !== IssueQueueState.Ready) {
             if (tasks.size === 0) return false;
             await Promise.race(tasks);
@@ -821,7 +787,8 @@ const runIssueTasks = async (input: IssueTaskInput): Promise<void> => {
         }
         const lease = await input.acquireSlot();
         await input.waitWhilePaused();
-        const next = stopped() ? undefined : input.queue.next();
+        const next =
+            stopped() || input.isStalled() ? undefined : input.queue.next();
         if (next === undefined) {
             lease.release();
             return !stopped();
@@ -841,32 +808,8 @@ const runIssueTasks = async (input: IssueTaskInput): Promise<void> => {
     if (fault !== undefined) throw fault.error;
 };
 
-/** The issue that halted a run, and the deferral that did it. */
-type HaltedRun = {
-    readonly issueNumber: number;
-    readonly outcome: Extract<
-        IssueExecutionOutcome,
-        { readonly kind: IssueExecutionOutcomeKind.Deferred }
-    >;
-};
-
-/** A halt, or any failed issue, fails the run after its state is saved. */
-const throwIfRunFailed = (
-    halted: HaltedRun | undefined,
-    summary: WorkflowSummary,
-): void => {
-    if (halted !== undefined) {
-        const HaltError = CONFIGURATION_HALTS.includes(halted.outcome.cause)
-            ? RalphieError
-            : RunHaltedError;
-        throw new HaltError({
-            message: haltMessage(
-                halted.issueNumber,
-                halted.outcome,
-                summary.counts,
-            ),
-        });
-    }
+/** A failed issue fails the run after its state is saved; a stall never does. */
+const throwIfRunFailed = (summary: WorkflowSummary): void => {
     if (summary.counts.failed > 0) {
         throw new RalphieError({
             message: summaryMessage(
@@ -906,6 +849,10 @@ export const workflow = async (
     options.signal?.addEventListener("abort", () => control.end(), {
         once: true,
     });
+    const stalls = makeStallTracker({ clock, control, progress });
+    const agentHarness = stalls.guard(
+        holdSessionsWhilePaused(harness, control),
+    );
     const runSignal =
         options.signal === undefined
             ? control.signal
@@ -1124,24 +1071,25 @@ export const workflow = async (
         };
 
         /**
-         * End cuts the sessions. A cut surfaces as a thrown error or as a failure
-         * or halt, and those end the issue interrupted. A result that already
-         * settled (completed, awaiting merge, hand-off) is honored, since its
-         * mutations may have started.
+         * End or Stop cuts the sessions. A cut surfaces as a thrown error or as a
+         * failure, and those end the issue interrupted, including one frozen by a
+         * stall. A result that already settled (completed, awaiting merge, hand-off)
+         * is honored, since its mutations may have started.
          */
         const executeOrInterrupt = async (
             issueContext: WorkflowIssueContext,
         ): Promise<IssueExecutionOutcome> => {
+            const number = issueContext.issue.number;
+            const cutByRun = (): boolean =>
+                signal?.aborted === true || stalls.wasCutByStop(number);
             try {
                 const executed = await executeIssue(issueContext);
                 const cut =
                     executed.kind === IssueExecutionOutcomeKind.Failed ||
                     executed.kind === IssueExecutionOutcomeKind.Deferred;
-                return signal?.aborted === true && cut
-                    ? interruptedOutcome
-                    : executed;
+                return cutByRun() && cut ? interruptedOutcome : executed;
             } catch (error) {
-                if (signal?.aborted === true) return interruptedOutcome;
+                if (cutByRun()) return interruptedOutcome;
                 throw error;
             }
         };
@@ -1201,7 +1149,7 @@ export const workflow = async (
             runId: actualRunId,
             runLayout: layout,
             agent: {
-                harness: holdSessionsWhilePaused(harness, control),
+                harness: agentHarness,
                 roles,
                 ...(config.sessionLimits === undefined
                     ? {}
@@ -1450,12 +1398,10 @@ export const workflow = async (
             outcome: IssueExecutionOutcome,
         ): Promise<void> => {
             recordIssueOutcome(issueContext.issue.number, outcome);
-            if (outcome.kind === IssueExecutionOutcomeKind.Failed) {
-                await handleFailedIssue(issueContext);
-                return;
-            }
-            if (outcome.kind === IssueExecutionOutcomeKind.Deferred) {
-                halted = { issueNumber: issueContext.issue.number, outcome };
+            if (
+                outcome.kind === IssueExecutionOutcomeKind.Failed ||
+                outcome.kind === IssueExecutionOutcomeKind.Deferred
+            ) {
                 await handleFailedIssue(issueContext);
                 return;
             }
@@ -1633,8 +1579,6 @@ export const workflow = async (
             await reconsiderBlockedIssues();
         };
 
-        let halted: HaltedRun | undefined;
-
         await triageBeforeQueue();
         await runIssueTasks({
             queue,
@@ -1642,17 +1586,14 @@ export const workflow = async (
             signal,
             waitWhilePaused: () => control.waitWhilePaused(),
             processIssue: processQueuedIssue,
-            stopRequested: () =>
-                halted !== undefined || control.snapshot().stopRequested,
+            isStalled: () => stalls.isStalled(),
+            waitWhileStalled: () => stalls.waitWhileStalled(),
+            stopRequested: () => control.snapshot().stopRequested,
         });
         // A stop leaves blocked issues pending for a later run instead of skipping them.
         const stopping = control.snapshot().stopRequested;
 
-        if (
-            halted === undefined &&
-            !stopping &&
-            queue.state() === IssueQueueState.DependencyBlocked
-        ) {
+        if (!stopping && queue.state() === IssueQueueState.DependencyBlocked) {
             await handleDependencyBlockedQueue({
                 queue,
                 recordIssueOutcome,
@@ -1665,7 +1606,7 @@ export const workflow = async (
         await persistState(RunStateStatus.Complete);
         inFlight.clear();
         const summary = summarize(actualRunId, outcomes);
-        throwIfRunFailed(halted, summary);
+        throwIfRunFailed(summary);
         // A stopped run keeps its workspace, as an ended one does, for a later resume.
         if (stopping) return summary;
         const startedMessage = `Removing workspace ${workspace}...`;

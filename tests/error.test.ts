@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-    causesOf,
-    errorMessage,
-    hasErrorCode,
-    RunHaltedError,
-} from "../src/shared/error.ts";
+import { causesOf, errorMessage, hasErrorCode } from "../src/shared/error.ts";
 import {
     exitCodeForError,
     RalphieExitCode,
@@ -43,13 +38,21 @@ describe("causesOf", () => {
     });
 });
 
-test("a halt deep in the cause chain still exits as halted", () => {
+test("a failure deep in the cause chain still exits as a failure", () => {
     expect(
         exitCodeForError(
-            wrap(new RunHaltedError({ message: "limit" }), 12),
+            wrap(new Error("failed"), 12),
             new AbortController().signal,
         ),
-    ).toBe(RalphieExitCode.Halted);
+    ).toBe(RalphieExitCode.Failure);
+});
+
+test("an aborted run exits as cancelled, however deep the cause", () => {
+    const controller = new AbortController();
+    controller.abort();
+    expect(
+        exitCodeForError(wrap(new Error("cut"), 12), controller.signal),
+    ).toBe(RalphieExitCode.Cancelled);
 });
 
 test("errorMessage and hasErrorCode read any thrown value", () => {

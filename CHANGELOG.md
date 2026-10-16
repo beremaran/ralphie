@@ -7,6 +7,17 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Added
 
+- Environmental faults stall the run instead of ending it (ADR-0007). A limit,
+  outage or expired login (`transient`, `auth`), an unknown or unavailable
+  model, or a session that cannot read the checkout (`model`,
+  `checkout_unreadable`) freezes the faulted issue with its checkout and harness
+  session. Nothing new starts, and the issue never hands off or uses an
+  attempt. Transient and auth faults clear by an automatic probe with backoff,
+  or at the reset time the harness reports; model and unreadable-checkout
+  faults clear on Resume. A cleared fault resumes the session by its harness
+  id, or restarts the step with a fresh session. Stop ends a frozen issue
+  `interrupted`. stderr prints `stall started` and `stall cleared` lines, and
+  the event log records both with the fault kind.
 - Run controls for each run: Pause and Resume (no new issue starts; held issues
   keep their sessions), Stop (graceful: in-flight issues finish, then the run
   ends) and End (hard: sessions are cut, issues end `interrupted`, the workspace
@@ -38,6 +49,9 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- `drain` no longer exits with status `75` for a limit, outage or expired
+  login. Those faults stall the run until they clear, and the process waits.
+  Exit status `75` is removed; `1` is a failure and `130` an interruption.
 - Run state version is `17`: it records each run's `runOutcome` and
   `stopRequested`, and an issue can end `interrupted`. Version `16` state is
   not migrated.
