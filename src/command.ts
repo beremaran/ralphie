@@ -76,6 +76,8 @@ import {
 } from "./run/adapters/layout.ts";
 import { acquireRunLock } from "./run/app/lock.ts";
 import { makeFileRunLockStore } from "./run/adapters/lock.ts";
+import { settleUnfinishedRuns, type UnfinishedRun } from "./run/app/startup.ts";
+import type { RunState } from "./run/state.ts";
 import { systemClock } from "./run/adapters/env.ts";
 import { makeFileRunHistory } from "./run/adapters/run-history.ts";
 import { pruneFinishedRuns } from "./run/app/history.ts";
@@ -88,6 +90,7 @@ const cliOptions = {
     host: { type: "string" },
     set: { type: "string", multiple: true },
     output: { type: "string" },
+    resume: { type: "boolean" },
     help: { type: "boolean", short: "h" },
     version: { type: "boolean", short: "v" },
 } as const;
@@ -207,6 +210,7 @@ const parseCliOptions = (
         ...(configDirectory === undefined ? {} : { configDirectory }),
         overrides: asStrings(values, "set"),
         json: outputValue === "json",
+        resume: asBoolean(values, "resume"),
     };
 };
 
@@ -251,6 +255,8 @@ const assertServerFlags = (
     command: string,
     values: Record<string, unknown>,
 ): void => {
+    if (command !== "drain" && values.resume !== undefined)
+        throw new Error("--resume is only available on ralphie drain.");
     if (command === "run") {
         if (values.output !== undefined || values.set !== undefined)
             throw new Error("ralphie run does not accept --output or --set.");
@@ -796,6 +802,61 @@ const runInitCommand = async (
     );
 };
 
+/**
+ * Settles the repository's unfinished runs while this process holds the lock,
+ * ending any that cannot resume, with a notice for each.
+ */
+const settleStartupRuns = (
+    config: ResolvedRalphieConfig,
+    input: RunCommandInput,
+    output: CommandOutput,
+): Promise<UnfinishedRun> =>
+    settleUnfinishedRuns({
+        history: makeFileRunHistory(runsRootFor(input)),
+        repository: config.repo,
+        at: systemClock.now().toISOString(),
+        notify: (message) => output.stderr(`${message}\n`),
+    });
+
+/**
+ * The interrupted run this drain continues, when `--resume` was asked for.
+ * Without the flag an interrupted run blocks the drain; with it and no run
+ * to resume, the drain fails.
+ */
+const resumableRunFor = (
+    config: ResolvedRalphieConfig,
+    options: RalphieCliOptions,
+    unfinished: UnfinishedRun,
+): RunState | undefined => {
+    if (unfinished.kind === "none") {
+        if (options.resume === true) {
+            throw new RalphieError({
+                message: `No interrupted run to resume for ${config.repo}.`,
+            });
+        }
+        return undefined;
+    }
+    if (options.resume === true) return unfinished.state;
+    throw new RalphieError({
+        message: `Run ${unfinished.state.runId} for ${config.repo} was interrupted. Resume it with: ralphie drain ${config.repo} --resume`,
+    });
+};
+
+/** The run this drain starts or continues: a new id, or the interrupted run's own. */
+const startingRunFor = async (
+    config: ResolvedRalphieConfig,
+    input: RunCommandInput,
+    options: RalphieCliOptions,
+    output: CommandOutput,
+): Promise<{
+    readonly runId: string;
+    readonly resume: RunState | undefined;
+}> => {
+    const unfinished = await settleStartupRuns(config, input, output);
+    const resume = resumableRunFor(config, options, unfinished);
+    return { runId: resume?.runId ?? crypto.randomUUID(), resume };
+};
+
 /** Drain the repository's queue once, holding the run-history lock. */
 const runDrainCommand = async (
     factories: Required<CommandFactories>,
@@ -827,11 +888,20 @@ const runDrainCommand = async (
     let commandError: Error | undefined;
 
     try {
-        const runId = crypto.randomUUID();
+        const { runId, resume } = await startingRunFor(
+            config,
+            input,
+            options,
+            output,
+        );
         const layout = prepareRunHistory(config, input, runId);
         runEventLog = eventLogFor(layout);
         if (!config.json) {
-            output.stderr(runStartedLine(runId, layout.runRoot));
+            output.stderr(
+                resume === undefined
+                    ? runStartedLine(runId, layout.runRoot)
+                    : `Resuming interrupted run ${runId}.\n`,
+            );
         }
         coordinator = makeCommandCoordinator(
             config,
@@ -849,7 +919,7 @@ const runDrainCommand = async (
             skills: skillSettingsFor(config),
         });
         const summary = await factories.runWorkflow(
-            workflowOptionsFor(config, input, runId),
+            { ...workflowOptionsFor(config, input, runId), resume },
             {
                 ...runtime,
                 schedulingLimits: liveSchedulingLimits(

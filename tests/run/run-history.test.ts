@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+    mkdir,
+    mkdtemp,
+    readdir,
+    readFile,
+    rm,
+    writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -162,6 +169,149 @@ describe("run history", () => {
             history: makeFileRunHistory(join(tmpdir(), "ralphie-no-history")),
             repository: REPO,
             keep: 1,
+        });
+    });
+});
+describe("interrupted run history (ADR-0009)", () => {
+    const REPO = "acme/api";
+    const writeRaw = async (
+        root: string,
+        runId: string,
+        state: Record<string, unknown>,
+    ): Promise<void> => {
+        const run = join(repositoryRunsDirectory(root, REPO), runId);
+        await mkdir(run, { recursive: true });
+        await writeFile(join(run, "state.json"), JSON.stringify(state));
+    };
+    const stateFor = (runId: string, overrides: Record<string, unknown>) => ({
+        version: RUN_STATE_VERSION,
+        status: "interrupted",
+        runId,
+        repository: REPO,
+        branch: "main",
+        roles: Object.fromEntries(
+            HARNESS_ROLES.map((role) => [role, { harness: "claude" }]),
+        ),
+        queue: { pending: [], completedIssueNumbers: [], processedCount: 0 },
+        outcomes: [],
+        updatedAt: "2026-01-01T00:01:00.000Z",
+        ...overrides,
+    });
+    const withRoot = async (
+        check: (root: string) => Promise<void>,
+    ): Promise<void> => {
+        const root = await mkdtemp(join(tmpdir(), "ralphie-interrupted-"));
+        try {
+            await check(root);
+        } finally {
+            await rm(root, { recursive: true, force: true });
+        }
+    };
+
+    test("an interrupted run is unfinished, is never pruned, and cannot be deleted", async () => {
+        await withRoot(async (root) => {
+            await writeRaw(root, "interrupted", stateFor("interrupted", {}));
+            await writeRaw(
+                root,
+                "done",
+                stateFor("done", { status: "complete" }),
+            );
+            const history = makeFileRunHistory(root);
+            const runs = await history.list(REPO);
+            expect(
+                runs.map((run) => [run.runId, run.status, run.finished]),
+            ).toEqual(
+                expect.arrayContaining([
+                    ["interrupted", "interrupted", false],
+                    ["done", "complete", true],
+                ]),
+            );
+            expect(runs).toHaveLength(2);
+            await pruneFinishedRuns({ history, repository: REPO, keep: 0 });
+            expect(
+                (await readdir(repositoryRunsDirectory(root, REPO))).sort(),
+            ).toEqual(["interrupted"]);
+            await expect(history.delete(REPO, "interrupted")).rejects.toThrow(
+                "interrupted and cannot be deleted",
+            );
+        });
+    });
+
+    test("reads a saved state as readable, or as unreadable when another version saved it", async () => {
+        await withRoot(async (root) => {
+            await writeRaw(root, "current", stateFor("current", {}));
+            await writeRaw(
+                root,
+                "old",
+                stateFor("old", { version: RUN_STATE_VERSION - 1 }),
+            );
+            const history = makeFileRunHistory(root);
+            expect((await history.read(REPO, "current")).kind).toBe("readable");
+            expect(await history.read(REPO, "old")).toMatchObject({
+                kind: "unreadable",
+                version: RUN_STATE_VERSION - 1,
+            });
+            expect((await history.read(REPO, "absent")).kind).toBe("missing");
+        });
+    });
+
+    test("ends an unreadable run with its reason, keeping its version and other fields", async () => {
+        await withRoot(async (root) => {
+            await writeRaw(
+                root,
+                "old",
+                stateFor("old", { version: RUN_STATE_VERSION - 1 }),
+            );
+            const history = makeFileRunHistory(root);
+            await history.end({
+                repository: REPO,
+                runId: "old",
+                reason: "Ended at startup: saved by another state version.",
+                at: "2026-01-02T00:00:00.000Z",
+            });
+            const saved = JSON.parse(
+                await readFile(
+                    join(
+                        repositoryRunsDirectory(root, REPO),
+                        "old",
+                        "state.json",
+                    ),
+                    "utf8",
+                ),
+            );
+            expect(saved).toMatchObject({
+                version: RUN_STATE_VERSION - 1,
+                status: "complete",
+                runOutcome: {
+                    kind: "ended",
+                    reason: "Ended at startup: saved by another state version.",
+                },
+                branch: "main",
+                updatedAt: "2026-01-02T00:00:00.000Z",
+            });
+            const [entry] = await history.list(REPO);
+            expect(entry?.finished).toBe(true);
+        });
+    });
+
+    test("ends a readable interrupted run, which then prunes like any finished run", async () => {
+        await withRoot(async (root) => {
+            await writeRaw(root, "live", stateFor("live", {}));
+            const history = makeFileRunHistory(root);
+            await history.end({
+                repository: REPO,
+                runId: "live",
+                reason: "Ended from the server.",
+                at: "2026-01-02T00:00:00.000Z",
+            });
+            expect(await history.read(REPO, "live")).toMatchObject({
+                kind: "readable",
+                state: { status: "complete", runOutcome: { kind: "ended" } },
+            });
+            await pruneFinishedRuns({ history, repository: REPO, keep: 0 });
+            expect(await readdir(repositoryRunsDirectory(root, REPO))).toEqual(
+                [],
+            );
         });
     });
 });

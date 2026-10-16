@@ -99,11 +99,29 @@ export type RunLockStore = {
 /** One run found in a repository's run history. */
 export type RunHistoryEntry = {
     readonly runId: string;
+    /**
+     * The status saved in the run's state; `unknown` when the file is missing
+     * or is not JSON. Only `complete` counts as finished.
+     */
+    readonly status: "active" | "interrupted" | "complete" | "unknown";
     /** True once the run's state is `complete`; false while active or interrupted. */
     readonly finished: boolean;
     /** Epoch milliseconds of the run's last state update. */
     readonly updatedAt: number;
 };
+
+/**
+ * One run's saved state as this build reads it: usable as it is, or saved by
+ * a different state version or otherwise unreadable (never migrated).
+ */
+export type SavedRunState =
+    | { readonly kind: "readable"; readonly state: RunState }
+    | {
+          readonly kind: "unreadable";
+          readonly version: unknown;
+          readonly message: string;
+      }
+    | { readonly kind: "missing" };
 
 /** Outbound port for one repository's run history, scoped by `owner/repo`. */
 export type RunHistory = {
@@ -113,7 +131,24 @@ export type RunHistory = {
     ) => Promise<ReadonlyArray<RunHistoryEntry>>;
     /** Delete one run; rejects for a run that is active, interrupted or unknown. */
     readonly delete: (repository: string, runId: string) => Promise<void>;
+    /** Read one run's saved state without migrating it. */
+    readonly read: (
+        repository: string,
+        runId: string,
+    ) => Promise<SavedRunState>;
+    /**
+     * Mark an unfinished run ended with `reason`, keeping the rest of its saved
+     * state. Works on states this build cannot parse, which keep their version.
+     */
+    readonly end: (input: {
+        readonly repository: string;
+        readonly runId: string;
+        readonly reason: string;
+        /** ISO timestamp recorded as the run's last update. */
+        readonly at: string;
+    }) => Promise<void>;
 };
+
 /**
  * Where a run is in its controls: `running`, `paused` (not persisted),
  * `stopping` (a graceful stop was accepted; persisted) or `ended` (terminal).
