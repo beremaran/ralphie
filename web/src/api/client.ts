@@ -41,10 +41,12 @@ export const sendApi = async (
     path: string,
     init: RequestInit = {},
 ): Promise<{ readonly response: Response; readonly body: unknown }> => {
-    const response = await fetch(path, {
-        ...init,
-        headers: { Accept: "application/json", ...init.headers },
-    });
+    const headers = new Headers(init.headers);
+    if (!headers.has("Accept")) headers.set("Accept", "application/json");
+    const method = (init.method ?? "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD" && !headers.has("Content-Type"))
+        headers.set("Content-Type", "application/json");
+    const response = await fetch(path, { ...init, headers });
     const body: unknown = await response.json().catch(() => undefined);
     return { response, body };
 };

@@ -670,3 +670,11 @@ export const projectRecords = (
     for (const record of records) run = applyRecord(run, record);
     return run;
 };
+
+/** Prefer a working issue, then an issue with a transcript, when no URL selection exists. */
+export const defaultIssueNumber = (run: RunProjection): number | undefined =>
+    run.issueOrder.find((number) => run.issues[number]?.working) ??
+    run.issueOrder.find(
+        (number) => (run.issues[number]?.sessionIds.length ?? 0) > 0,
+    ) ??
+    run.issueOrder[0];

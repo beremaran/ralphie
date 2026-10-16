@@ -269,7 +269,7 @@ const Block = ({ block }: { block: TranscriptBlock }) => {
 };
 
 const Transcript = ({ session }: { session: SessionView | undefined }) => (
-    <Conversation className="min-h-96 rounded-md border">
+    <Conversation className="min-h-64 flex-1 rounded-md border md:min-h-0">
         <ConversationContent>
             {session === undefined ? (
                 <ConversationEmptyState
@@ -317,7 +317,7 @@ export const TranscriptPane = ({
     return (
         <section
             aria-label={`Issue #${number}`}
-            className="flex min-w-0 flex-col gap-4 p-4"
+            className="flex h-full min-h-0 min-w-0 flex-col gap-3"
         >
             <IssueHeader run={run} issue={issue} />
             <SessionChips

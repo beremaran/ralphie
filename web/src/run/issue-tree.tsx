@@ -21,13 +21,13 @@ const useTree = (): TreeContext => {
 };
 
 const BADGE_CLASS: Partial<Record<IssueView["state"], string>> = {
-    running: "bg-green-100 text-green-900",
-    stalled: "bg-red-100 text-red-900",
-    "hand-off": "bg-yellow-100 text-yellow-900",
-    failed: "bg-red-100 text-red-900",
-    interrupted: "bg-red-100 text-red-900",
-    "awaiting-merge": "bg-blue-100 text-blue-900",
-    completed: "bg-blue-100 text-blue-900",
+    running: "bg-emerald-500/15 text-emerald-300",
+    stalled: "bg-destructive/15 text-destructive",
+    "hand-off": "bg-amber-500/15 text-amber-300",
+    failed: "bg-destructive/15 text-destructive",
+    interrupted: "bg-destructive/15 text-destructive",
+    "awaiting-merge": "bg-sky-500/15 text-sky-300",
+    completed: "bg-sky-500/15 text-sky-300",
 };
 
 /** The state, or for a hand-off the triage label and reason it was handed off with. */
@@ -42,7 +42,7 @@ const StateBadge = ({ issue }: { issue: IssueView }) => {
     return (
         <Badge
             className={
-                BADGE_CLASS[issue.state] ?? "bg-neutral-100 text-neutral-800"
+                BADGE_CLASS[issue.state] ?? "bg-muted text-muted-foreground"
             }
             title={handOff?.summary || issue.outcome}
         >
@@ -57,15 +57,15 @@ const BlockerChip = ({ issue }: { issue: number }) => {
     const label = `also blocked by #${issue}`;
     if (onSelectIssue === undefined)
         return (
-            <Badge variant="outline" className="text-neutral-600">
+            <Badge variant="outline" className="text-muted-foreground">
                 {label}
             </Badge>
         );
     return (
-        <Badge asChild variant="outline" className="text-neutral-600">
+        <Badge asChild variant="outline" className="text-muted-foreground">
             <button
                 type="button"
-                className="hover:bg-neutral-100"
+                className="hover:bg-accent"
                 onClick={() => {
                     onSelectIssue(issue);
                     rows.get(issue)?.focus();
@@ -130,7 +130,7 @@ const IssueRow = ({ node }: { node: BlockerNode }) => {
             aria-expanded={node.children.length > 0 ? true : undefined}
         >
             <div
-                className={`flex flex-wrap items-center gap-2 rounded px-2 py-1 ${selected ? "bg-neutral-100" : ""}`}
+                className={`flex flex-wrap items-center gap-2 rounded px-2 py-1 ${selected ? "bg-accent" : ""}`}
             >
                 <RowTarget issue={issue} />
                 {node.alsoBlockedBy.map((blocker) => (
@@ -176,7 +176,7 @@ export const IssueTree = ({
             }}
         >
             {nodes.length === 0 ? (
-                <p className="text-neutral-500">No issues yet.</p>
+                <p className="text-muted-foreground">No issues yet.</p>
             ) : (
                 <ul
                     role="tree"

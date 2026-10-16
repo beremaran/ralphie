@@ -1,3 +1,4 @@
+import { Button } from "../components/ui/button.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
     type QueuePreviewIssue,
@@ -12,12 +13,12 @@ const blockedBy = (issue: QueuePreviewIssue): string =>
         : `blocked by ${issue.blockers.map(({ number }) => `#${number}`).join(", ")}`;
 
 const QueueRow = ({ issue }: { issue: QueuePreviewIssue }) => (
-    <li className="flex flex-wrap items-center gap-2">
-        <a className="hover:underline" href={issue.url}>
+    <li className="flex items-start gap-3 border-b px-3 py-2 last:border-0">
+        <a className="min-w-0 flex-1 hover:underline" href={issue.url}>
             {`#${issue.number} ${issue.title}`}
         </a>
         <span
-            className={`rounded px-1.5 text-xs ${issue.status === "eligible" ? "bg-green-100 text-green-900" : "bg-neutral-100 text-neutral-700"}`}
+            className={`shrink-0 rounded px-1.5 text-xs ${issue.status === "eligible" ? "bg-emerald-500/15 text-emerald-300" : "bg-muted text-muted-foreground"}`}
         >
             {issue.status === "eligible" ? "eligible" : blockedBy(issue)}
         </span>
@@ -28,24 +29,33 @@ const QueuePreview = ({ repository }: { repository: string }) => {
     const queue = useQuery(queuePreviewQuery(repository));
     if (queue.isError)
         return (
-            <p role="alert" className="text-red-700">
+            <p role="alert" className="text-destructive">
                 {`Could not preview the queue: ${queue.error.message}`}
             </p>
         );
     if (queue.data === undefined)
-        return <p className="text-neutral-500">Reading the queue...</p>;
+        return <p className="text-muted-foreground">Reading the queue...</p>;
     if (queue.data.length === 0)
         return (
-            <p className="text-neutral-500">
+            <p className="text-muted-foreground">
                 No open issue matches the intake filters.
             </p>
         );
     return (
-        <ol aria-label="Queue preview" className="flex flex-col gap-1">
-            {queue.data.map((issue) => (
-                <QueueRow key={issue.number} issue={issue} />
-            ))}
-        </ol>
+        <div className="overflow-hidden rounded-md border">
+            <div className="flex justify-between border-b bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                <span>Queue preview</span>
+                <span>{`${queue.data.length} issues · ${queue.data.filter((issue) => issue.status === "eligible").length} eligible`}</span>
+            </div>
+            <ol
+                aria-label="Queue preview"
+                className="max-h-[55dvh] overflow-y-auto"
+            >
+                {queue.data.map((issue) => (
+                    <QueueRow key={issue.number} issue={issue} />
+                ))}
+            </ol>
+        </div>
     );
 };
 
@@ -66,27 +76,27 @@ export const StartPanel = ({ repository }: { readonly repository: string }) => {
     return (
         <section
             aria-label="Start a run"
-            className="flex max-w-3xl flex-col gap-4 p-8"
+            className="m-6 flex max-w-3xl flex-col gap-4 rounded-lg border bg-card p-5"
         >
-            <div className="flex items-center justify-between gap-4">
-                <h2 className="text-lg font-semibold">
+            <div>
+                <h2 className="font-semibold">
                     No run is active for this repository.
                 </h2>
-                <button
-                    type="button"
-                    className="rounded bg-primary px-4 py-1.5 text-primary-foreground disabled:opacity-50"
-                    disabled={start.isPending}
-                    onClick={() => start.mutate()}
-                >
-                    Start
-                </button>
             </div>
             {start.isError && (
-                <p role="alert" className="text-red-700">
+                <p role="alert" className="text-destructive">
                     {start.error.message}
                 </p>
             )}
             <QueuePreview repository={repository} />
+            <div>
+                <Button
+                    disabled={start.isPending}
+                    onClick={() => start.mutate()}
+                >
+                    {start.isPending ? "Starting…" : "Start"}
+                </Button>
+            </div>
         </section>
     );
 };

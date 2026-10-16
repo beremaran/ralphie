@@ -11,6 +11,7 @@ test("the build ships a browser entry with available JavaScript and theme assets
     expect(assets.some((asset) => asset.endsWith(".js"))).toBe(true);
     expect(assets.some((asset) => asset.endsWith(".css"))).toBe(true);
     for (const asset of assets) {
+        expect(asset.startsWith("/")).toBe(true);
         expect(
             await Bun.file(
                 `${root}dist/ui/${asset.replace(/^\//, "")}`,
