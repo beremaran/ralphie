@@ -168,6 +168,8 @@ export type SessionRequest = {
     readonly env?: Readonly<Record<string, string | undefined>>;
     readonly model?: string;
     readonly effort?: string;
+    /** Skills to inject for this session; the composition root's directory when omitted. */
+    readonly skillsDirectory?: string;
     /** Spend cap in US dollars, applied only where the harness has one. */
     readonly maxBudgetUsd?: number;
     /** Human-readable label carried on every event of the session. */

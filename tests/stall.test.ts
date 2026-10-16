@@ -348,3 +348,89 @@ describe("stall lines on default output", () => {
         expect(lines).toEqual(["stall started for #42: transient fault\n"]);
     });
 });
+describe("settings stalls (ADR-0010)", () => {
+    test("a config stall holds the run until the settings are valid again", async () => {
+        const events: ProgressUpdate[] = [];
+        const { clock } = recordingClock(noon);
+        const tracker = makeStallTracker({
+            clock,
+            control: makeRunControl(),
+            progress: makeTestProgressRecorder(events),
+        });
+        await tracker.beginSettingsStall("Invalid configuration: approval");
+        await tracker.beginSettingsStall("Invalid configuration: approval");
+        expect(tracker.isStalled()).toBe(true);
+        let released = false;
+        void tracker.waitWhileStalled().then(() => {
+            released = true;
+        });
+        await settleTurns();
+        expect(released).toBe(false);
+        await tracker.endSettingsStall();
+        await settleTurns();
+        expect(released).toBe(true);
+        expect(tracker.isStalled()).toBe(false);
+        expect(events.map((event) => [event.stage, event.status])).toEqual([
+            ["stall", "started"],
+            ["stall", "succeeded"],
+        ]);
+        expect(events.map((event) => event.details)).toEqual([
+            expect.objectContaining({ fault: "config" }),
+            expect.objectContaining({ fault: "config" }),
+        ]);
+    });
+
+    test("a model-faulted step takes its request from the current settings and restarts fresh, not by resuming", async () => {
+        const { clock } = recordingClock(noon);
+        const fake = makeFakeHarness({
+            roles: {
+                implementer: [
+                    {
+                        failure: {
+                            kind: "model",
+                            message: "Unknown model x",
+                            harnessSessionID: "session-1",
+                        },
+                    },
+                    { text: "done" },
+                ],
+            },
+        });
+        const tracker = makeStallTracker({
+            clock,
+            control: makeRunControl(),
+            progress: makeTestProgressRecorder([]),
+            assignmentChanged: async () => {},
+            currentRequest: async (current) => ({
+                ...current,
+                model: "claude-next",
+            }),
+        });
+        const outcome = await tracker.guard(fake.service).run(request);
+        expect(outcome.ok).toBe(true);
+        expect(fake.requests).toHaveLength(2);
+        expect(fake.requests[1]).toMatchObject({ model: "claude-next" });
+        expect(fake.requests[1]?.resumeSessionID).toBeUndefined();
+        expect(fake.requests[1]?.prompt).toBe(request.prompt);
+    });
+
+    test("Stop while a frozen step waits for valid settings cuts it interrupted", async () => {
+        const { clock } = recordingClock(noon);
+        const fake = makeFakeHarness({
+            roles: { implementer: [{ failure: model }] },
+        });
+        const tracker = makeStallTracker({
+            clock,
+            control: makeRunControl(),
+            progress: makeTestProgressRecorder([]),
+            assignmentChanged: async () => {},
+            currentRequest: async () => undefined,
+        });
+        const outcome = await tracker.guard(fake.service).run(request);
+        expect(outcome.ok).toBe(false);
+        expect(outcome.ok ? undefined : outcome.failure.kind).toBe("aborted");
+        expect(tracker.wasCutByStop(42)).toBe(true);
+        expect(tracker.isStalled()).toBe(false);
+        expect(fake.requests).toHaveLength(1);
+    });
+});

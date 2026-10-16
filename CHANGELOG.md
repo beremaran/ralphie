@@ -39,14 +39,25 @@ All notable changes to Ralphie are documented here. The project follows
   recorded only while one issue is in flight, and every in-flight issue is
   saved as pending.
 
+- Settings are read again at each issue start (ADR-0010). Run-scoped keys
+  (`workspace`, `branch`, `intake`, `triage`, `labels`) stay fixed for the run.
+  Issue-scoped keys (`approval`, `harnesses`, `roles`, `limits`, `skills`,
+  `verify`, `merge`) are fixed when each issue starts, for every attempt and
+  review round. A frozen issue takes the current values when it resumes.
+  `--set` applies again on every re-read. Invalid settings stall the run with a
+  `config` fault and clear on the next valid change; startup checks cover only
+  the harness assignments a run has not checked yet. The event log records the
+  keys that changed between one issue's start and the next.
+
 ### Changed
 
 - `drain` no longer exits with status `75` for a limit, outage or expired
   login. Those faults stall the run until they clear, and the process waits.
   Exit status `75` is removed; `1` is a failure and `130` an interruption.
-- Run state version is `17`: it records each run's `runOutcome` and
-  `stopRequested`, and an issue can end `interrupted`. Version `16` state is
-  not migrated.
+- Run state version is `18`: it records each run's `runOutcome` and
+  `stopRequested`, an issue can end `interrupted`, and `issueSettings` holds
+  the issue-scoped settings every started issue ran with. Version `17` and
+  earlier state is not migrated.
 - Serve tracked repositories, read-only queue previews and raw config documents
   through the guarded local API. Config saves require a matching ETag, validate
   inherited settings, preserve comments and permissions, keep one rolling backup,

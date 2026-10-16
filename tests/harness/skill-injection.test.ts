@@ -308,3 +308,60 @@ describe("skillInvocation", () => {
         expect(skillInvocation("opencode", "tdd")).toContain("tdd");
     });
 });
+describe("skill source per request", () => {
+    test("a request's skillsDirectory replaces the one the preparation was built with", async () => {
+        const issueSkills = join(root, "issue-skills");
+        await mkdir(join(issueSkills, "issue-only"), { recursive: true });
+        await writeFile(
+            join(issueSkills, "issue-only", "SKILL.md"),
+            "issue skill",
+        );
+        const seen: Record<string, string | undefined> = {};
+        const scripted = makeScriptedAdapter({
+            name: "claude",
+            nativeSchema: true,
+            turns: [
+                { outcome: { ok: true, harnessSessionID: "s", text: "ok" } },
+            ],
+        });
+        const adapter = {
+            ...scripted.adapter,
+            runTurn: async (
+                turn: Parameters<typeof scripted.adapter.runTurn>[0],
+            ) => {
+                seen.issueOnly = await readFile(
+                    join(checkout, ".claude/skills/issue-only/SKILL.md"),
+                    "utf8",
+                ).catch(() => undefined);
+                seen.tdd = await readFile(
+                    join(checkout, ".claude/skills/tdd/SKILL.md"),
+                    "utf8",
+                ).catch(() => undefined);
+                return await scripted.adapter.runTurn(turn);
+            },
+        };
+        const service = makeHarnessService({
+            adapters: { claude: adapter },
+            listener: () => {},
+            ids: { next: () => "id" },
+            preparation: makeSessionPreparation({
+                fileSystem: nodeSkillFileSystem,
+                skillsDirectory: skills,
+                labels: LABELS,
+            }),
+        });
+        const outcome = await service.run({
+            role: "implementer",
+            issue: 1,
+            harness: "claude",
+            prompt: "go",
+            directory: checkout,
+            access: "safe",
+            timeoutMs: 1000,
+            skillsDirectory: issueSkills,
+        });
+        expect(outcome.ok).toBe(true);
+        expect(seen.issueOnly).toBe("issue skill");
+        expect(seen.tdd).toBeUndefined();
+    });
+});
