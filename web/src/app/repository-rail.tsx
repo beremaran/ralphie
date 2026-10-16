@@ -83,6 +83,9 @@ export const RepositoryRail = ({
         <Link className="rounded px-2 py-1.5 hover:bg-accent" to="/repos/new">
             + Add repository
         </Link>
+        <Link className="rounded px-2 py-1.5 hover:bg-accent" to="/reports">
+            Reports &amp; fixes
+        </Link>
         <Link
             className="mt-auto rounded px-2 py-1.5 hover:bg-accent"
             to="/settings"

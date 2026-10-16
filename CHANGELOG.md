@@ -3,6 +3,17 @@
 All notable changes to Ralphie are documented here. The project follows
 [Semantic Versioning](https://semver.org/) and the Keep a Changelog structure.
 
+## [Unreleased]
+
+### Added
+
+- Report a problem from a live run or History: preview a redacted diagnostic
+  bundle, then create an issue or start a background repair using Claude Code,
+  Codex or OpenCode. Ralphie fetches its own source, creates a fork when needed,
+  checks and reviews the repair, and returns a PR link in Reports & fixes.
+  Reports persist independently of run history; interrupted repair jobs retain
+  their evidence and issue links without automatically restarting model usage.
+
 ## [1.0.0]
 
 ### Added
