@@ -56,10 +56,15 @@ export const makeRunLayout = (
     runsDirectory: string,
 ): RunLayout => {
     const workspaceRoot = resolveWorkspacePath(workspace);
+    const runWorkspace = join(workspaceRoot, safeRunId(runId));
     const runRoot = join(runsDirectory, safeRunId(runId));
     const issueRoot = join(runRoot, "issues");
     return {
         workspaceRoot,
+        runWorkspace,
+        clonePath: join(runWorkspace, "clone"),
+        issueWorktreePath: (issueNumber) =>
+            join(runWorkspace, "issues", String(issueNumber)),
         runsDirectory,
         runRoot,
         statePath: join(runRoot, "state.json"),

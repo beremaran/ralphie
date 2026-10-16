@@ -258,6 +258,35 @@ const prepareRepositoryState = async (
 export const makeGitRepositoryService = (
     runner: CommandRunnerService,
 ): GitRepositoryService => ({
+    createWorktree: async (clonePath, path, base) => {
+        await mkdir(dirname(path), { recursive: true });
+        await requireGit(
+            runner,
+            clonePath,
+            ["fetch", "--prune", "origin"],
+            "Failed to refresh the issue base.",
+        );
+        await requireGit(
+            runner,
+            clonePath,
+            [
+                "worktree",
+                "add",
+                "--detach",
+                path,
+                `refs/remotes/origin/${base}`,
+            ],
+            "Failed to create the issue worktree.",
+        );
+    },
+    removeWorktree: async (clonePath, path) => {
+        await requireGit(
+            runner,
+            clonePath,
+            ["worktree", "remove", "--force", path],
+            "Failed to remove the issue worktree.",
+        );
+    },
     verifyInstalled: async () => {
         await requireSuccess(
             runner,

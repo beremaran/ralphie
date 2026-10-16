@@ -631,7 +631,10 @@ export const workflow = async (
         issueExecutor: normalIssueExecutor,
         harness,
     } = runtime;
-    const config = makeWorkflowConfiguration(options, layout.statePath);
+    const config = makeWorkflowConfiguration(
+        { ...options, workspace: layout.runWorkspace },
+        layout.statePath,
+    );
     const {
         repo,
         requestedBranch,
@@ -699,7 +702,7 @@ export const workflow = async (
                         repo,
                         requestedBranch,
                         workspace,
-                        undefined,
+                        layout.clonePath,
                         signal,
                     ),
                 (result) => `Repository ready: ${result.path}.`,
@@ -883,7 +886,7 @@ export const workflow = async (
         ): IssueExecutionContext => ({
             issue,
             repository: repo,
-            repositoryPath: prepared.path,
+            repositoryPath: layout.issueWorktreePath(issue.number),
             targetBranch: branch,
             workspace,
             runId: actualRunId,
@@ -1237,6 +1240,17 @@ export const workflow = async (
             await persistState(RunStateStatus.Active);
         };
 
+        const removeFinishedWorktree = async (
+            issueNumber: number,
+            outcome: IssueExecutionOutcome,
+        ): Promise<void> => {
+            if (outcome.kind === IssueExecutionOutcomeKind.Deferred) return;
+            await repository.removeWorktree(
+                prepared.path,
+                layout.issueWorktreePath(issueNumber),
+            );
+        };
+
         const processNextIssue = async (): Promise<boolean> => {
             checkCancellation(signal);
             const queuedIssue = queue.next();
@@ -1258,9 +1272,15 @@ export const workflow = async (
                 await persistState(RunStateStatus.Active);
                 return true;
             }
+            await repository.createWorktree(
+                prepared.path,
+                layout.issueWorktreePath(issue.number),
+                branch,
+            );
             const issueContext = await prepareIssue(issue);
             const outcome = await executeIssue(issueContext);
             await finalizeIssue(issueContext, outcome);
+            await removeFinishedWorktree(issue.number, outcome);
             await reconsiderBlockedIssues();
             return true;
         };
