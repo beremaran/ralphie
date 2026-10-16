@@ -32,3 +32,27 @@ export type ConfigDocumentWriter = {
     /** Create the directory (and its parents) when it does not exist. */
     readonly ensureDirectory: (path: string) => Promise<void>;
 };
+/** Raw editor document. Hashes identify the exact bytes, including comments. */
+export type EditableConfigDocument = {
+    readonly text: string;
+    readonly hash: string;
+};
+export type ConfigSaveResult =
+    | { readonly kind: "saved"; readonly document: EditableConfigDocument }
+    | { readonly kind: "conflict" };
+
+/** Logical names only: `config` or `repos/<owner>/<repo>`, never disk paths. */
+export type ConfigDocumentStore = {
+    readonly read: (
+        file: string,
+    ) => Promise<EditableConfigDocument | undefined>;
+    readonly listRepositories: () => Promise<ReadonlyArray<string>>;
+    readonly parse: (text: string) => unknown;
+    readonly create: (file: string, text: string) => Promise<boolean>;
+    readonly save: (
+        file: string,
+        text: string,
+        expectedHash: string,
+    ) => Promise<ConfigSaveResult>;
+    readonly remove: (file: string) => Promise<void>;
+};

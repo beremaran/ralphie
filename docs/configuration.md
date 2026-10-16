@@ -57,6 +57,31 @@ under `schema/` and generated from the file schemas. Ralphie rewrites a
 Ralphie modeline from another version to the running one and never touches a
 modeline that points elsewhere.
 
+### Saving through the local server
+
+The config API edits the raw text of `config.yaml` and each repository file.
+It validates the file's own schema and the effective settings after layering.
+Global edits are checked against every tracked repository, including label
+clashes introduced by an override. Repository names that collide ignoring
+case are errors on both files. Invalid documents remain readable for repair.
+
+Saves are allowed while runs are active. Validation and save responses list
+each changed key's scope according to ADR-0010:
+
+| Scope in the response | Keys | Applies |
+| --- | --- | --- |
+| `next-run` | `workspace`, `branch`, `intake.*`, `triage.*`, `labels.*` | Next run |
+| `next-issue` | `approval`, `harnesses.*`, `roles.*`, `limits.*`, `skills.*`, `verify`, `merge` | Next issue started |
+| `now` | `maxIssuesInFlight`, `concurrency`, `history.*` | Next use |
+
+An issue already in flight keeps the settings it started with. Saving does
+not itself start, pause or restart a run. The server preserves raw comments
+and formatting; on save it updates an existing Ralphie modeline to the
+running version, leaves a missing modeline alone, and preserves a modeline
+pointing elsewhere. Tracking a repository creates only its current modeline.
+See [Operations and recovery](operations-and-recovery.md#config-documents-and-conflicts)
+for hashes, backups and conflicts.
+
 ### Validation
 
 Each file is validated against its own strict schema, and an error names the
