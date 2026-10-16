@@ -9,7 +9,10 @@ import { makeGitDeliveryBranchService } from "./git/adapters/delivery-branch.ts"
 import { CommandRunnerLive } from "./process/adapters/command-runner.ts";
 import { type CommandRunnerService } from "./process/ports.ts";
 import { makeGitIssueCheckpointService } from "./git/adapters/issue-checkpoint.ts";
-import { type GitIssueCheckpointService } from "./git/ports.ts";
+import {
+    type GitDeliveryBranchService,
+    type GitIssueCheckpointService,
+} from "./git/ports.ts";
 import { makeGitIssueOperationsService } from "./git/adapters/issue-operations.ts";
 import { type GitIssueOperationsService } from "./git/ports.ts";
 import { makeGitIssuePreparationService } from "./issues/app/issue-preparation.ts";
@@ -112,6 +115,7 @@ export type RalphieRuntime = {
     /** Posts Agent Briefs and already-implemented comments for AFK triage. */
     readonly githubTriage: GitHubTriageService;
     readonly githubPullRequests?: GitHubDeliveryLookupService;
+    readonly gitDeliveryBranches?: GitDeliveryBranchService;
     /** The read-only AFK triager. */
     readonly triage: TriageService;
     readonly gitRepository: GitRepositoryService;
@@ -248,6 +252,7 @@ export const makeLiveRuntime = ({
     const githubPullRequests = makeGitHubPullRequestService(
         githubConnection.session,
     );
+    const gitDeliveryBranches = makeGitDeliveryBranchService(commandRunner);
     const implementationExecutor = makeImplementationExecutorService(
         actualGitIssuePreparation,
         gitIssueOperations,
@@ -259,7 +264,7 @@ export const makeLiveRuntime = ({
         handOffRouter,
         nodeReviewEvidenceFiles,
         githubPullRequests,
-        makeGitDeliveryBranchService(commandRunner),
+        gitDeliveryBranches,
         {
             github: makeGitHubMergeService(githubConnection.session),
             baseMerge: makeGitBaseMergeService(commandRunner),
@@ -282,6 +287,7 @@ export const makeLiveRuntime = ({
         githubHandOff,
         githubTriage,
         githubPullRequests,
+        gitDeliveryBranches,
         triage,
         gitRepository,
         gitRepositoryInvariant,
