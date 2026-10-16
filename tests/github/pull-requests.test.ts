@@ -3,11 +3,15 @@ import type { Octokit } from "octokit";
 import { makeGitHubPullRequestService } from "../../src/github/adapters/pull-requests.ts";
 import { withDisclaimer } from "../../src/issues/domain/hand-off.ts";
 
-const harness = (draft = false) => {
+const harness = (draft = false, previous: ReadonlyArray<unknown> = []) => {
     const calls: Array<{ operation: string; input: unknown }> = [];
     const client = {
         rest: {
             pulls: {
+                list: async (input: unknown) => {
+                    calls.push({ operation: "list", input });
+                    return { data: previous };
+                },
                 create: async (input: unknown) => {
                     calls.push({ operation: "create", input });
                     return {
@@ -126,4 +130,32 @@ test("marks ready and confirms the draft state by reading the PR", async () => {
     await expect(harness(true).service.ready("owner/repo", pr)).rejects.toThrow(
         "still a draft",
     );
+});
+test("finds a delivery pull request by exact owner branch and re-reads its merge state", async () => {
+    const { service, calls } = harness(false, [
+        {
+            number: 12,
+            html_url: pr.url,
+            node_id: "PR_12",
+            state: "closed",
+            merged_at: "2026-10-01",
+            draft: false,
+            head: { sha: "abc" },
+        },
+    ]);
+    expect(
+        await service.lookupByBranch("owner/repo", "ralphie/issue-42"),
+    ).toEqual({ ...pr, state: "merged", draft: false, headSha: "abc" });
+    expect(calls[0]).toEqual({
+        operation: "list",
+        input: {
+            owner: "owner",
+            repo: "repo",
+            head: "owner:ralphie/issue-42",
+            state: "all",
+            sort: "created",
+            direction: "desc",
+            per_page: 1,
+        },
+    });
 });

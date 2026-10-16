@@ -2453,6 +2453,34 @@ describe("workflow AFK triage", () => {
         });
     });
 
+    test("human merge policy leaves an already implemented triage issue open", async () => {
+        const calls: string[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const summary = await workflow(
+            { ...baseOptions, merge: "human", triage: triageOptions },
+            testRuntime(calls, [], {
+                issueLists: [[], [candidate(50, [])]],
+                triageService: scriptedTriage({
+                    50: {
+                        kind: "already-implemented",
+                        summary: "Already present.",
+                        evidence: ["src/thing.ts"],
+                    },
+                }),
+                handOffService: {
+                    handOff: async (_repo, _issue, input) => {
+                        handOffs.push(input);
+                        return { comment: "created" };
+                    },
+                },
+            }),
+        );
+        expect(calls).not.toContain("closeIssue:50");
+        expect(summary.counts[IssueExecutionOutcomeKind.HandOff]).toBe(1);
+        expect(handOffs[0]?.body).toContain("already_resolved");
+        expect(handOffs[0]?.body).toContain("src/thing.ts");
+    });
+
     test("an invalid triage model stops before promoting or executing issues", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
@@ -2544,4 +2572,145 @@ describe("workflow AFK triage", () => {
                 ?.outcome,
         ).toMatchObject({ kind: "failed" });
     });
+});
+
+describe("existing pull request delivery", () => {
+    test("a ready pull request is awaiting merge without running a session or closing its issue", async () => {
+        const calls: string[] = [];
+        const runtime = testRuntime(calls, []);
+        const summary = await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: {
+                lookupByBranch: async () => ({
+                    number: 12,
+                    url: "https://github.com/owner/repo/pull/12",
+                    nodeId: "PR12",
+                    state: "open",
+                    draft: false,
+                    headSha: "abc",
+                }),
+            },
+        });
+        expect(summary.counts[IssueExecutionOutcomeKind.AwaitingMerge]).toBe(1);
+        expect(
+            calls.some(
+                (call) =>
+                    call.startsWith("executeIssue:") ||
+                    call.startsWith("closeIssue:"),
+            ),
+        ).toBe(false);
+    });
+});
+
+for (const previous of ["merged", "closed", "draft"] as const) {
+    test(`an earlier ${previous} pull request is reconciled without reimplementation`, async () => {
+        const calls: string[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created" };
+                },
+            },
+        });
+        const summary = await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: {
+                lookupByBranch: async () => ({
+                    number: 12,
+                    url: "https://github.com/owner/repo/pull/12",
+                    nodeId: "PR12",
+                    state: previous === "draft" ? "open" : previous,
+                    draft: previous === "draft",
+                    headSha: "abc",
+                }),
+            },
+        });
+        expect(calls.some((call) => call.startsWith("executeIssue:"))).toBe(
+            false,
+        );
+        if (previous === "merged") {
+            expect(calls).toContain("closeIssue:42");
+            expect(summary.counts.completed).toBe(1);
+        } else {
+            expect(calls).not.toContain("closeIssue:42");
+            expect(handOffs[0]?.label).toBe("ready-for-human");
+            expect(handOffs[0]?.body).toContain(
+                "https://github.com/owner/repo/pull/12",
+            );
+        }
+    });
+}
+
+test("human merge policy hands verified no-change resolution to a human with its evidence", async () => {
+    const calls: string[] = [];
+    const handOffs: GitHubHandOffInput[] = [];
+    const summary = await workflow(
+        { ...baseOptions, merge: "human" },
+        testRuntime(calls, [], {
+            outcomes: [
+                {
+                    kind: IssueExecutionOutcomeKind.Completed,
+                    completion: "already-resolved",
+                    resolutionSummary: "Already supported.",
+                    evidence: ["src/options.ts supports this flag."],
+                },
+            ],
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created" };
+                },
+            },
+        }),
+    );
+    expect(calls).not.toContain("closeIssue:42");
+    expect(summary.counts[IssueExecutionOutcomeKind.HandOff]).toBe(1);
+    expect(handOffs[0]?.body).toContain("already_resolved");
+    expect(handOffs[0]?.body).toContain("src/options.ts supports this flag.");
+});
+
+test("a hand-off after opening a pull request links it instead of local patch diagnostics", async () => {
+    const calls: string[] = [];
+    const handOffs: GitHubHandOffInput[] = [];
+    let reads = 0;
+    const runtime = testRuntime(calls, [], {
+        outcomes: [
+            {
+                kind: IssueExecutionOutcomeKind.HandOff,
+                reason: HandOffReason.ImplementationExhausted,
+                summary: "Review budget exhausted.",
+                evidence: ["A review requested changes."],
+                questions: ["Finish the pull request."],
+                diagnosticsPath: "/tmp/patch",
+            },
+        ],
+        handOffService: {
+            handOff: async (_repo, _issue, input) => {
+                handOffs.push(input);
+                return { comment: "created" };
+            },
+        },
+    });
+    await workflow(baseOptions, {
+        ...runtime,
+        githubPullRequests: {
+            lookupByBranch: async () =>
+                ++reads === 1
+                    ? undefined
+                    : {
+                          number: 12,
+                          url: "https://github.com/owner/repo/pull/12",
+                          nodeId: "PR12",
+                          state: "open",
+                          draft: true,
+                          headSha: "abc",
+                      },
+        },
+    });
+    expect(handOffs[0]?.body).toContain(
+        "https://github.com/owner/repo/pull/12",
+    );
+    expect(handOffs[0]?.body).not.toContain("/tmp/patch");
 });

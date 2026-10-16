@@ -1,3 +1,4 @@
+import type { GitHubDeliveryLookupService } from "./github/ports.ts";
 import { makeGitHubPullRequestService } from "./github/adapters/pull-requests.ts";
 import { makeGitDeliveryBranchService } from "./git/adapters/delivery-branch.ts";
 import { CommandRunnerLive } from "./process/adapters/command-runner.ts";
@@ -97,6 +98,7 @@ export type RalphieRuntime = {
     readonly githubHandOff: GitHubHandOffService;
     /** Posts Agent Briefs and already-implemented comments for AFK triage. */
     readonly githubTriage: GitHubTriageService;
+    readonly githubPullRequests?: GitHubDeliveryLookupService;
     /** The read-only AFK triager. */
     readonly triage: TriageService;
     readonly gitRepository: GitRepositoryService;
@@ -228,6 +230,9 @@ export const makeLiveRuntime = ({
     const handOffRouter = makeHandOffRouterService(issueRecovery);
     const issueVerification = makeIssueVerificationService(commandRunner);
     const resolutionVerification = makeResolutionVerificationService(progress);
+    const githubPullRequests = makeGitHubPullRequestService(
+        githubConnection.session,
+    );
     const implementationExecutor = makeImplementationExecutorService(
         actualGitIssuePreparation,
         gitIssueOperations,
@@ -238,7 +243,7 @@ export const makeLiveRuntime = ({
         resolutionVerification,
         handOffRouter,
         nodeReviewEvidenceFiles,
-        makeGitHubPullRequestService(githubConnection.session),
+        githubPullRequests,
         makeGitDeliveryBranchService(commandRunner),
     );
     const triage = makeTriageService({ progress, resolutionVerification });
@@ -256,6 +261,7 @@ export const makeLiveRuntime = ({
         githubIssueRelationships,
         githubHandOff,
         githubTriage,
+        githubPullRequests,
         triage,
         gitRepository,
         gitRepositoryInvariant,

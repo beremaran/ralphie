@@ -1,3 +1,4 @@
+import { HandOffReason } from "../issues/domain/decisions.ts";
 import { sessionFailureKind } from "../agent/sessions.ts";
 import type { GitHubIssue, IssueFilters } from "../github/domain.ts";
 import type {
@@ -105,6 +106,20 @@ const closeAlreadyImplemented = async (
         issue.number,
         renderAlreadyImplementedComment(result),
     );
+    if (dependencies.contextFor(issue).merge === "human") {
+        const outcome = handOffOutcome({
+            kind: "hand-off",
+            reason: HandOffReason.AlreadyResolved,
+            summary: result.summary,
+            evidence: result.evidence,
+            questions: [
+                "Review the evidence and close the issue if it is resolved.",
+            ],
+        });
+        await dependencies.handOff(issue, outcome);
+        dependencies.record(issue.number, outcome);
+        return;
+    }
     await githubIssueMutations.close(repo, issue.number, "completed");
     await progress.emit({
         issue: { number: issue.number, title: issue.title },
