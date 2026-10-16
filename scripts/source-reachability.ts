@@ -100,8 +100,11 @@ const resolveRelativeSource = (
     const raw = specifier.startsWith("@/")
         ? resolve(root, "web/src", specifier.slice(2))
         : resolve(dirname(from), specifier);
+    // TypeScript ESM convention: `./x.js` names the `x.ts` source beside it.
+    const source = raw.replace(/\.js$/, ".ts");
     const candidates = [
         raw,
+        source,
         `${raw}.ts`,
         `${raw}.tsx`,
         `${raw}.d.ts`,
@@ -224,6 +227,35 @@ const addExport = (
     exports.set(record.name, "value");
 };
 
+/** The relative specifier of a dynamic `import("./x")` or a `new URL("./x", import.meta.url)` worker entry. */
+const lazyEdgeSpecifier = (node: ts.Node): string | undefined => {
+    if (
+        ts.isCallExpression(node) &&
+        node.expression.kind === ts.SyntaxKind.ImportKeyword
+    ) {
+        const [argument] = node.arguments;
+        return argument !== undefined && ts.isStringLiteralLike(argument)
+            ? argument.text
+            : undefined;
+    }
+    if (
+        ts.isNewExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "URL"
+    ) {
+        const [target, base] = node.arguments ?? [];
+        if (
+            target !== undefined &&
+            base !== undefined &&
+            ts.isStringLiteralLike(target) &&
+            target.text.startsWith(".") &&
+            base.getText().endsWith("import.meta.url")
+        )
+            return target.text;
+    }
+    return undefined;
+};
+
 const parseModule = (
     root: string,
     path: string,
@@ -328,6 +360,15 @@ const parseModule = (
             }
         }
     }
+
+    // Lazy imports and worker entries are production edges too; they name no exports, so demand all of them.
+    const visitLazyEdges = (node: ts.Node): void => {
+        const specifier = lazyEdgeSpecifier(node);
+        if (specifier !== undefined)
+            edgeFor(node, specifier, "value", ["*"], false);
+        ts.forEachChild(node, visitLazyEdges);
+    };
+    visitLazyEdges(sourceFile);
 
     for (const statement of sourceFile.statements) {
         if (!ts.isExportAssignment(statement)) continue;

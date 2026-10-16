@@ -11,6 +11,7 @@ const domGlobals = {
     HTMLElement: window.HTMLElement,
     HTMLInputElement: window.HTMLInputElement,
     HTMLButtonElement: window.HTMLButtonElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement,
     HTMLAnchorElement: window.HTMLAnchorElement,
     Element: window.Element,
     Node: window.Node,

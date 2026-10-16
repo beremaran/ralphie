@@ -82,6 +82,20 @@ pointing elsewhere. Tracking a repository creates only its current modeline.
 See [Operations and recovery](operations-and-recovery.md#config-documents-and-conflicts)
 for hashes, backups and conflicts.
 
+### Editing in the web UI
+
+The Settings tabs of the web UI edit the same two kinds of file, at `/settings`
+(`config.yaml`) and `/repos/<owner>/<repo>/settings` (that repository's file).
+The Raw tab is a YAML editor with completion and hints from the generated
+schemas. Drafts are validated shortly after you stop typing, and problems
+appear inline and in a list below the editor.
+
+"Review and save" shows a line diff and, for each changed key, when it applies
+(see the scope table above). The save is guarded by the version the editor
+loaded. If the file changed on disk since then, the editor reports a conflict
+and offers to reload, which replaces unsaved edits. Changing `workspace` shows
+a warning first, because Ralphie deletes run directories under it.
+
 ### Validation
 
 Each file is validated against its own strict schema, and an error names the
