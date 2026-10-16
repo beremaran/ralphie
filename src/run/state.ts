@@ -9,7 +9,7 @@ import {
     HandOffReason,
     nonBlankStringSchema,
 } from "../issues/domain/decisions.ts";
-export const RUN_STATE_VERSION = 16 as const;
+export const RUN_STATE_VERSION = 17 as const;
 
 export enum RunStateStatus {
     Active = "active",
@@ -110,6 +110,12 @@ const currentOutcomeSchema = z.union([
         kind: z.literal(IssueExecutionOutcomeKind.Failed),
         message: z.string().min(1),
     }),
+    z
+        .object({
+            kind: z.literal(IssueExecutionOutcomeKind.Interrupted),
+            reason: z.string().min(1).optional(),
+        })
+        .strict(),
 ]);
 
 const outcomeSchema = z.preprocess((value) => {
@@ -178,6 +184,23 @@ const migrateSavedRoles = (value: unknown): unknown => {
     };
 };
 
+/**
+ * How a run ended: `drained` when the queue ran out, `stopped` after a
+ * graceful stop, `ended` after End (Ctrl-C, SIGTERM or the server).
+ */
+export const runOutcomeSchema = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("drained") }).strict(),
+    z.object({ kind: z.literal("stopped") }).strict(),
+    z
+        .object({
+            kind: z.literal("ended"),
+            reason: z.string().min(1).optional(),
+        })
+        .strict(),
+]);
+
+export type RunOutcome = z.infer<typeof runOutcomeSchema>;
+
 const runStateFields = {
     status: z.enum(RunStateStatus),
     runId: z.string().min(1),
@@ -220,6 +243,10 @@ const runStateFields = {
             head: z.string().min(1),
         })
         .optional(),
+    /** A graceful stop was accepted; persisted so a resumed run finishes stopping. */
+    stopRequested: z.boolean().optional(),
+    /** Set once the run has finished; absent while active or interrupted. */
+    runOutcome: runOutcomeSchema.optional(),
     updatedAt: z.string().datetime(),
 };
 

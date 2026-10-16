@@ -7,6 +7,11 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Added
 
+- Run controls for each run: Pause and Resume (no new issue starts; held issues
+  keep their sessions), Stop (graceful: in-flight issues finish, then the run
+  ends) and End (hard: sessions are cut, issues end `interrupted`, the workspace
+  is kept and GitHub is untouched). Ctrl-C and SIGTERM in `drain` are End.
+  Each run records its outcome (`drained`, `stopped` or `ended`) in run state.
 - Run several issues at once. Each run starts eligible issues (every native
   blocker closed) in queue order, up to `concurrency` in flight per run,
   triage included, and `maxIssuesInFlight` across every run in the process.
@@ -19,6 +24,9 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Run state version is `17`: it records each run's `runOutcome` and
+  `stopRequested`, and an issue can end `interrupted`. Version `16` state is
+  not migrated.
 - Serve tracked repositories, read-only queue previews and raw config documents
   through the guarded local API. Config saves require a matching ETag, validate
   inherited settings, preserve comments and permissions, keep one rolling backup,
