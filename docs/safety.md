@@ -22,8 +22,10 @@ The remote delivery branch must still match that previous head (or the expected
 new commit); only the first push allows an absent remote branch. An existing
 remote delivery branch is refused during preparation rather than overwritten.
 Before scheduling, Ralphie re-reads the issue delivery PR: ready PRs await
-merge, merged PRs close the issue, and closed unmerged PRs or orphaned drafts
-are handed to a human. Foreign branch movement produces a human hand-off.
+merge, merged PRs close the issue, and closed unmerged PRs are handed to a human.
+An orphaned draft is adopted only when its delivery branch holds nothing but
+Ralphie's own commits (ADR-0009); otherwise it is handed to a human. Foreign
+branch movement produces a human hand-off.
 Hand-offs leave an open PR intact and link it instead of local patch diagnostics.
 
 Candidates and review fixes are committed and pushed individually with
