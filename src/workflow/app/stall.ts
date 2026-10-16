@@ -97,32 +97,83 @@ type AnyRequest = SessionRequest & { readonly resultSchema?: z.ZodType };
 type RawRun = (request: AnyRequest) => Promise<HarnessOutcome<unknown>>;
 
 export type StallTracker = {
-    /** True while any issue of the run is frozen. */
+    /** True while any issue is frozen or the settings are invalid. */
     readonly isStalled: () => boolean;
-    /** Resolves once no issue is frozen; at once when none is. */
+    /** Resolves once nothing is frozen; at once when nothing is. */
     readonly waitWhileStalled: () => Promise<void>;
     /** Whether Stop or End ended this issue's frozen session. */
     readonly wasCutByStop: (issueNumber: number) => boolean;
     /** Wraps a harness so its sessions stall instead of failing. */
     readonly guard: (harness: HarnessService) => HarnessService;
+    /**
+     * Starts a `config` stall: the settings are invalid, so the run starts
+     * nothing new until they are valid again. Idempotent while it lasts.
+     */
+    readonly beginSettingsStall: (message: string) => Promise<void>;
+    /** Clears the `config` stall once valid settings have been read. */
+    readonly endSettingsStall: () => Promise<void>;
 };
 
 export type StallTrackerDependencies = {
     readonly clock: Clock;
     readonly control: RunControlService;
     readonly progress: ProgressReporterService;
+    /**
+     * Resolves once the issue's settings name a different harness, model or
+     * effort for the request's role (ADR-0010). A frozen step waits on it too,
+     * so a model fault clears through a configuration change.
+     */
+    readonly assignmentChanged?: (
+        request: AnyRequest,
+        signal: AbortSignal,
+    ) => Promise<void>;
+    /**
+     * The request rebuilt from the issue's current settings, taken when a
+     * frozen step resumes. Undefined when Stop or End ends the wait first.
+     */
+    readonly currentRequest?: (
+        request: AnyRequest,
+    ) => Promise<AnyRequest | undefined>;
 };
 
 export const makeStallTracker = ({
     clock,
     control,
     progress,
+    assignmentChanged,
+    currentRequest,
 }: StallTrackerDependencies): StallTracker => {
     const frozen = new Map<number, StallRecord>();
     const cutIssues = new Set<number>();
     let clearWaiters: Array<() => void> = [];
+    /** The invalid-settings message while a `config` stall lasts. */
+    let settingsFault: string | undefined;
 
-    const isStalled = (): boolean => frozen.size > 0;
+    const isStalled = (): boolean =>
+        frozen.size > 0 || settingsFault !== undefined;
+
+    const beginSettingsStall = async (message: string): Promise<void> => {
+        if (settingsFault !== undefined) return;
+        settingsFault = message;
+        await progress.emit({
+            stage: "stall",
+            status: "started",
+            message: `stall started: the settings are invalid, so no new issue starts. ${message}`,
+            details: { fault: "config", message },
+        });
+    };
+
+    const endSettingsStall = async (): Promise<void> => {
+        if (settingsFault === undefined) return;
+        settingsFault = undefined;
+        releaseWaitersIfClear();
+        await progress.emit({
+            stage: "stall",
+            status: "succeeded",
+            message: "stall cleared: the settings are valid again.",
+            details: { fault: "config" },
+        });
+    };
 
     const releaseWaitersIfClear = (): void => {
         if (isStalled()) return;
@@ -247,43 +298,74 @@ export const makeStallTracker = ({
                     () => undefined,
                 );
             }
+            assignmentChanged?.(request, wake.signal).then(
+                () => settle("probe"),
+                () => undefined,
+            );
         });
     };
 
     /**
-     * One probe of a frozen request: resume its session by id, or, when the
-     * harness cannot continue it, restart the step with a fresh session.
+     * One probe of a frozen request: resume its session by id when the step's
+     * harness, model and effort are unchanged, or otherwise (or when the
+     * harness cannot continue it) restart the step with a fresh session from
+     * the refreshed request. Neither path spends an attempt.
      */
     const probe = async (
         run: RawRun,
-        request: AnyRequest,
+        frozenRequest: AnyRequest,
+        refreshed: AnyRequest,
         fault: HarnessFailure,
     ): Promise<HarnessOutcome<unknown>> => {
         const resumeID = fault.harnessSessionID;
-        if (resumeID === undefined) return await run(request);
+        const sameAssignment =
+            frozenRequest.harness === refreshed.harness &&
+            frozenRequest.model === refreshed.model &&
+            frozenRequest.effort === refreshed.effort;
+        if (resumeID === undefined || !sameAssignment) {
+            return await run(refreshed);
+        }
         const resumed = await run({
-            ...request,
+            ...refreshed,
             prompt: CONTINUE_PROMPT,
             resumeSessionID: resumeID,
         });
         if (resumed.ok || isHaltingFailure(resumed.failure)) return resumed;
-        return await run(request);
+        return await run(refreshed);
     };
 
-    /** Runs one request, freezing it on each environmental fault until it recovers. */
-    const runGuarded = async (
+    /**
+     * Waits for the fault to call for a probe, then rebuilds the request from
+     * the current settings. Undefined when Stop or End cut the wait instead.
+     */
+    const awaitProbe = async (
+        request: AnyRequest,
+        fault: HarnessFailure,
+        attempt: number,
+    ): Promise<AnyRequest | undefined> => {
+        if ((await awaitRecovery(request, fault, attempt)) === "cut") {
+            return undefined;
+        }
+        return currentRequest === undefined
+            ? request
+            : await currentRequest(request);
+    };
+
+    /** Probes a frozen request until its fault clears; a cut ends it interrupted. */
+    const recover = async (
         run: RawRun,
         request: AnyRequest,
+        firstFault: HarnessFailure,
     ): Promise<HarnessOutcome<unknown>> => {
-        let outcome = await run(request);
-        if (outcome.ok || !isHaltingFailure(outcome.failure)) return outcome;
-        let fault = outcome.failure;
-        await begin(request.issue, fault);
+        let fault = firstFault;
+        let frozenRequest = request;
         for (let attempt = 0; ; attempt += 1) {
-            if ((await awaitRecovery(request, fault, attempt)) === "cut") {
+            const refreshed = await awaitProbe(frozenRequest, fault, attempt);
+            if (refreshed === undefined) {
                 return await cutOff(request.issue, fault);
             }
-            outcome = await probe(run, request, fault);
+            const outcome = await probe(run, frozenRequest, refreshed, fault);
+            frozenRequest = refreshed;
             if (outcome.ok || !isHaltingFailure(outcome.failure)) {
                 await clear(request.issue, fault);
                 return outcome;
@@ -291,6 +373,17 @@ export const makeStallTracker = ({
             fault = outcome.failure;
             remember(request.issue, fault);
         }
+    };
+
+    /** Runs one request, freezing it on each environmental fault until it recovers. */
+    const runGuarded = async (
+        run: RawRun,
+        request: AnyRequest,
+    ): Promise<HarnessOutcome<unknown>> => {
+        const first = await run(request);
+        if (first.ok || !isHaltingFailure(first.failure)) return first;
+        await begin(request.issue, first.failure);
+        return await recover(run, request, first.failure);
     };
 
     const guard = (harness: HarnessService): HarnessService => {
@@ -306,5 +399,7 @@ export const makeStallTracker = ({
         waitWhileStalled,
         wasCutByStop: (issueNumber) => cutIssues.has(issueNumber),
         guard,
+        beginSettingsStall,
+        endSettingsStall,
     };
 };

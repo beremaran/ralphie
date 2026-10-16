@@ -1,5 +1,7 @@
 import { exitCodeForError } from "../src/workflow/exit-code.ts";
-import { sessionFailure } from "../src/agent/sessions.ts";
+import { sessionFailure, sessionRequest } from "../src/agent/sessions.ts";
+import type { IssueSettings } from "../src/workflow/ports.ts";
+import type { Clock } from "../src/run/ports.ts";
 import { CONTINUE_PROMPT } from "../src/workflow/app/stall.ts";
 import { describe, expect, test } from "bun:test";
 
@@ -3345,5 +3347,199 @@ describe("workflow run control", () => {
         control.resume();
         await session;
         expect(started).toEqual(["implementer"]);
+    });
+});
+describe("workflow issue settings (ADR-0010)", () => {
+    /** Default roles with the implementer on `model`. */
+    const settingsWith = (model: string): IssueSettings => {
+        const roles = defaultRoles();
+        return {
+            roles: {
+                ...roles,
+                implementer: { ...roles.implementer, model },
+            },
+        };
+    };
+    const differLines = (events: ReadonlyArray<ProgressUpdate>) =>
+        events.filter((event) => event.message.includes(" differ from #"));
+    /** An executor that builds each session request from the issue's own context. */
+    const contextRequestExecutor = (calls: string[]): IssueExecutorService => ({
+        execute: async (context) => {
+            const request = sessionRequest(context.agent, {
+                role: "implementer",
+                issue: context.issue.number,
+                directory: context.repositoryPath,
+                title: "implement",
+                prompt: "Implement the issue.",
+            });
+            const outcome = await context.agent.harness.run(request);
+            calls.push(
+                `session:${context.issue.number}:${outcome.ok ? "ok" : outcome.failure.kind}`,
+            );
+            if (!outcome.ok)
+                throw sessionFailure("implementer", outcome.failure);
+            return {
+                kind: IssueExecutionOutcomeKind.Completed,
+                completion: "pushed-commit",
+                commitSha: "abc123",
+                reviewCount: 1,
+            };
+        },
+    });
+
+    test("each issue start re-reads the settings, and only the next issue takes a change", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const events: ProgressUpdate[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        let reads = 0;
+        await workflow(baseOptions, {
+            ...testRuntime(
+                calls,
+                states,
+                {
+                    issueLists: [[firstIssue, secondIssue]],
+                    executionContexts: contexts,
+                },
+                events,
+            ),
+            issueSettings: async () => {
+                reads += 1;
+                return {
+                    valid: true,
+                    settings: settingsWith(reads === 1 ? "model-a" : "model-b"),
+                };
+            },
+        });
+        expect(reads).toBe(2);
+        expect(
+            contexts.map((context) => context.agent.roles.implementer.model),
+        ).toEqual(["model-a", "model-b"]);
+        expect(differLines(events).map((event) => event.message)).toEqual([
+            "Settings for #43 differ from #42: roles.implementer.model.",
+        ]);
+        expect(differLines(events)[0]?.details).toMatchObject({
+            issueNumber: 43,
+            previousIssueNumber: 42,
+            changed: ["roles.implementer.model"],
+        });
+        expect(
+            states
+                .at(-1)
+                ?.issueSettings?.map(({ issueNumber, settings }) => [
+                    issueNumber,
+                    settings.roles.implementer.model,
+                ]),
+        ).toEqual([
+            [42, "model-a"],
+            [43, "model-b"],
+        ]);
+    });
+
+    test("an unchanged re-read logs no settings change", async () => {
+        const events: ProgressUpdate[] = [];
+        await workflow(baseOptions, {
+            ...testRuntime(
+                [],
+                [],
+                { issueLists: [[firstIssue, secondIssue]] },
+                events,
+            ),
+            issueSettings: async () => ({
+                valid: true,
+                settings: settingsWith("model-a"),
+            }),
+        });
+        expect(differLines(events)).toEqual([]);
+    });
+
+    test("invalid settings stall the run until a later read is valid, and no issue starts before", async () => {
+        const calls: string[] = [];
+        const events: ProgressUpdate[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        let reads = 0;
+        await workflow(baseOptions, {
+            ...testRuntime(
+                calls,
+                [],
+                { issueLists: [[firstIssue]], executionContexts: contexts },
+                events,
+            ),
+            issueSettings: async () => {
+                reads += 1;
+                return reads < 3
+                    ? {
+                          valid: false,
+                          message:
+                              "Invalid configuration in config.yaml: approval: nope",
+                      }
+                    : { valid: true, settings: settingsWith("model-a") };
+            },
+        });
+        expect(reads).toBe(3);
+        expect(contexts).toHaveLength(1);
+        expect(stallEvents(events)).toMatchObject([
+            { status: "started", details: { fault: "config" } },
+            { status: "succeeded", details: { fault: "config" } },
+        ]);
+    });
+
+    test("a model fault clears when the settings change, and the step restarts fresh on the new model without an attempt", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const events: ProgressUpdate[] = [];
+        // A clock whose sleeps yield, so the watch for a change can run.
+        const yieldingClock: Clock = {
+            now: () => new Date("2026-09-11T00:00:00.000Z"),
+            sleep: () => new Promise((resolve) => setTimeout(resolve, 0)),
+        };
+        let reads = 0;
+        const fake = makeFakeHarness({
+            roles: {
+                implementer: [
+                    {
+                        failure: {
+                            kind: "model",
+                            message: "Unknown model x",
+                            harnessSessionID: "session-1",
+                        },
+                    },
+                    { text: "done" },
+                ],
+            },
+        });
+        await workflow(baseOptions, {
+            ...testRuntime(
+                calls,
+                states,
+                {
+                    issueLists: [[firstIssue]],
+                    issueExecutor: contextRequestExecutor(calls),
+                },
+                events,
+            ),
+            clock: yieldingClock,
+            harness: fake.service,
+            issueSettings: async () => {
+                reads += 1;
+                return {
+                    valid: true,
+                    settings: settingsWith(reads === 1 ? "model-a" : "model-b"),
+                };
+            },
+        });
+        expect(fake.requests).toHaveLength(2);
+        expect(fake.requests[0]).toMatchObject({ model: "model-a" });
+        expect(fake.requests[1]).toMatchObject({ model: "model-b" });
+        expect(fake.requests[1]?.resumeSessionID).toBeUndefined();
+        expect(fake.requests[1]?.prompt).toBe("Implement the issue.");
+        expect(calls.filter((call) => call.startsWith("session:"))).toEqual([
+            "session:42:ok",
+        ]);
+        expect(stallEvents(events).map((event) => event.status)).toEqual([
+            "started",
+            "succeeded",
+        ]);
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
     });
 });

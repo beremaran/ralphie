@@ -206,6 +206,9 @@ const runPrepared = async (
         release = await preparation({
             directory: request.directory,
             harness: request.harness,
+            ...(request.skillsDirectory === undefined
+                ? {}
+                : { skillsDirectory: request.skillsDirectory }),
         });
     } catch (error) {
         const message = errorMessage(error);

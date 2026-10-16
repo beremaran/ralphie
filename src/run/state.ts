@@ -9,7 +9,7 @@ import {
     HandOffReason,
     nonBlankStringSchema,
 } from "../issues/domain/decisions.ts";
-export const RUN_STATE_VERSION = 17 as const;
+export const RUN_STATE_VERSION = 18 as const;
 
 export enum RunStateStatus {
     Active = "active",
@@ -201,24 +201,61 @@ export const runOutcomeSchema = z.discriminatedUnion("kind", [
 
 export type RunOutcome = z.infer<typeof runOutcomeSchema>;
 
+const roleAssignmentsSchema = z.preprocess(
+    migrateSavedRoles,
+    z.record(
+        z.enum(HARNESS_ROLES),
+        z.object({
+            harness: z.string().min(1),
+            approval: z.enum(["safe", "yolo"]).optional(),
+            model: z.string().min(1).optional(),
+            effort: z.string().min(1).optional(),
+        }),
+    ),
+);
+
+/**
+ * The issue-scoped settings an issue ran with, as resolved values (ADR-0010).
+ * Every field is optional so an issue with defaults still saves its record.
+ */
+const issueSettingsSchema = z.object({
+    merge: z.enum(["auto", "human"]).optional(),
+    roles: roleAssignmentsSchema,
+    sessionLimits: z
+        .object({
+            editTimeoutMs: z.number().int().positive(),
+            readOnlyTimeoutMs: z.number().int().positive(),
+            maxBudgetUsd: z.number().positive().optional(),
+        })
+        .optional(),
+    verificationCommands: z.array(z.string().min(1)).optional(),
+    implementationAttempts: z.number().int().positive().optional(),
+    reviewRounds: z.number().int().positive().optional(),
+    verificationFixes: z.number().int().positive().optional(),
+    skillsDirectory: z.string().min(1).optional(),
+});
+
+export type IssueSettingsRecord = z.infer<typeof issueSettingsSchema>;
+
 const runStateFields = {
     status: z.enum(RunStateStatus),
     runId: z.string().min(1),
     repository: z.string().min(1),
     branch: z.string().min(1),
-    /** The harness assignment of every role for this run. */
-    roles: z.preprocess(
-        migrateSavedRoles,
-        z.record(
-            z.enum(HARNESS_ROLES),
+    /** The harness assignment of every role at run start; each issue saves its own below. */
+    roles: roleAssignmentsSchema,
+    /**
+     * The issue-scoped settings each issue started with, in start order. The
+     * last entry is the most recent start, which the next start diffs against.
+     */
+    issueSettings: z
+        .array(
             z.object({
-                harness: z.string().min(1),
-                approval: z.enum(["safe", "yolo"]).optional(),
-                model: z.string().min(1).optional(),
-                effort: z.string().min(1).optional(),
+                issueNumber: z.number().int().positive(),
+                settings: issueSettingsSchema,
             }),
-        ),
-    ),
+        )
+        .optional(),
     queue: z.object({
         pending: z.array(issueSchema),
         completedIssueNumbers: z.array(z.number().int().positive()),

@@ -45,8 +45,13 @@ export type TriagePhaseDependencies = {
     readonly triage: TriageService;
     /** Each candidate holds one slot of the run's shared pool while it triages. */
     readonly acquireSlot: () => Promise<IssueSlotLease>;
-    /** The context a read-only session for this issue runs in. */
-    readonly contextFor: (issue: GitHubIssue) => IssueExecutionContext;
+    /**
+     * Starts a candidate: re-reads its settings and returns the context its
+     * read-only session runs in. Undefined when the run is ending.
+     */
+    readonly startContext: (
+        issue: GitHubIssue,
+    ) => Promise<IssueExecutionContext | undefined>;
     /** Announce a hand-off and post its comment and label. */
     readonly handOff: (
         issue: GitHubIssue,
@@ -102,6 +107,7 @@ const closeAlreadyImplemented = async (
     dependencies: TriagePhaseDependencies,
     issue: GitHubIssue,
     result: Extract<TriageResult, { readonly kind: "already-implemented" }>,
+    context: IssueExecutionContext,
 ): Promise<void> => {
     const { repo, githubTriage, githubIssueMutations, progress } = dependencies;
     await githubTriage.explainImplemented(
@@ -109,7 +115,7 @@ const closeAlreadyImplemented = async (
         issue.number,
         renderAlreadyImplementedComment(result),
     );
-    if (dependencies.contextFor(issue).merge === "human") {
+    if (context.merge === "human") {
         const outcome = handOffOutcome({
             kind: "hand-off",
             reason: HandOffReason.AlreadyResolved,
@@ -162,6 +168,7 @@ const apply = async (
     dependencies: TriagePhaseDependencies,
     issue: GitHubIssue,
     result: TriageResult,
+    context: IssueExecutionContext,
 ): Promise<boolean> => {
     switch (result.kind) {
         case "promote":
@@ -174,7 +181,7 @@ const apply = async (
             return false;
         }
         case "already-implemented":
-            await closeAlreadyImplemented(dependencies, issue, result);
+            await closeAlreadyImplemented(dependencies, issue, result, context);
             return false;
     }
 };
@@ -182,14 +189,15 @@ const apply = async (
 const triageOne = async (
     dependencies: TriagePhaseDependencies,
     { issue, bucket }: Candidate,
+    context: IssueExecutionContext,
 ): Promise<boolean> => {
     try {
         const result = await dependencies.triage.triage({
-            context: dependencies.contextFor(issue),
+            context,
             bucket,
             labels: dependencies.labels,
         });
-        return await apply(dependencies, issue, result);
+        return await apply(dependencies, issue, result, context);
     } catch (error) {
         if (
             dependencies.signal?.aborted === true ||
@@ -246,7 +254,15 @@ export const runTriagePhase = async (
             try {
                 if (fatal !== undefined) return undefined;
                 dependencies.signal?.throwIfAborted();
-                const promoted = await triageOne(dependencies, candidate);
+                const context = await dependencies.startContext(
+                    candidate.issue,
+                );
+                if (context === undefined) return undefined;
+                const promoted = await triageOne(
+                    dependencies,
+                    candidate,
+                    context,
+                );
                 return promoted ? candidate.issue.number : undefined;
             } catch (error) {
                 fatal ??= { error };

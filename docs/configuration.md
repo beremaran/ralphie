@@ -243,6 +243,26 @@ default; the tables below list the defaults.
 `maxIssuesInFlight` and `concurrency` are live: each run reads them at every
 scheduling decision, so an edit applies to the next start without a restart.
 
+### When a change applies
+
+Settings are read again each time an issue starts ([ADR-0010](adr/0010-settings-are-fixed-per-issue.md)):
+
+- Run-scoped keys (`workspace`, `branch`, `intake`, `triage`, `labels`) are
+  fixed when the run starts. A change applies from the next run.
+- Issue-scoped keys (`approval`, `harnesses`, `roles`, `limits`, `skills`,
+  `verify`, `merge`) are fixed when each issue starts, for all of its attempts
+  and review rounds. A healthy issue in flight never picks up a change.
+- A frozen issue (see [Stalls](operations-and-recovery.md#stalls)) takes the
+  current values when it resumes. If its harness or model changed, its step
+  restarts with a fresh session without using an attempt.
+- `--set` overrides apply again on every re-read.
+- Settings that do not resolve, or name a harness the startup checks reject,
+  stall the run with a `config` fault: an invalid `config.yaml` stalls every
+  active run, an invalid repository file only that repository's run. Nothing new
+  starts until a change makes the settings valid again. Startup checks run only
+  for the harness assignments a run has not checked yet; a cached failure keeps
+  the stall without another check.
+
 ### Global settings
 
 | Key | Default | Description |
