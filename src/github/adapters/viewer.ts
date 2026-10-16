@@ -5,7 +5,7 @@ import type { GitHubViewerService } from "../ports.ts";
 import { githubAuthenticationEnvironment } from "./session.ts";
 
 const unresolvedOwner =
-    "Could not read the authenticated gh login to complete a bare repository name. Pass owner/repo, or set defaultOwner in the config file.";
+    "Could not read the authenticated gh login to complete a bare repository name. Pass owner/repo instead of a bare name.";
 
 /** Reads the login `gh` is authenticated as, honoring GH_TOKEN/GITHUB_TOKEN. */
 export const makeGitHubViewerService = (

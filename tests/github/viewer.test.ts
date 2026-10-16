@@ -28,7 +28,7 @@ describe("GitHub viewer", () => {
         ]);
     });
 
-    test("points at defaultOwner when gh cannot name the user", async () => {
+    test("points at owner/repo when gh cannot name the user", async () => {
         for (const outcome of [result(1, "", "not logged in"), result(0, "")]) {
             const runner: CommandRunnerService = { run: async () => outcome };
 
@@ -42,7 +42,7 @@ describe("GitHub viewer", () => {
                 );
 
             expect(error).toBeInstanceOf(Error);
-            expect(error.message).toContain("defaultOwner");
+            expect(error.message).toContain("Pass owner/repo");
         }
     });
 });

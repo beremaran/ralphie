@@ -9,6 +9,7 @@ import {
     type RunCommandInput,
 } from "../../src/command.ts";
 import type { WorkflowOptions } from "../../src/workflow/ports.ts";
+import { makeFakeRunLockStore } from "./run-lock-fake.ts";
 import { makeTestProgressRecorder } from "./progress-recorder.ts";
 
 const directories: string[] = [];
@@ -37,6 +38,32 @@ export const writeTemporaryFile = async (
     return path;
 };
 
+/** Repositories every config directory tracks unless a test says otherwise. */
+const DEFAULT_TRACKED = ["owner/repository", "acme/api", "acme/web"];
+
+/**
+ * A config directory holding `config.yaml` and a `repos/<owner>/<repo>.yaml`
+ * per tracked repository. The default repositories get empty files; the
+ * `repositories` map adds or replaces files by `owner/repo` slug.
+ */
+export const writeConfigDirectory = async (
+    config: string,
+    repositories: Readonly<Record<string, string>> = {},
+): Promise<string> => {
+    const directory = await temporaryDirectory();
+    await writeFile(join(directory, "config.yaml"), config);
+    const files = {
+        ...Object.fromEntries(DEFAULT_TRACKED.map((slug) => [slug, ""])),
+        ...repositories,
+    };
+    for (const [slug, content] of Object.entries(files)) {
+        const path = join(directory, "repos", `${slug}.yaml`);
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, content);
+    }
+    return directory;
+};
+
 /** Fakes for everything after configuration, recording the workflow options. */
 export const recordingFactories = (
     record: (options: WorkflowOptions) => void,
@@ -45,14 +72,26 @@ export const recordingFactories = (
     makeCoordinator: () => ({
         progress: makeTestProgressRecorder([]),
         sessionListener: () => {},
-        ready: Promise.resolve(),
         dispose: async () => {},
     }),
     checkHarnesses: async () => ({ errors: [], warnings: [] }),
     makeRuntime: () => ({}) as never,
+    makeRunLock: () => makeFakeRunLockStore(),
     runWorkflow: async (options) => {
         record(options);
-        return undefined as never;
+        return {
+            runId: options.runId,
+            outcomes: [],
+            counts: {
+                completed: 0,
+                "awaiting-merge": 0,
+                "hand-off": 0,
+                interrupted: 0,
+                skipped: 0,
+                deferred: 0,
+                failed: 0,
+            },
+        };
     },
     githubLogin: async () => {
         throw new Error("unexpected gh login lookup");
@@ -75,6 +114,7 @@ export const workflowOptionsFor = async (
         await runCommand(args, {
             environment: {},
             homeDirectory: "/nonexistent/ralphie-test-home",
+            output: { stdout: () => {}, stderr: () => {} },
             ...input,
             factories: recordingFactories((options) => {
                 captured = options;

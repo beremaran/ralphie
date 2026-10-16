@@ -7,33 +7,57 @@ to the [documentation index](README.md) for the full
 reading map.
 
 > [!CAUTION]
-> Ralphie commits approved work and pushes directly to the branch selected by
-> `repos."owner/repo".branch` (default `main`, otherwise `master`). Test against a disposable repository before enabling mutations.
+> Ralphie commits verified work to `ralphie/issue-<n>`, based on the configured
+> `branch`, and opens a draft PR against that base. Test against a disposable
+> repository before enabling mutations.
 
 ## Delivery guardrails
 
-Delivery automation deserves explicit guardrails. Before agent work and again
-before a push, Ralphie verifies that:
+Before each delivery push, Ralphie verifies that the checkout and `origin`
+match the requested GitHub repository, the local delivery branch and HEAD are
+expected, and HEAD is exactly one commit ahead of the previous verified head.
+A base merge may also bring in base ancestors: its first parent must be the
+previous verified head and the previous head must remain an ancestor.
+The remote delivery branch must still match that previous head (or the expected
+new commit); only the first push allows an absent remote branch. An existing
+remote delivery branch is refused during preparation rather than overwritten.
+Before scheduling, Ralphie re-reads the issue delivery PR: ready PRs await
+merge, merged PRs close the issue, and closed unmerged PRs are handed to a human.
+An orphaned draft is adopted only when its delivery branch holds nothing but
+Ralphie's own commits (ADR-0009); otherwise it is handed to a human. Foreign
+branch movement produces a human hand-off.
+Hand-offs leave an open PR intact and link it instead of local patch diagnostics.
 
-- the checkout and `origin` match the requested GitHub repository;
-- the local checkout is still on the selected branch and expected commit;
-- the remote branch has not moved from the captured base;
-- the result is exactly the expected local commit; and
-- the push is non-force.
+Candidates and review fixes are committed and pushed individually with
+`Ralphie-Run: <run-id>` trailers. Each push uses explicit non-force mode and is
+confirmed by reading the remote SHA. The configured base branch is never a
+delivery push target. Approval retains all candidate commits and marks the PR
+ready for review. With `merge: human`, it stays awaiting merge. With `auto`,
+Ralphie waits for required checks and merges only after verification.
+Required-check discovery reads rulesets, classic branch protection and the PR's
+check rollup. If GitHub explicitly reports that the repository's plan cannot use
+rulesets and a separate repository read confirms it is private, Ralphie treats
+only the ruleset requirements as empty. Classic protection and check-rollup
+requirements still apply; permission, authentication, rate-limit and other
+errors stop delivery. GitHub documents which plans support private-repository
+rulesets in [Managing rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets). An issue
+closes and releases its dependents only after a fresh PR read reports merged
+and a comparison proves its base contains the merge commit.
+A proven no-change resolution opens no PR: `auto` posts the evidence and
+closes the issue, while `human` hands it off as `already_resolved` for a person
+to close.
 
-If any invariant fails, Ralphie halts instead of guessing or retrying a
-dangerous operation.
-
-Delivery is one deterministic operation: it creates exactly one commit from the
-allowed staged tree, re-checks the local branch/head and the remote base
-immediately before the push, and pushes only with Git's non-force mode. A push
-response is not proof; an authoritative remote branch read establishes whether
-the commit arrived, including reconciliation of a lost push response. Movement
-detected before staging/commit prevents the commit from being created; movement
-detected before or during delivery is never followed, reset over, or
-force-pushed over. Cancellation is checked at every mutation boundary, the push
-is attempted at most once, and failures and cancellations leave a clean,
-recoverable checkout.
+GitHub mutations include opening draft PRs, posting one `COMMENT` review per
+round, marking approved drafts ready, merging approved PRs, and enabling
+native auto-merge after a policy refusal. Merge requests pin the reviewed head
+SHA, prefer squash, and use a merge commit when squash is disabled. Base
+updates are merged into the delivery branch without rebasing, verified, and
+pushed without force. Required-check fixes and conflict fixes share the
+existing review-round budget. Authentication failures, throttling and outages
+are environmental faults, never policy fallbacks. Review verdicts live in the body,
+not GitHub's approval/request-changes state, because the PR author cannot review
+their own PR that way. Bodies and inline findings use the AI disclaimer; findings
+are tagged blocking or non-blocking, and no PR labels are set.
 
 Implementation sessions may use whatever shell their harness grants. Ralphie
 does not filter their commands: sessions inherit the GitHub and git authority
@@ -56,14 +80,17 @@ and recovery artifacts live in run history under `$XDG_STATE_HOME/ralphie/runs`
 Harness credentials and settings belong to each harness CLI and are never
 written to either; keep provider configuration outside the workspace.
 
-Ralphie removes the entire workspace recursively before preparing a run and
-again after a successful run, after protected-path checks. The retained
+The configured `workspace` is a root shared by runs. Ralphie removes only
+`<workspace>/<run-id>/` recursively before preparing that run and again after
+a successful run, after the same protected-path checks. Each run holds one
+clone and one worktree per issue in flight; finishing an issue removes its
+worktree. Other runs have separate directories. The retained
 workspace after a failure is
 [documented with cleanup and recovery](operations-and-recovery.md#cleanup). Use
 a path dedicated to Ralphie:
 
 ```bash
-bunx @beremaran/ralphie owner/repository \
+bunx @beremaran/ralphie drain owner/repository \
   --set workspace=/tmp/ralphie
 ```
 
@@ -89,8 +116,9 @@ and `questions`) in that result. It is not a mutation-capable tool, and Ralphie 
 off. Ralphie
 stages, verifies, commits, pushes, and mutates
 GitHub through deterministic domain services. Ralphie's GitHub write surface is
-hand-off comments and labels, AFK triage comments and labels, and issue closure;
-Git delivery pushes the reviewed commit. Ralphie never creates issues, attaches
+hand-off comments and labels, AFK triage comments and labels, issue closure,
+and draft PR creation, COMMENT reviews and ready-for-review transitions;
+Git delivery pushes each verified candidate to its delivery branch. Ralphie never creates issues, attaches
 sub-issues, adds dependency links, or closes tracking parents. Invalid output or a harness failure
 becomes a failed issue outcome without proceeding to the next operation.
 A turn that produces no assistant message fails instead of producing a
@@ -102,7 +130,7 @@ is authorized by the issue text, deferring to a maintainer decision instead of
 silently establishing policy.
 
 Verification runs the checkout's executable pre-commit hook, if any, then the
-commands listed under `repos."owner/repo".verify`; with neither, the gate is
+commands listed under `verify` in `repos/<owner>/<repo>.yaml`; with neither, the gate is
 skipped and review proceeds on the staged diff. A passing hook may restage
 the files it formats, and the gate verifies the tree it leaves. Ralphie's own
 commits use `--no-verify`, so the pre-commit hook runs once, in the gate,
@@ -113,7 +141,7 @@ bound to that tree before review or commit. A non-zero hook or command exit is t
 as actionable implementation feedback: the fix session (the implementer's, resumed) receives bounded
 failure evidence, and Ralphie restages and retries up to `limits.verificationFixes` times.
 A `verify` command changing the staged tree and exhausted repair remain
-hard safety stops. The direct-push path never uses force. See
+hard safety stops. The delivery push path never uses force. See
 [Workflows](workflows.md) for the complete implementation and delivery sequence,
 and [Operations and recovery](operations-and-recovery.md) for what remains
 available after a safety stop.
@@ -194,3 +222,81 @@ A timed-out command is killed (including its process tree) and reported as
 `CommandTimeoutError` with the deadline and command in the message. These
 deadlines are fail-closed bounds, not retry budgets: they turn an indefinitely
 stuck session into a recoverable, reported failure.
+
+## Local browser server
+
+`ralphie run` binds to loopback by default. Its per-launch random token protects
+all routes, including static assets. The printed launch URL exchanges the token
+for an `HttpOnly; SameSite=Strict; Path=/` session cookie named `ralphie_<port>`
+and redirects to remove the query token. Cookies expire with the browser session
+and become invalid on server restart. An unauthenticated or stale tab receives a
+401 page directing it to the terminal's printed URL. The token is held in memory;
+it is absent from the run-history lock and event logs. `--open` passes the launch
+URL to the system browser opener. Treat terminal output and browser access as
+credentials.
+
+A non-loopback bind exposes the server to other machines and prints a warning.
+Anyone who obtains the launch URL can use every server control. HTTP provides no
+transport encryption, so use trusted networks. The guard protects against hostile
+websites and DNS rebinding, rather than other processes running as the same user:
+Host must be `localhost` or an IP literal at the bound port. A present Origin must
+match `http://<Host>` exactly. Mutations require that Origin and an
+`application/json` content type. `Sec-Fetch-Site`, when present, must be
+`same-origin`, or `none` on top-level GET navigation. No CORS headers are emitted.
+Every route passes through the guard before authentication. Bodies are limited
+to 1 MiB by the HTTP adapter.
+
+The same authenticated boundary covers every server mutation: starting a run,
+its pause, resume, stop and end controls, deleting finished run history,
+tracking or untracking a repository, and saving a configuration document.
+Every other route — repository and run lists, the queue preview, the resolved
+limits, config reads and validation, run events, and the live stream — only
+reads. Untracking preserves run history and GitHub state, but is refused with
+`409` while the repository has an active or interrupted run.
+
+### Run controls over the server
+
+- **Start** (`POST /api/repositories/:owner/:repo/runs`) registers a run only after
+  its configuration and harness checks pass; a failing check refuses the start
+  with `422`. At most one run per repository is active or interrupted, so a
+  second start is `409`. Runs of different repositories share the process slot
+  pool.
+- **Pause, resume, stop and end** act on a live run as described in
+  [operations](operations-and-recovery.md#run-controls-and-outcomes). `resume` also
+  resumes an interrupted run from its saved state, and `end` also ends one for
+  good without starting a session.
+- **Delete** (`DELETE /api/runs/:id`) removes finished run history only. An active
+  or interrupted run is refused with `409`.
+- **Shutdown** interrupts every live run, saving it as `interrupted`, and waits for
+  each to settle before the server exits. It never ends a run.
+- Startup settles leftover runs with the same rules as `drain`, with a notice for
+  each, and starts none. A run stays idle until someone resumes or ends it.
+ Static files are confined to the built UI directory, including
+symlink resolution. API responses and the HTML shell use `no-store`; hashed
+assets are immutable. Content Security Policy limits sources to the server,
+allows blob workers, data-URI fonts (Monaco's icons) and inline styles for
+its layout, and prevents framing. Referrers are disabled. The lock records only the server's token-free
+URL and is acquired after binding, then removed on clean shutdown.
+
+
+## Repository tracking and configuration saves
+
+The authenticated local API may create a tracked repository file, delete that
+file, or save an existing configuration document. These mutations use the
+same Host, Origin, Fetch Metadata and JSON request guard as every server
+mutation. Logical config names are validated before the adapter maps them to
+disk; request strings are never used as arbitrary filesystem paths.
+
+Tracking resolves the repository's canonical casing from GitHub, then creates
+`repos/<owner>/<repo>.yaml` exclusively with only the schema modeline.
+Untracking removes the selected file and leaves run history, workspaces and
+GitHub untouched. The run API adds the active-run conflict check separately.
+Queue preview reads configured intake and native blockers through the same
+helpers as a run, and performs no sessions or Git/GitHub mutations.
+
+A save requires the loaded content hash and full per-file and merged
+validation. Invalid content and stale hashes leave the document unchanged.
+Raw comments are retained; parser diagnostics omit source excerpts. Config
+and backup contents stay outside run history. See
+[Operations and recovery](operations-and-recovery.md#config-documents-and-conflicts)
+for the atomic replacement and rolling backup contract.

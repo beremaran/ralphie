@@ -1,7 +1,18 @@
+import { makeRepositoryApi } from "./server/app/repository-api.ts";
+import { makeYamlDocumentStore } from "./config/adapters/yaml-document-store.ts";
+import { makeGitHubRepositoryService } from "./github/adapters/repositories.ts";
+import { makeGitHubMergeService } from "./github/adapters/auto-merge.ts";
+import { makeGitBaseMergeService } from "./git/adapters/base-merge.ts";
+import type { GitHubDeliveryLookupService } from "./github/ports.ts";
+import { makeGitHubPullRequestService } from "./github/adapters/pull-requests.ts";
+import { makeGitDeliveryBranchService } from "./git/adapters/delivery-branch.ts";
 import { CommandRunnerLive } from "./process/adapters/command-runner.ts";
 import { type CommandRunnerService } from "./process/ports.ts";
 import { makeGitIssueCheckpointService } from "./git/adapters/issue-checkpoint.ts";
-import { type GitIssueCheckpointService } from "./git/ports.ts";
+import {
+    type GitDeliveryBranchService,
+    type GitIssueCheckpointService,
+} from "./git/ports.ts";
 import { makeGitIssueOperationsService } from "./git/adapters/issue-operations.ts";
 import { type GitIssueOperationsService } from "./git/ports.ts";
 import { makeGitIssuePreparationService } from "./issues/app/issue-preparation.ts";
@@ -83,6 +94,14 @@ import { WorkspaceLive } from "./workspace/adapters/workspace.ts";
 import { type WorkspaceService } from "./workspace/ports.ts";
 
 export type { IssueWorkflowRuntime } from "./workflow/ports.ts";
+import { makeIssueSlotPool } from "./workflow/app/issue-slots.ts";
+import type { IssueSlotPool } from "./workflow/ports.ts";
+
+/**
+ * The one issue slot pool of this process. Every run it assembles shares it,
+ * so `maxIssuesInFlight` caps issues across all runs together.
+ */
+const processIssueSlots: IssueSlotPool = makeIssueSlotPool();
 
 /** Concrete adapter assembly for one run. Only the command wiring consumes this broad shape; the workflow depends on its focused seam. */
 export type RalphieRuntime = {
@@ -95,6 +114,8 @@ export type RalphieRuntime = {
     readonly githubHandOff: GitHubHandOffService;
     /** Posts Agent Briefs and already-implemented comments for AFK triage. */
     readonly githubTriage: GitHubTriageService;
+    readonly githubPullRequests?: GitHubDeliveryLookupService;
+    readonly gitDeliveryBranches?: GitDeliveryBranchService;
     /** The read-only AFK triager. */
     readonly triage: TriageService;
     readonly gitRepository: GitRepositoryService;
@@ -118,6 +139,8 @@ export type RalphieRuntime = {
     readonly clock: Clock;
     readonly ids: IdGenerator;
     readonly workspace: WorkspaceService;
+    /** The process-wide slot pool shared by every run. */
+    readonly issueSlots: IssueSlotPool;
 };
 
 export type SkillInjectionSettings = {
@@ -226,6 +249,10 @@ export const makeLiveRuntime = ({
     const handOffRouter = makeHandOffRouterService(issueRecovery);
     const issueVerification = makeIssueVerificationService(commandRunner);
     const resolutionVerification = makeResolutionVerificationService(progress);
+    const githubPullRequests = makeGitHubPullRequestService(
+        githubConnection.session,
+    );
+    const gitDeliveryBranches = makeGitDeliveryBranchService(commandRunner);
     const implementationExecutor = makeImplementationExecutorService(
         actualGitIssuePreparation,
         gitIssueOperations,
@@ -236,6 +263,14 @@ export const makeLiveRuntime = ({
         resolutionVerification,
         handOffRouter,
         nodeReviewEvidenceFiles,
+        githubPullRequests,
+        gitDeliveryBranches,
+        {
+            github: makeGitHubMergeService(githubConnection.session),
+            baseMerge: makeGitBaseMergeService(commandRunner),
+            clock,
+        },
+        githubPullRequests,
     );
     const triage = makeTriageService({ progress, resolutionVerification });
     const issueExecutor = makeIssueExecutorService(
@@ -252,6 +287,8 @@ export const makeLiveRuntime = ({
         githubIssueRelationships,
         githubHandOff,
         githubTriage,
+        githubPullRequests,
+        gitDeliveryBranches,
         triage,
         gitRepository,
         gitRepositoryInvariant,
@@ -272,5 +309,59 @@ export const makeLiveRuntime = ({
         clock,
         ids,
         workspace,
+        issueSlots: processIssueSlots,
     };
+};
+/** Assemble the server's read-only GitHub capabilities and config mutations. */
+export const makeRepositoryServerApi = (input: {
+    readonly configDirectory: string;
+    readonly homeDirectory: string;
+    readonly version: string;
+    readonly commandRunner?: CommandRunnerService;
+    readonly hasUnfinishedRun?: (repository: string) => Promise<boolean>;
+}): ((request: Request) => Promise<Response | undefined>) => {
+    const connection = makeGitHubConnection(
+        input.commandRunner ?? CommandRunnerLive,
+    );
+    const repositories = makeGitHubRepositoryService(connection.session);
+    const issues = makeGitHubIssuesService(connection.session);
+    const relationships = makeGitHubIssueRelationshipService(
+        connection.session,
+    );
+    let connecting: Promise<void> | undefined;
+    const connect = (): Promise<void> =>
+        (connecting ??= connection.connect().catch((error) => {
+            connecting = undefined;
+            throw error;
+        }));
+    return makeRepositoryApi({
+        ...input,
+        store: makeYamlDocumentStore(input.configDirectory),
+        repositories: {
+            resolve: async (slug) => {
+                await connect();
+                return repositories.resolve(slug);
+            },
+        },
+        issues: {
+            listOpen: async (repository, filters) => {
+                await connect();
+                return issues.listOpen(repository, filters);
+            },
+            refresh: async (repository, number) => {
+                await connect();
+                return issues.refresh(repository, number);
+            },
+        },
+        relationships: {
+            listBlockedBy: async (repository, number) => {
+                await connect();
+                return relationships.listBlockedBy(repository, number);
+            },
+            listSubIssues: async (repository, number) => {
+                await connect();
+                return relationships.listSubIssues(repository, number);
+            },
+        },
+    });
 };

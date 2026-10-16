@@ -138,6 +138,7 @@ export const makeTriageService = ({
                 }
                 const result = await requestStructuredOutput(context.agent, {
                     directory: context.repositoryPath,
+                    issue: context.issue.number,
                     title: `Triage issue #${context.issue.number}`,
                     prompt: buildTriagePrompt({
                         issue: context.issue,

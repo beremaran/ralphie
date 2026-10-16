@@ -7,7 +7,21 @@ import type {
     HandOffReason,
 } from "../domain/decisions.ts";
 import { type GitRepositoryInvariantService } from "../../git/ports.ts";
+import type { GitHubPullRequest } from "../../github/ports.ts";
 import type { RunLayout } from "../../run/ports.ts";
+
+/**
+ * An open draft pull request a later run adopts instead of implementing again
+ * (ADR-0009): its delivery head is the candidate under review.
+ */
+export type DeliveryAdoption = {
+    /** The draft, when it opened before the run stopped; absent when only the branch was pushed. */
+    readonly pullRequest?: GitHubPullRequest;
+    /** The adopted delivery head on origin. */
+    readonly head: string;
+    /** The merge base with the base branch, where the review range starts. */
+    readonly fixedPoint: string;
+};
 
 /**
  * The terminal state reported by an issue executor.
@@ -16,6 +30,7 @@ import type { RunLayout } from "../../run/ports.ts";
  * and easy to serialize in progress and run diagnostics.
  */
 export enum IssueExecutionOutcomeKind {
+    AwaitingMerge = "awaiting-merge",
     Completed = "completed",
     HandOff = "hand-off",
     Skipped = "skipped",
@@ -25,6 +40,8 @@ export enum IssueExecutionOutcomeKind {
      */
     Deferred = "deferred",
     Failed = "failed",
+    /** End cut the issue's sessions; its worktree is kept, and GitHub is untouched. */
+    Interrupted = "interrupted",
 }
 
 /** What halted a run; every one is a halting harness failure kind. */
@@ -43,6 +60,13 @@ export const haltCauseFor = (kind: string): HaltCause =>
 
 export type IssueExecutionOutcome =
     | {
+          readonly kind: IssueExecutionOutcomeKind.AwaitingMerge;
+          readonly pullRequestUrl: string;
+          readonly pullRequestNumber: number;
+          readonly commitSha: string;
+          readonly reviewCount: number;
+      }
+    | {
           readonly kind: IssueExecutionOutcomeKind.Completed;
           readonly completion: "pushed-commit";
           /** The commit created for the issue's implementation. */
@@ -55,6 +79,10 @@ export type IssueExecutionOutcome =
           readonly completion: "already-resolved";
           readonly resolutionSummary: string;
           readonly evidence: ReadonlyArray<string>;
+      }
+    | {
+          readonly kind: IssueExecutionOutcomeKind.Interrupted;
+          readonly reason?: string;
       }
     | ({
           readonly kind: IssueExecutionOutcomeKind.HandOff;
@@ -118,6 +146,8 @@ export type IssueExecutionContext = {
     readonly repository: string;
     readonly repositoryPath: string;
     readonly targetBranch: string;
+    readonly baseBranch?: string;
+    readonly merge?: "auto" | "human";
     readonly workspace: string;
     readonly runId: string;
     /** Run filesystem layout resolved by the composition root. */
@@ -136,6 +166,8 @@ export type IssueExecutionContext = {
      * Labels that gate intake.
      */
     readonly intakeLabels?: ReadonlyArray<string>;
+    /** Set when the issue resumes an adopted delivery branch rather than implementing. */
+    readonly adoption?: DeliveryAdoption;
 };
 
 /**

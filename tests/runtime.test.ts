@@ -50,6 +50,7 @@ describe("runtime factory", () => {
 
         const outcome = await runtime.harness.run({
             role: "implementer",
+            issue: 1,
             harness: "claude",
             prompt: "p",
             directory: "/work/repo",
@@ -105,6 +106,7 @@ describe("runtime factory", () => {
         try {
             const outcome = await runtime.harness.run({
                 role: "spec-reviewer",
+                issue: 1,
                 harness: "claude",
                 prompt: "p",
                 directory: fixture.repositoryPath,

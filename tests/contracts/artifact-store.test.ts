@@ -11,15 +11,17 @@ import { makeRunLayout } from "../../src/run/adapters/layout.ts";
 import { countingIds } from "../shared/test-values.ts";
 import { issueArtifactStoreContract } from "./artifact-store.contract.ts";
 
-issueArtifactStoreContract({
+const memoryHarness = {
     name: "in-memory",
     make: async () => ({
         store: await makeIssueArtifactStore(42),
         cleanup: async () => {},
     }),
-});
+};
+issueArtifactStoreContract(memoryHarness);
+issueArtifactIntentContract(memoryHarness);
 
-issueArtifactStoreContract({
+const durableHarness: ArtifactStoreHarness = {
     name: "durable",
     loadSaved: async (state) => {
         const workspace = await mkdtemp(join(tmpdir(), "ralphie-artifacts-"));
@@ -70,4 +72,10 @@ issueArtifactStoreContract({
             },
         };
     },
-});
+};
+issueArtifactStoreContract(durableHarness);
+issueArtifactIntentContract(durableHarness);
+import {
+    issueArtifactIntentContract,
+    type ArtifactStoreHarness,
+} from "./artifact-store.contract.ts";

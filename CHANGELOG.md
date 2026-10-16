@@ -3,7 +3,232 @@
 All notable changes to Ralphie are documented here. The project follows
 [Semantic Versioning](https://semver.org/) and the Keep a Changelog structure.
 
-## [Unreleased]
+## [1.0.0]
+
+### Added
+
+- The local server runs. `ralphie run` starts, pauses, resumes, stops and ends
+  runs over `/api`, one active or interrupted run per repository, through the
+  same workflow path as `drain`. Interrupted runs are listed at startup and
+  resume or end only on request, and stopping the server interrupts live runs.
+  `GET /api/runs`, `GET /api/runs/:id`, `GET /api/runs/:id/events` and
+  `DELETE /api/runs/:id` expose run state, paged records and history deletion.
+  `GET /api/repositories/:owner/:repo/limits` reports the resolved
+  `concurrency` and `maxIssuesInFlight` for the Run tab's concurrency cap.
+  Finished runs in the run list carry a `summary` (outcome, start and end time,
+  delivered, awaiting-merge and hand-off counts, usage total) for the History tab.
+  `DELETE /api/repositories/:owner/:repo` returns `409` while the repository has
+  an unfinished run.
+- `GET /api/stream?run=<id>` streams server-level changes and the viewed run's
+  records as SSE. The record id is its `events.jsonl` line index, and
+  `Last-Event-ID` replays from the log before tailing it.
+- The record that reports a posted hand-off comment carries the comment's
+  `commentId`, and the browser's Hand-off comment link opens that exact comment
+  (`#issuecomment-<id>`) instead of the issue thread. A run recorded before
+  this links the thread as before.
+- GitHub mutations are write-ahead intents (ADR-0009). The draft, review,
+  ready mark, merge, auto-merge, issue closure and hand-off comment are each
+  recorded in the issue's artifacts before they are sent, and a landed mutation
+  is recognised on resume and not sent again. Run state is version 20, so runs
+  saved by 19 are ended at startup with the usual notice.
+- A delivery branch pushed without its draft is adopted when its commits are
+  Ralphie's, and the draft opens again; any other branch is handed off with the
+  branch linked.
+- Orphaned drafts are adopted (ADR-0009). An open draft on `ralphie/issue-<n>`
+  whose delivery branch holds only Ralphie's commits (base merges, or commits
+  with a `Ralphie-Run:` trailer) is adopted: its head is the candidate and
+  goes through verification and review with fresh budgets, and the draft is
+  marked ready on approval. A draft with any other commit is handed off to
+  `ready-for-human` with the draft linked, as before. This replaces the interim
+  draft hand-off, and the recovery contract in `docs/operations-and-recovery.md`
+  changes with it.
+- Interrupted runs resume from saved state (ADR-0009). Ctrl-C or SIGTERM saves
+  the run as `interrupted` instead of restoring checkouts: each in-flight
+  issue keeps its worktree and harness sessions, and `drain` exits `130`.
+  `ralphie drain owner/repo --resume` continues that run under its own run id.
+  A plain `drain` fails while a run is interrupted, and names it. Resuming
+  re-reads issues, labels, pull requests and the delivery branch live; a
+  missing or mismatched worktree is rebuilt at its saved base; an in-flight
+  session resumes by its harness id, or restarts fresh without using an
+  attempt. Startup ends a run that cannot resume (another state version, an
+  unreadable state, or a changed branch) with a notice. A run that fails
+  before its final state is also resumable.
+- Environmental faults stall the run instead of ending it (ADR-0007). A limit,
+  outage or expired login (`transient`, `auth`), an unknown or unavailable
+  model, or a session that cannot read the checkout (`model`,
+  `checkout_unreadable`) freezes the faulted issue with its checkout and harness
+  session. Nothing new starts, and the issue never hands off or uses an
+  attempt. Transient and auth faults clear by an automatic probe with backoff,
+  or at the reset time the harness reports; model and unreadable-checkout
+  faults clear on Resume. A cleared fault resumes the session by its harness
+  id, or restarts the step with a fresh session. Stop ends a frozen issue
+  `interrupted`. stderr prints `stall started` and `stall cleared` lines, and
+  the event log records both with the fault kind.
+- Run controls for each run: Pause and Resume (no new issue starts; held issues
+  keep their sessions), Stop (graceful: in-flight issues finish, then the run
+  ends) and End (hard: sessions are cut, issues end `interrupted`, the workspace
+  is kept and GitHub is untouched). Ctrl-C and SIGTERM in `drain` are End.
+  Each run records its outcome (`drained`, `stopped` or `ended`) in run state.
+
+- Edit `config.yaml` and each repository file in the web UI's Form tab: one
+  group per top-level key, each field showing when it applies, shared
+  `roles.default` and `roles.reviewer` assignments with their inheritors, the
+  `experimental` toggle for unverified harnesses, and the effective concurrency
+  cap. Edits keep comments and share the Raw tab's draft and save pipeline.
+  Validation now reports a role on an unverified harness that is not opted in
+  (`harnesses.<name>.experimental`), matching the startup check.
+
+- Edit `config.yaml` and each repository file in the web UI's Raw tab: a
+  lazily loaded Monaco YAML editor with schema hints, debounced validation with
+  inline diagnostics, a reviewed diff before saving, conflict reload on a
+  changed file, and a warning when `workspace` changes.
+
+- Run several issues at once. Each run starts eligible issues (every native
+  blocker closed) in queue order, up to `concurrency` in flight per run,
+  triage included, and `maxIssuesInFlight` across every run in the process.
+  Both caps are live. A merged dependency releases its dependents within the
+  run; dependents of an issue awaiting merge stay queued and the summary names
+  the blocker each one waits on. Event-log records from parallel issues interleave, each with its
+  issue. Run state saves stay serialized; a parallel run's active stage is
+  recorded only while one issue is in flight, and every in-flight issue is
+  saved as pending.
+
+- Settings are read again at each issue start (ADR-0010). Run-scoped keys
+  (`workspace`, `branch`, `intake`, `triage`, `labels`) stay fixed for the run.
+  Issue-scoped keys (`approval`, `harnesses`, `roles`, `limits`, `skills`,
+  `verify`, `merge`) are fixed when each issue starts, for every attempt and
+  review round. A frozen issue takes the current values when it resumes.
+  `--set` applies again on every re-read. Invalid settings stall the run with a
+  `config` fault and clear on the next valid change; startup checks cover only
+  the harness assignments a run has not checked yet. The event log records the
+  keys that changed between one issue's start and the next.
+
+### Changed
+
+- Run state version `19`: `activeIssue` is replaced by `inFlight` (one record
+  per issue in flight, with its step, checkpoint, worktree head and sessions),
+  `runSettings` saves the intake, hand-off labels and triage, `interrupted` is a
+  status, and `ended` takes a `reason`. Version `18` state is not migrated.
+- `ralphie drain` `--resume` is new; `130` now means the run is interrupted and
+  resumable, and End (server) ends a run as `complete` with outcome `ended`,
+  which cannot be resumed.
+- `drain` no longer exits with status `75` for a limit, outage or expired
+  login. Those faults stall the run until they clear, and the process waits.
+  Exit status `75` is removed; `1` is a failure and `130` an interruption.
+- Run state version `18` records each run's `runOutcome` and
+  `stopRequested`, an issue can end `interrupted`, and `issueSettings` holds
+  the issue-scoped settings every started issue ran with. Version `17` and
+  earlier state is not migrated; versions `18` and `19` are superseded by `20`.
+- Serve tracked repositories, read-only queue previews and raw config documents
+  through the guarded local API. Config saves require a matching ETag, validate
+  inherited settings, preserve comments and permissions, keep one rolling backup,
+  and report when each changed key applies. Tracking resolves GitHub casing;
+  untracking keeps run history and GitHub unchanged. Pin `yaml` to `2.9.1`.
+
+- `merge: auto` waits for required checks, repairs failing checks within the
+  review-round budget, and verifies base merges before non-force delivery.
+  Approved PRs are squash-merged (or merge-committed when squash is disabled),
+  with native auto-merge or human fallback for policy refusals. Issues close
+  only after the merged commit is confirmed in the base.
+
+- Include built browser assets in the npm package and verify packed UI delivery
+  through `bunx` in the package check and CI.
+
+- Add `ralphie run` with a guarded local browser server, per-launch authentication,
+  static UI delivery, `--open`, `--host` and `--port`.
+
+- The browser app is the operator UI: a repository rail with live run-status
+  dots and stalled badges, **+ Add repository**, and Global settings, plus Run,
+  History and Settings tabs per repository. The Run tab previews the queue,
+  starts a run, shows its issue tree with the stalled, paused, stopping and
+  interrupted banners, drives Pause, Resume, Stop and End, and hosts the
+  per-issue transcript pane (session chips, usage and the issue settings);
+  History lists finished runs with their summaries and replays one read-only;
+  Settings edits `config.yaml` and repository files in Form and Raw tabs.
+  Untracking is confirmed in the UI and refused while the repository has an
+  unfinished run.
+
+- Reconcile earlier delivery PRs before scheduling: ready PRs await merge,
+  merged PRs close issues, and drafts or closed unmerged PRs hand off. Human
+  merge policy hands proven no-change resolutions off as `already_resolved`.
+  Open PR hand-offs link the PR; foreign delivery pushes hand off safely.
+- Each run uses its own `<workspace>/<run-id>/` directory with one clone and
+  isolated issue worktrees, removed as issues finish. Cleanup deletes only the
+  current run's directory; other runs and run history are preserved.
+- Add the React browser app toolchain, split UI asset build and `dev:web` watch command.
+
+- Inline PR review findings preserve their diff side, so findings on deleted
+  lines attach to the old (`LEFT`) side instead of the new (`RIGHT`) side.
+
+- Deliver verified work through `ralphie/issue-<n>` branches and draft PRs,
+  with one combined COMMENT review per round and separate non-force fix pushes.
+  All delivery commits carry `Ralphie-Run` trailers. Approved PRs become ready
+  for review and are reported as `awaiting-merge`; issues remain open and
+  dependents queued. `merge: human` stops here; `auto` continues through checks and merge.
+  Direct delivery pushes to the configured branch are removed.
+- Run-state version 16 persists awaiting-merge outcomes with PR number, URL,
+  commit SHA and review count. Summary counts include `awaiting-merge`.
+  Issue artifacts retain the implementer summary and latest candidate commit.
+
+- Run history is per repository, at `<state>/ralphie/runs/<owner>/<repo>/<run-id>/`
+  (lowercased). The fixed prune-to-20 is replaced by `history.autoCleanup` and
+  `history.keep`: when a run finishes, the repository's oldest finished runs
+  beyond `keep` are deleted; active and interrupted runs and other
+  repositories are untouched. Flat pre-1.0 `runs/<run-id>/` directories are
+  ignored and can be deleted by hand.
+- Every `session_event` record carries `role` (one of the seven roles) and
+  `issue` (the issue number), so reviewers are told apart and sessions join to
+  issues.
+- `ralphie init` writes a `# yaml-language-server: $schema=...` modeline at
+  the top of `config.yaml`, pointing at the committed
+  `schema/config.schema.json` for the running version.
+  `bun run schema:generate` regenerates both config JSON Schemas.
+
+- The command surface is `ralphie drain owner/repo`, `run`, `init`, `models`
+  and `--version`/`--help`. A bare repository argument now fails with a pointer
+  to `ralphie drain owner/repo`; bare `ralphie` prints the help. `drain`
+  accepts `--set` paths into the repository's effective settings, never writes
+  a file, and exits `0` when the queue drained, `1` on failure and `130` on
+  Ctrl-C or SIGTERM (an interrupted, resumable run).
+- Output: without `--output json`, only the run id and run-history path, then
+  a final summary, go to stderr. `--output json` prints exactly the records
+  `events.jsonl` persists.
+- `drain` takes a run-history lock at `<state>/ralphie/lock` (`{ pid, kind,
+  url?, startedAt }`). A dead holder's lock is taken over with a notice; a
+  live one fails the command.
+
+- Configuration is now a directory: `config.yaml` plus one
+  `repos/<owner>/<repo>.yaml` per tracked repository. A repository is tracked
+  exactly when its file exists (an empty file is valid), and `ralphie` accepts
+  tracked repositories only. Settings layer as built-in defaults,
+  `config.yaml`, the repository file, then `--set`; relative paths resolve
+  against the file that sets them. An invalid repository file fails only that
+  repository.
+- `--config` now takes the directory holding `config.yaml` and `repos/`
+  instead of a file.
+- `ralphie init` writes a commented starter `config.yaml`, creates an empty
+  `repos/`, prints how to add repositories, and still refuses to overwrite an
+  existing `config.yaml`.
+- New keys are validated and layered: `maxIssuesInFlight` (default `4`),
+  `merge` (`auto | human`), `concurrency` (default `1`), `history.autoCleanup`
+  and `history.keep`.
+
+### Removed
+
+- The terminal UI, the plain-text output and the `@opentui/core` dependency,
+  with the pause and stop controls that only the UI used.
+
+- The `repos` and `defaultOwner` config keys. Move each `repos` entry into
+  `repos/<owner>/<repo>.yaml`; a bare repository name now always uses the
+  `gh` login.
+
+### Fixed
+
+- Automatic delivery supports private repositories whose GitHub plan has no
+  rulesets. Only GitHub's explicit feature-unavailable response is accepted;
+  classic branch protection and required checks remain enforced.
+- Sessions and review evidence resolve Git excludes through linked worktree metadata,
+  so issue worktrees can inject skills and publish evidence without `ENOTDIR` failures.
 
 ## [0.5.1] - 2026-10-12
 

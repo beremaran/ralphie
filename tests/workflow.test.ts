@@ -1,9 +1,8 @@
-import {
-    exitCodeForError,
-    RalphieExitCode,
-} from "../src/workflow/exit-code.ts";
-import { sessionFailure } from "../src/agent/sessions.ts";
-import { RunHaltedError } from "../src/shared/error.ts";
+import { exitCodeForError } from "../src/workflow/exit-code.ts";
+import { sessionFailure, sessionRequest } from "../src/agent/sessions.ts";
+import type { IssueSettings } from "../src/workflow/ports.ts";
+import type { Clock } from "../src/run/ports.ts";
+import { CONTINUE_PROMPT } from "../src/workflow/app/stall.ts";
 import { describe, expect, test } from "bun:test";
 
 import { type GitRepositoryService } from "../src/git/ports.ts";
@@ -45,7 +44,6 @@ import type {
 } from "../src/progress/ports.ts";
 import { makeTestProgressRecorder } from "./shared/progress-recorder.ts";
 import { countingIds, fixedClock, testLayout } from "./shared/test-values.ts";
-import { type RunControl } from "../src/run/ports.ts";
 import { type RunStateStoreService } from "../src/run/ports.ts";
 import {
     type RunState,
@@ -54,6 +52,10 @@ import {
 } from "../src/run/state.ts";
 import { type WorkspaceService } from "../src/workspace/ports.ts";
 import { workflow } from "../src/workflow/workflow.ts";
+import { makeRunControl } from "../src/run/app/run-control.ts";
+import { holdSessionsWhilePaused } from "../src/run/app/run-control.ts";
+import type { HarnessService } from "../src/harness/ports.ts";
+import { makeIssueSlotPool } from "../src/workflow/app/issue-slots.ts";
 import { IssueOrder, IssueSort } from "../src/github/domain.ts";
 import type { IssueWorkflowRuntime } from "../src/runtime.ts";
 import { RalphieError } from "../src/shared/error.ts";
@@ -119,6 +121,10 @@ const testRuntime = (
     progressEvents: ProgressUpdate[] = [],
 ): IssueWorkflowRuntime => {
     let listIndex = 0;
+    const artifactStores = new Map<
+        number,
+        Awaited<ReturnType<typeof makeIssueArtifactStore>>
+    >();
     let refreshIndex = 0;
     let outcomeIndex = 0;
     const closedIssues = new Set<number>();
@@ -141,6 +147,9 @@ const testRuntime = (
         },
     };
     const repository: GitRepositoryService = {
+        createWorktree: async () => {},
+        removeWorktree: async () => {},
+        worktreeHead: async () => undefined,
         verifyInstalled: async () => {
             calls.push("verifyGitInstalled");
             if (options.gitFailure) throw options.gitFailure;
@@ -289,7 +298,7 @@ const testRuntime = (
         githubIssueRelationships: relationships,
         githubIssueMutations: mutations,
         githubHandOff: options.handOffService ?? {
-            handOff: async () => ({ comment: "created" }),
+            handOff: async () => ({ comment: "created", commentId: 7 }),
         },
         gitRepository: repository,
         gitRepositoryInvariant: invariant,
@@ -312,6 +321,15 @@ const testRuntime = (
         clock: fixedClock(),
         ids: countingIds("test"),
         workspace,
+        issueArtifactStore: {
+            forIssue: async (issueNumber) => {
+                const existing = artifactStores.get(issueNumber);
+                if (existing !== undefined) return existing;
+                const created = await makeIssueArtifactStore(issueNumber);
+                artifactStores.set(issueNumber, created);
+                return created;
+            },
+        },
     };
 };
 
@@ -420,7 +438,118 @@ const baseOptions = {
     runId: "test-run",
 } as const;
 
+/** Lets queued callbacks and microtasks run before the next check. */
+const settleTurns = (): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Polls until the condition holds; fails the test if it never does. */
+const waitUntil = async (condition: () => boolean): Promise<void> => {
+    for (let turn = 0; turn < 500 && !condition(); turn += 1) {
+        await settleTurns();
+    }
+    if (!condition()) throw new Error("The expected run state never occurred.");
+};
+
+const stallEvents = (
+    events: ReadonlyArray<ProgressUpdate>,
+): ReadonlyArray<ProgressUpdate> =>
+    events.filter((event) => event.stage === "stall");
+
+/**
+ * Runs each issue's implementer session through the guarded harness the
+ * workflow hands the executor, as the real executors do.
+ */
+const sessionExecutor = (calls: string[]): IssueExecutorService => ({
+    execute: async (context) => {
+        const outcome = await context.agent.harness.run({
+            role: "implementer",
+            issue: context.issue.number,
+            harness: "claude",
+            prompt: "Implement the issue.",
+            directory: context.repositoryPath,
+            access: "safe",
+            timeoutMs: 60_000,
+        });
+        calls.push(
+            `session:${context.issue.number}:${outcome.ok ? "ok" : outcome.failure.kind}`,
+        );
+        if (!outcome.ok) throw sessionFailure("implementer", outcome.failure);
+        return {
+            kind: IssueExecutionOutcomeKind.Completed,
+            completion: "pushed-commit",
+            commitSha: "abc123",
+            reviewCount: 1,
+        };
+    },
+});
+
 describe("workflow", () => {
+    test("isolates each run and executes issues in disposable worktrees", async () => {
+        const calls: string[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        const runtime = testRuntime(calls, [], { executionContexts: contexts });
+        const worktrees: string[] = [];
+        const removed: string[] = [];
+        const isolatedRuntime = {
+            ...runtime,
+            gitRepository: {
+                ...runtime.gitRepository,
+                createWorktree: async (_clone: string, path: string) => {
+                    worktrees.push(path);
+                },
+                removeWorktree: async (_clone: string, path: string) => {
+                    removed.push(path);
+                },
+            },
+        };
+        await workflow(baseOptions, isolatedRuntime);
+        expect(calls).toContain("removeWorkspace:/tmp/ralphie/test-run");
+        expect(worktrees).toEqual(["/tmp/ralphie/test-run/issues/42"]);
+        expect(contexts[0]?.repositoryPath).toBe(
+            "/tmp/ralphie/test-run/issues/42",
+        );
+        expect(removed).toEqual(worktrees);
+    });
+
+    test("retains the issue worktree when Stop ends its stalled session", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const events: ProgressUpdate[] = [];
+        const control = makeRunControl();
+        const fake = makeFakeHarness({
+            roles: {
+                implementer: [
+                    { failure: { kind: "model", message: "Unknown model x" } },
+                ],
+            },
+        });
+        const runtime = testRuntime(
+            calls,
+            states,
+            {
+                issueLists: [[firstIssue]],
+                issueExecutor: sessionExecutor(calls),
+            },
+            events,
+        );
+        const removed: string[] = [];
+        const run = workflow(baseOptions, {
+            ...runtime,
+            gitRepository: {
+                ...runtime.gitRepository,
+                removeWorktree: async (_clone, path) => {
+                    removed.push(path);
+                },
+            },
+            harness: fake.service,
+            runControl: control,
+        });
+        await waitUntil(() => stallEvents(events).length === 1);
+        control.stop();
+        await run;
+        expect(removed).toEqual([]);
+    });
+
     test("executes an issue, persists completion, releases the agent, and cleans up", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
@@ -437,18 +566,26 @@ describe("workflow", () => {
         );
         expect(summary.counts.completed).toBe(1);
         expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
-        const started = states.find(
-            ({ activeIssue }) => activeIssue?.stage === "issue-execution",
+        const started = states.find(({ inFlight }) =>
+            inFlight?.some(({ stage }) => stage === "issue-execution"),
         );
-        expect(started?.activeIssue).toEqual({
-            issueNumber: 42,
-            stage: "issue-execution",
-        });
+        expect(started?.inFlight).toMatchObject([
+            {
+                issueNumber: 42,
+                stage: "issue-execution",
+            },
+        ]);
         expect(
             runStateSchema.parse({
                 ...started,
-                activeIssue: { issueNumber: 42, stage: "preflight" },
-            }).activeIssue?.stage,
+                inFlight: [
+                    {
+                        issueNumber: 42,
+                        stage: "preflight",
+                        checkpoint: { branch: "develop", head: "a".repeat(40) },
+                    },
+                ],
+            }).inFlight?.[0]?.stage,
         ).toBe("preflight");
         const resumed = runStateSchema.parse({
             ...started,
@@ -494,16 +631,17 @@ describe("workflow", () => {
         });
         expect(states.at(-1)?.queue.completedIssueNumbers).toEqual([42]);
         expect(calls).toEqual([
-            "removeWorkspace:/tmp/ralphie",
-            "prepareWorkspace:/tmp/ralphie",
+            "removeWorkspace:/tmp/ralphie/test-run",
+            "prepareWorkspace:/tmp/ralphie/test-run",
             "initializeGitHub",
             "verifyGitInstalled",
-            "prepareRepository:owner/repo:develop:/tmp/ralphie",
+            "prepareRepository:owner/repo:develop:/tmp/ralphie/test-run",
             "listIssues:owner/repo:bug:created:asc",
             "refreshIssue:42",
-            "executeIssue:42:/tmp/ralphie/repo:develop:codex",
+            "executeIssue:42:/tmp/ralphie/test-run/issues/42:develop:codex",
+            "refreshIssue:42",
             "closeIssue:42",
-            "removeWorkspace:/tmp/ralphie",
+            "removeWorkspace:/tmp/ralphie/test-run",
         ]);
         expect(events.some(({ stage }) => stage === "issue-execution")).toBe(
             true,
@@ -519,7 +657,7 @@ describe("workflow", () => {
                 handOffService: {
                     handOff: async () => {
                         handedOff = true;
-                        return { comment: "created" };
+                        return { comment: "created", commentId: 1 };
                     },
                 },
             }),
@@ -699,6 +837,13 @@ describe("workflow", () => {
                 }),
             }),
         );
+        expect(events).toContainEqual(
+            expect.objectContaining({
+                stage: "hand-off",
+                status: "succeeded",
+                details: expect.objectContaining({ commentId: 7 }),
+            }),
+        );
         expect(events.some(({ status }) => status === "hand-off")).toBe(true);
         expect(calls).not.toContain("closeIssue:42");
     });
@@ -838,7 +983,7 @@ describe("workflow", () => {
                 handOffService: {
                     handOff: async (_repo, issueNumber, input) => {
                         handOffs.push({ issueNumber, input });
-                        return { comment: "created" };
+                        return { comment: "created", commentId: 1 };
                     },
                 },
             }),
@@ -899,7 +1044,7 @@ describe("workflow", () => {
                     handOffService: {
                         handOff: async (_repo, _issueNumber, input) => {
                             handOffs.push(input);
-                            return { comment: "created" };
+                            return { comment: "created", commentId: 1 };
                         },
                     },
                 }),
@@ -949,7 +1094,9 @@ describe("workflow", () => {
                     onStateSave: (state) => {
                         if (
                             !savedOutcome &&
-                            state.activeIssue?.issueNumber === 42 &&
+                            state.inFlight?.some(
+                                ({ issueNumber }) => issueNumber === 42,
+                            ) === true &&
                             state.checkout?.head === "head-1" &&
                             state.queue.pending
                                 .map(({ number }) => number)
@@ -972,7 +1119,9 @@ describe("workflow", () => {
 
         const pendingState = states.find(
             (state) =>
-                state.activeIssue?.issueNumber === 42 &&
+                state.inFlight?.some(
+                    ({ issueNumber }) => issueNumber === 42,
+                ) === true &&
                 state.outcomes.some(({ issueNumber }) => issueNumber === 42),
         );
         if (pendingState === undefined) {
@@ -981,7 +1130,7 @@ describe("workflow", () => {
         expect(pendingState).toMatchObject({
             status: RunStateStatus.Active,
             runId: "test-run",
-            activeIssue: { issueNumber: 42, stage: "hand-off" },
+            inFlight: [{ issueNumber: 42, stage: "hand-off" }],
             checkout: { branch: "develop", head: "head-1" },
             queue: {
                 pending: [
@@ -1106,7 +1255,9 @@ describe("workflow", () => {
         expect(
             states.some(
                 (state) =>
-                    state.activeIssue?.issueNumber === 42 &&
+                    state.inFlight?.some(
+                        ({ issueNumber }) => issueNumber === 42,
+                    ) === true &&
                     state.queue.pending
                         .map(({ number }) => number)
                         .includes(42),
@@ -1151,133 +1302,161 @@ describe("workflow", () => {
         expect(calls).toContain("restoreCheckout");
     });
 
-    test("a deferred issue halts the queue, changes nothing and names the reset time", async () => {
+    test("a transient fault freezes the issue, resumes its session by id and completes without a hand-off", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
-        await expect(
-            workflow(
-                baseOptions,
-                testRuntime(calls, states, {
-                    issueLists: [[firstIssue, secondIssue]],
-                    outcomes: [
-                        {
-                            kind: IssueExecutionOutcomeKind.Deferred,
-                            reason: "You've hit your session limit",
-                            cause: "transient",
+        const events: ProgressUpdate[] = [];
+        const fake = makeFakeHarness({
+            roles: {
+                implementer: [
+                    {
+                        failure: {
+                            kind: "transient",
+                            message: "You've hit your session limit",
                             resetHint: "3:10pm",
+                            harnessSessionID: "claude-session-1",
                         },
-                    ],
-                }),
-            ),
-        ).rejects.toMatchObject({
-            message: expect.stringMatching(
-                /Run halted at issue #\d+.*left untouched.*resets 3:10pm/,
-            ),
+                    },
+                    { text: "done", harnessSessionID: "claude-session-1" },
+                ],
+            },
         });
-        expect(
-            exitCodeForError(
-                new RunHaltedError({ message: "x" }),
-                new AbortController().signal,
+        await workflow(baseOptions, {
+            ...testRuntime(
+                calls,
+                states,
+                {
+                    issueLists: [[firstIssue]],
+                    issueExecutor: sessionExecutor(calls),
+                },
+                events,
             ),
-        ).toBe(RalphieExitCode.Halted);
-        // The command boundary wraps errors; the halt must survive the wrap.
-        expect(
-            exitCodeForError(
-                new Error("wrapped", {
-                    cause: new RunHaltedError({ message: "x" }),
-                }),
-                new AbortController().signal,
-            ),
-        ).toBe(RalphieExitCode.Halted);
-        expect(
-            calls.filter((call) => call.startsWith("executeIssue:")),
-        ).toHaveLength(1);
-        expect(calls).toContain("restoreCheckout");
-        expect(calls.some((call) => /handOff|close|label/i.test(call))).toBe(
-            false,
-        );
+            harness: fake.service,
+        });
+        expect(fake.requests).toHaveLength(2);
+        expect(fake.requests[1]).toMatchObject({
+            resumeSessionID: "claude-session-1",
+            prompt: CONTINUE_PROMPT,
+        });
+        expect(calls.filter((call) => call.startsWith("session:"))).toEqual([
+            "session:42:ok",
+        ]);
+        expect(calls.some((call) => /hand-?off/i.test(call))).toBe(false);
+        expect(stallEvents(events)).toMatchObject([
+            { status: "started", details: { fault: "transient" } },
+            { status: "succeeded", details: { fault: "transient" } },
+        ]);
         expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
-        expect(states.at(-1)?.outcomes[0]).toMatchObject({
-            outcome: { kind: IssueExecutionOutcomeKind.Deferred },
-        });
     });
 
-    test("a rejected model restores the checkout and stops the queue with exit 1", async () => {
+    test("a model fault waits for Resume, and each Resume probes the session once", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
-        let error: unknown;
-        try {
-            await workflow(
-                baseOptions,
-                testRuntime(calls, states, {
-                    issueLists: [[firstIssue, secondIssue]],
-                    outcomes: [
-                        {
-                            kind: IssueExecutionOutcomeKind.Deferred,
-                            cause: "model",
-                            reason: "Unknown model no-such-model",
-                        },
-                    ],
-                }),
-            );
-        } catch (failure) {
-            error = failure;
-        }
-        expect(error).toBeInstanceOf(RalphieError);
-        expect(exitCodeForError(error, new AbortController().signal)).toBe(
-            RalphieExitCode.Failure,
-        );
-        expect((error as RalphieError).message).toContain(
-            "correct the model configuration",
-        );
-        expect(
-            calls.filter((call) => call.startsWith("executeIssue:")),
-        ).toHaveLength(1);
-        expect(calls).toContain("restoreCheckout");
-        expect(calls.some((call) => /handOff|close|label/i.test(call))).toBe(
-            false,
-        );
-        expect(states.at(-1)?.outcomes[0]).toMatchObject({
-            outcome: { kind: "deferred", cause: "model" },
+        const events: ProgressUpdate[] = [];
+        const control = makeRunControl();
+        const fake = makeFakeHarness({
+            roles: {
+                implementer: [
+                    { failure: { kind: "model", message: "Unknown model x" } },
+                    { failure: { kind: "model", message: "Unknown model x" } },
+                    { text: "done" },
+                ],
+            },
         });
-        expect(runStateSchema.safeParse(states.at(-1)).success).toBe(true);
+        const run = workflow(baseOptions, {
+            ...testRuntime(
+                calls,
+                states,
+                {
+                    issueLists: [[firstIssue]],
+                    issueExecutor: sessionExecutor(calls),
+                },
+                events,
+            ),
+            harness: fake.service,
+            runControl: control,
+        });
+        await waitUntil(() => stallEvents(events).length === 1);
+        await settleTurns();
+        expect(fake.requests).toHaveLength(1);
+        control.resume();
+        await waitUntil(() => fake.requests.length === 2);
+        await settleTurns();
+        await settleTurns();
+        expect(stallEvents(events).map((event) => event.status)).toEqual([
+            "started",
+        ]);
+        control.resume();
+        await run;
+        expect(fake.requests).toHaveLength(3);
+        expect(stallEvents(events).map((event) => event.status)).toEqual([
+            "started",
+            "succeeded",
+        ]);
+        expect(calls.filter((call) => call.startsWith("session:"))).toEqual([
+            "session:42:ok",
+        ]);
     });
 
-    test("a session that cannot read the checkout stops the queue with exit 1", async () => {
+    test("a stalled run starts nothing new, and Stop ends the frozen issue interrupted", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
-        let error: unknown;
-        try {
-            await workflow(
-                baseOptions,
-                testRuntime(calls, states, {
-                    issueLists: [[firstIssue, secondIssue]],
-                    outcomes: [
-                        {
-                            kind: IssueExecutionOutcomeKind.Deferred,
-                            cause: "checkout_unreadable",
-                            reason: "The standards-reviewer session could not read the checkout.",
-                        },
-                    ],
-                }),
-            );
-        } catch (failure) {
-            error = failure;
-        }
-        expect(error).toBeInstanceOf(RalphieError);
-        expect(error).not.toBeInstanceOf(RunHaltedError);
-        expect(exitCodeForError(error, new AbortController().signal)).toBe(
-            RalphieExitCode.Failure,
+        const events: ProgressUpdate[] = [];
+        const control = makeRunControl();
+        const fake = makeFakeHarness({
+            roles: {
+                implementer: (request) =>
+                    request.issue === 42
+                        ? {
+                              failure: {
+                                  kind: "model",
+                                  message: "Unknown model x",
+                              },
+                          }
+                        : { text: "done" },
+            },
+        });
+        const run = workflow(
+            { ...baseOptions, concurrency: 2 },
+            {
+                ...testRuntime(
+                    calls,
+                    states,
+                    {
+                        issueLists: [
+                            [
+                                firstIssue,
+                                secondIssue,
+                                { ...firstIssue, number: 44 },
+                            ],
+                        ],
+                        issueExecutor: sessionExecutor(calls),
+                    },
+                    events,
+                ),
+                harness: fake.service,
+                runControl: control,
+            },
         );
-        expect((error as RalphieError).message).toContain(
-            "fix the harness's read-only access",
-        );
+        await waitUntil(() => calls.includes("session:43:ok"));
+        await waitUntil(() => stallEvents(events).length === 1);
+        for (let turn = 0; turn < 5; turn += 1) await settleTurns();
+        expect(calls.some((call) => call.includes(":44"))).toBe(false);
+        control.stop();
+        const summary = await run;
         expect(
-            calls.filter((call) => call.startsWith("executeIssue:")),
-        ).toHaveLength(1);
-        expect(calls.some((call) => /handOff|close|label/i.test(call))).toBe(
+            summary.outcomes.find(({ issueNumber }) => issueNumber === 42)
+                ?.outcome.kind,
+        ).toBe(IssueExecutionOutcomeKind.Interrupted);
+        expect(calls.some((call) => call.includes(":44"))).toBe(false);
+        expect(calls.some((call) => /hand-?off|closeIssue:42/.test(call))).toBe(
             false,
         );
+        expect(stallEvents(events).map((event) => event.status)).toEqual([
+            "started",
+            "info",
+        ]);
+        expect(states.at(-1)?.runOutcome).toEqual({ kind: "stopped" });
         expect(runStateSchema.safeParse(states.at(-1)).success).toBe(true);
     });
 
@@ -1295,10 +1474,9 @@ describe("workflow", () => {
             ),
         ).rejects.toThrow("close response lost");
         expect(calls).toContain("closeIssue:42");
-        expect(states.at(-1)?.activeIssue).toEqual({
-            issueNumber: 42,
-            stage: "issue-closure",
-        });
+        expect(states.at(-1)?.inFlight).toMatchObject([
+            { issueNumber: 42, stage: "issue-closure" },
+        ]);
         expect(
             states.at(-1)?.queue.pending.map(({ number }) => number),
         ).toEqual([42]);
@@ -1321,7 +1499,7 @@ describe("workflow", () => {
                 }),
             ),
         ).rejects.toThrow("cleanup failed");
-        expect(calls).toEqual(["removeWorkspace:/tmp/ralphie"]);
+        expect(calls).toEqual(["removeWorkspace:/tmp/ralphie/test-run"]);
     });
 
     test("stops when preflight authentication fails", async () => {
@@ -1337,30 +1515,33 @@ describe("workflow", () => {
             ),
         ).rejects.toThrow("not logged in");
         expect(calls).toEqual([
-            "removeWorkspace:/tmp/ralphie",
-            "prepareWorkspace:/tmp/ralphie",
+            "removeWorkspace:/tmp/ralphie/test-run",
+            "prepareWorkspace:/tmp/ralphie/test-run",
             "initializeGitHub",
         ]);
     });
 
     test.each([
-        ["github", ["prepareWorkspace:/tmp/ralphie", "initializeGitHub"]],
+        [
+            "github",
+            ["prepareWorkspace:/tmp/ralphie/test-run", "initializeGitHub"],
+        ],
         [
             "repository",
             [
-                "prepareWorkspace:/tmp/ralphie",
+                "prepareWorkspace:/tmp/ralphie/test-run",
                 "initializeGitHub",
                 "verifyGitInstalled",
-                "prepareRepository:owner/repo:develop:/tmp/ralphie",
+                "prepareRepository:owner/repo:develop:/tmp/ralphie/test-run",
             ],
         ],
         [
             "issues",
             [
-                "prepareWorkspace:/tmp/ralphie",
+                "prepareWorkspace:/tmp/ralphie/test-run",
                 "initializeGitHub",
                 "verifyGitInstalled",
-                "prepareRepository:owner/repo:develop:/tmp/ralphie",
+                "prepareRepository:owner/repo:develop:/tmp/ralphie/test-run",
                 "listIssues:owner/repo:bug:created:asc",
             ],
         ],
@@ -1383,11 +1564,13 @@ describe("workflow", () => {
                 ),
             ).rejects.toThrow("Run cancelled");
             expect(calls).toEqual([
-                "removeWorkspace:/tmp/ralphie",
+                "removeWorkspace:/tmp/ralphie/test-run",
                 ...expectedCalls,
             ]);
             expect(
-                calls.filter((call) => call === "removeWorkspace:/tmp/ralphie"),
+                calls.filter(
+                    (call) => call === "removeWorkspace:/tmp/ralphie/test-run",
+                ),
             ).toHaveLength(1);
             expect(states).toHaveLength(0);
         },
@@ -1413,17 +1596,19 @@ describe("workflow", () => {
         ).rejects.toThrow("Run cancelled");
         expect(
             calls.filter((call) => call.startsWith("executeIssue:")),
-        ).toEqual(["executeIssue:42:/tmp/ralphie/repo:develop:claude"]);
+        ).toEqual([
+            "executeIssue:42:/tmp/ralphie/test-run/issues/42:develop:claude",
+        ]);
         expect(calls).not.toContain(
-            "executeIssue:51:/tmp/ralphie/repo:develop:claude",
+            "executeIssue:51:/tmp/ralphie/test-run/issues/51:develop:claude",
         );
-        expect(states.at(-1)?.status).toBe(RunStateStatus.Active);
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Interrupted);
         expect(
             states.at(-1)?.queue.pending.map(({ number }) => number),
         ).toEqual([51]);
     });
 
-    test("restores the active checkout and saves active state on cancellation", async () => {
+    test("an interrupt keeps the active worktree and saves the run as interrupted", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
         const controller = new AbortController();
@@ -1433,11 +1618,17 @@ describe("workflow", () => {
                 testRuntime(calls, states, { abortOnExecute: controller }),
             ),
         ).rejects.toThrow("Run cancelled");
-        expect(states.at(-1)?.status).toBe(RunStateStatus.Active);
-        expect(states.at(-1)?.activeIssue?.issueNumber).toBe(42);
-        expect(calls).toContain("restoreCheckout");
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Interrupted);
+        expect(states.at(-1)?.runOutcome).toBeUndefined();
+        expect(states.at(-1)?.inFlight).toMatchObject([
+            { issueNumber: 42, stage: "issue-execution" },
+        ]);
+        expect(calls).not.toContain("restoreCheckout");
+        // Only the workspace the run started with is removed; the interrupt keeps it.
         expect(
-            calls.filter((call) => call === "removeWorkspace:/tmp/ralphie"),
+            calls.filter(
+                (call) => call === "removeWorkspace:/tmp/ralphie/test-run",
+            ),
         ).toHaveLength(1);
     });
 
@@ -1472,8 +1663,9 @@ describe("workflow", () => {
             calls.indexOf("listIssues:owner/repo:bug:created:asc"),
         ).toBeLessThan(calls.indexOf("refreshIssue:42"));
         expectNoIssueWork(calls);
+        // A failure stops the run mid-way, so it stays resumable, like an interrupt.
         expect(states.at(-1)).toMatchObject({
-            status: RunStateStatus.Active,
+            status: RunStateStatus.Interrupted,
             queue: { processedCount: 0 },
         });
         expect(
@@ -1522,128 +1714,6 @@ describe("workflow", () => {
             message:
                 "Live reconciliation found that the issue is no longer open.",
         });
-    });
-
-    test("stops the queue after the active issue when the run control requests it", async () => {
-        const calls: string[] = [];
-        const states: RunState[] = [];
-        const events: ProgressUpdate[] = [];
-        let stopRequested = false;
-        const summary = await workflow(
-            {
-                ...baseOptions,
-                control: {
-                    waitForQueue: async () => {},
-                    stopAfterCurrent: () => stopRequested,
-                },
-            },
-            testRuntime(
-                calls,
-                states,
-                {
-                    issueLists: [[firstIssue, secondIssue]],
-                    executeGate: async (context) => {
-                        if (context.issue.number === 42) {
-                            stopRequested = true;
-                        }
-                    },
-                },
-                events,
-            ),
-        );
-
-        expect(calls).toContainEqual(
-            expect.stringContaining("executeIssue:42"),
-        );
-        expect(calls).not.toContainEqual(
-            expect.stringContaining("executeIssue:43"),
-        );
-        expect(summary.outcomes.map(({ issueNumber }) => issueNumber)).toEqual([
-            42,
-        ]);
-        expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
-        expect(events.at(-1)).toMatchObject({
-            stage: "run",
-            status: "succeeded",
-            message: expect.stringContaining("Run stopped by request"),
-        });
-    });
-
-    test("waits for the run control before starting the next issue", async () => {
-        const calls: string[] = [];
-        const states: RunState[] = [];
-        let paused = true;
-        const waiters: Array<() => void> = [];
-        const control: RunControl = {
-            waitForQueue: () =>
-                paused
-                    ? new Promise<void>((resolve) => {
-                          waiters.push(resolve);
-                      })
-                    : Promise.resolve(),
-            stopAfterCurrent: () => false,
-        };
-        const running = workflow(
-            { ...baseOptions, control },
-            testRuntime(calls, states, {
-                issueLists: [[firstIssue, secondIssue]],
-            }),
-        );
-
-        let reachedGate = false;
-        for (let attempt = 0; attempt < 1000 && !reachedGate; attempt += 1) {
-            reachedGate = waiters.length > 0;
-            if (!reachedGate) await Bun.sleep(0);
-        }
-        expect(reachedGate).toBe(true);
-        expect(calls).not.toContainEqual(
-            expect.stringContaining("executeIssue:42"),
-        );
-
-        paused = false;
-        for (const resolve of waiters.splice(0)) resolve();
-
-        const summary = await running;
-        expect(calls).toContainEqual(
-            expect.stringContaining("executeIssue:42"),
-        );
-        expect(calls).toContainEqual(
-            expect.stringContaining("executeIssue:43"),
-        );
-        expect(summary.outcomes.map(({ issueNumber }) => issueNumber)).toEqual([
-            42, 43,
-        ]);
-    });
-
-    test("cancels a paused queue instead of waiting for the gate", async () => {
-        const calls: string[] = [];
-        const states: RunState[] = [];
-        const controller = new AbortController();
-        let gateCalls = 0;
-        const control: RunControl = {
-            waitForQueue: () => {
-                gateCalls += 1;
-                return new Promise<void>(() => {});
-            },
-            stopAfterCurrent: () => false,
-        };
-        const running = workflow(
-            { ...baseOptions, control, signal: controller.signal },
-            testRuntime(calls, states, {
-                issueLists: [[firstIssue, secondIssue]],
-            }),
-        );
-
-        for (let attempt = 0; attempt < 1000 && gateCalls === 0; attempt += 1) {
-            await Bun.sleep(0);
-        }
-        expect(gateCalls).toBeGreaterThan(0);
-
-        controller.abort();
-        await expect(running).rejects.toThrow("Run cancelled");
-        expect(calls).not.toContainEqual(
-            expect.stringContaining("executeIssue:42"),
-        );
     });
 
     test("hands the harness and the resolved role assignments to the executor and the run state", async () => {
@@ -1803,7 +1873,7 @@ describe("workflow", () => {
                     processedCount: 0,
                 },
             });
-            expect(completedState?.activeIssue).toBeUndefined();
+            expect(completedState?.inFlight).toBeUndefined();
             if (completedState === undefined)
                 throw new Error("Missing completed state");
         },
@@ -2052,6 +2122,37 @@ describe("workflow native blockers", () => {
         });
     });
 
+    test("a ready PR awaits merge without closing its issue or releasing dependents", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const outcome = {
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+            pullRequestNumber: 123,
+            pullRequestUrl: "https://github.com/owner/repo/pull/123",
+            commitSha: "abc123",
+            reviewCount: 2,
+        } as const;
+        const summary = await workflow(
+            baseOptions,
+            testRuntime(calls, states, {
+                issueLists: [[secondIssue, firstIssue]],
+                blockers: { 43: [firstIssue] },
+                outcomes: [outcome],
+            }),
+        );
+        expect(executedNumbers(calls)).toEqual([42]);
+        expect(calls.some((call) => call.startsWith("close:"))).toBe(false);
+        expect(summary.counts[IssueExecutionOutcomeKind.AwaitingMerge]).toBe(1);
+        expect(summary.outcomes).toContainEqual({ issueNumber: 42, outcome });
+        expect(
+            states.at(-1)?.queue.pending.map((entry) => entry.number),
+        ).toContain(43);
+        expect(runStateSchema.parse(states.at(-1)).outcomes).toContainEqual({
+            issueNumber: 42,
+            outcome,
+        });
+    });
+
     test("reconsiders a dependent after its native blocker completes", async () => {
         const calls: string[] = [];
         const states: RunState[] = [];
@@ -2228,7 +2329,7 @@ describe("workflow native blockers", () => {
             ),
         ).rejects.toThrow("Run cancelled");
         expect(executedNumbers(calls)).toEqual([]);
-        expect(states.at(-1)?.status).toBe(RunStateStatus.Active);
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Interrupted);
         expect(
             states.at(-1)?.queue.pending.map(({ number }) => number),
         ).toEqual([42]);
@@ -2396,7 +2497,7 @@ describe("workflow AFK triage", () => {
         expect(input.replaceLabels).toEqual(Object.values(stateLabels));
         expectCallOrder(calls, [
             "promote:50",
-            "executeIssue:50:/tmp/ralphie/repo:develop:claude",
+            "executeIssue:50:/tmp/ralphie/test-run/issues/50:develop:claude",
             "closeIssue:50",
         ]);
         expect(summary.counts.completed).toBe(1);
@@ -2427,7 +2528,7 @@ describe("workflow AFK triage", () => {
                 handOffService: {
                     handOff: async (_repo, _issue, input) => {
                         handOffs.push(input);
-                        return { comment: "created" };
+                        return { comment: "created", commentId: 1 };
                     },
                 },
             }),
@@ -2480,6 +2581,34 @@ describe("workflow AFK triage", () => {
         expect(summary.outcomes[0]?.outcome).toMatchObject({
             completion: "already-resolved",
         });
+    });
+
+    test("human merge policy leaves an already implemented triage issue open", async () => {
+        const calls: string[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const summary = await workflow(
+            { ...baseOptions, merge: "human", triage: triageOptions },
+            testRuntime(calls, [], {
+                issueLists: [[], [candidate(50, [])]],
+                triageService: scriptedTriage({
+                    50: {
+                        kind: "already-implemented",
+                        summary: "Already present.",
+                        evidence: ["src/thing.ts"],
+                    },
+                }),
+                handOffService: {
+                    handOff: async (_repo, _issue, input) => {
+                        handOffs.push(input);
+                        return { comment: "created", commentId: 1 };
+                    },
+                },
+            }),
+        );
+        expect(calls).not.toContain("closeIssue:50");
+        expect(summary.counts[IssueExecutionOutcomeKind.HandOff]).toBe(1);
+        expect(handOffs[0]?.body).toContain("already_resolved");
+        expect(handOffs[0]?.body).toContain("src/thing.ts");
     });
 
     test("an invalid triage model stops before promoting or executing issues", async () => {
@@ -2572,5 +2701,1520 @@ describe("workflow AFK triage", () => {
                 ?.outcomes.find(({ issueNumber }) => issueNumber === 50)
                 ?.outcome,
         ).toMatchObject({ kind: "failed" });
+    });
+});
+
+describe("existing pull request delivery", () => {
+    test("a ready pull request is awaiting merge without running a session or closing its issue", async () => {
+        const calls: string[] = [];
+        const runtime = testRuntime(calls, []);
+        const summary = await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: {
+                lookupByBranch: async () => ({
+                    number: 12,
+                    url: "https://github.com/owner/repo/pull/12",
+                    nodeId: "PR12",
+                    state: "open",
+                    draft: false,
+                    headSha: "abc",
+                }),
+            },
+        });
+        expect(summary.counts[IssueExecutionOutcomeKind.AwaitingMerge]).toBe(1);
+        expect(
+            calls.some(
+                (call) =>
+                    call.startsWith("executeIssue:") ||
+                    call.startsWith("closeIssue:"),
+            ),
+        ).toBe(false);
+    });
+});
+
+for (const previous of ["merged", "closed", "draft"] as const) {
+    test(`an earlier ${previous} pull request is reconciled without reimplementation`, async () => {
+        const calls: string[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created", commentId: 1 };
+                },
+            },
+        });
+        const summary = await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: {
+                lookupByBranch: async () => ({
+                    number: 12,
+                    url: "https://github.com/owner/repo/pull/12",
+                    nodeId: "PR12",
+                    state: previous === "draft" ? "open" : previous,
+                    draft: previous === "draft",
+                    headSha: "abc",
+                }),
+            },
+        });
+        expect(calls.some((call) => call.startsWith("executeIssue:"))).toBe(
+            false,
+        );
+        if (previous === "merged") {
+            expect(calls).toContain("closeIssue:42");
+            expect(summary.counts.completed).toBe(1);
+        } else {
+            expect(calls).not.toContain("closeIssue:42");
+            expect(handOffs[0]?.label).toBe("ready-for-human");
+            expect(handOffs[0]?.body).toContain(
+                "https://github.com/owner/repo/pull/12",
+            );
+        }
+    });
+}
+
+describe("orphaned draft adoption (ADR-0009)", () => {
+    const draft = {
+        number: 12,
+        url: "https://github.com/owner/repo/pull/12",
+        nodeId: "PR12",
+        state: "open" as const,
+        draft: true,
+        headSha: "old",
+    };
+    const delivery = (
+        commits: Array<{ sha: string; parents: number; message: string }>,
+    ) => ({
+        head: "e".repeat(40),
+        fixedPoint: "f".repeat(40),
+        commits,
+    });
+    const ralphieRun = (sha: string) => ({
+        sha,
+        parents: 1,
+        message: "Candidate\n\nRalphie-Run: earlier-run",
+    });
+
+    test("an open draft whose commits are all Ralphie's is adopted and its head is reviewed", async () => {
+        const calls: string[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            executionContexts: contexts,
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created", commentId: 1 };
+                },
+            },
+        });
+        const summary = await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: { lookupByBranch: async () => draft },
+            gitDeliveryBranches: {
+                prepare: async () => "unused",
+                inspect: async () =>
+                    delivery([
+                        ralphieRun("1".repeat(40)),
+                        ralphieRun("2".repeat(40)),
+                    ]),
+            },
+        });
+        expect(handOffs).toEqual([]);
+        expect(calls.some((call) => call.startsWith("executeIssue:42"))).toBe(
+            true,
+        );
+        expect(contexts[0]?.adoption).toEqual({
+            pullRequest: {
+                number: 12,
+                url: "https://github.com/owner/repo/pull/12",
+                nodeId: "PR12",
+            },
+            head: "e".repeat(40),
+            fixedPoint: "f".repeat(40),
+        });
+        expect(summary.counts[IssueExecutionOutcomeKind.Completed]).toBe(1);
+    });
+
+    test("a draft with a commit Ralphie did not write is handed off with the draft linked, unexecuted", async () => {
+        const calls: string[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            executionContexts: contexts,
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created", commentId: 1 };
+                },
+            },
+        });
+        await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: { lookupByBranch: async () => draft },
+            gitDeliveryBranches: {
+                prepare: async () => "unused",
+                inspect: async () =>
+                    delivery([
+                        ralphieRun("1".repeat(40)),
+                        {
+                            sha: "h".repeat(40),
+                            parents: 1,
+                            message: "Hand edit",
+                        },
+                    ]),
+            },
+        });
+        expect(calls.some((call) => call.startsWith("executeIssue:"))).toBe(
+            false,
+        );
+        expect(contexts).toEqual([]);
+        expect(handOffs[0]?.label).toBe("ready-for-human");
+        expect(handOffs[0]?.body).toContain(draft.url);
+    });
+
+    test("a draft with no readable delivery branch is handed off rather than adopted", async () => {
+        const calls: string[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created", commentId: 1 };
+                },
+            },
+        });
+        await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: { lookupByBranch: async () => draft },
+            gitDeliveryBranches: {
+                prepare: async () => "unused",
+                inspect: async () => undefined,
+            },
+        });
+        expect(calls.some((call) => call.startsWith("executeIssue:"))).toBe(
+            false,
+        );
+        expect(handOffs[0]?.body).toContain(draft.url);
+    });
+});
+
+describe("pushed branch without its draft (ADR-0009)", () => {
+    const ralphieRun = (sha: string) => ({
+        sha,
+        parents: 1,
+        message: "Candidate\n\nRalphie-Run: earlier-run",
+    });
+
+    test("a Ralphie-only branch with no draft is adopted without a pull request", async () => {
+        const calls: string[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            executionContexts: contexts,
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created", commentId: 1 };
+                },
+            },
+        });
+        await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: { lookupByBranch: async () => undefined },
+            gitDeliveryBranches: {
+                prepare: async () => "unused",
+                inspect: async () => ({
+                    head: "e".repeat(40),
+                    fixedPoint: "f".repeat(40),
+                    commits: [ralphieRun("1".repeat(40))],
+                }),
+            },
+        });
+        expect(handOffs).toEqual([]);
+        expect(contexts[0]?.adoption).toEqual({
+            head: "e".repeat(40),
+            fixedPoint: "f".repeat(40),
+        });
+        expect(calls.some((call) => call.startsWith("executeIssue:42"))).toBe(
+            true,
+        );
+    });
+
+    test("a branch with commits Ralphie did not write and no draft is handed off, linking the branch", async () => {
+        const calls: string[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        const runtime = testRuntime(calls, [], {
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created", commentId: 1 };
+                },
+            },
+        });
+        await workflow(baseOptions, {
+            ...runtime,
+            githubPullRequests: { lookupByBranch: async () => undefined },
+            gitDeliveryBranches: {
+                prepare: async () => "unused",
+                inspect: async () => ({
+                    head: "e".repeat(40),
+                    fixedPoint: "f".repeat(40),
+                    commits: [
+                        {
+                            sha: "h".repeat(40),
+                            parents: 1,
+                            message: "Hand edit",
+                        },
+                    ],
+                }),
+            },
+        });
+        expect(calls.some((call) => call.startsWith("executeIssue:"))).toBe(
+            false,
+        );
+        expect(handOffs[0]?.label).toBe("ready-for-human");
+        expect(handOffs[0]?.body).toContain(
+            "https://github.com/owner/repo/tree/ralphie/issue-42",
+        );
+    });
+});
+
+test("human merge policy hands verified no-change resolution to a human with its evidence", async () => {
+    const calls: string[] = [];
+    const handOffs: GitHubHandOffInput[] = [];
+    const summary = await workflow(
+        { ...baseOptions, merge: "human" },
+        testRuntime(calls, [], {
+            outcomes: [
+                {
+                    kind: IssueExecutionOutcomeKind.Completed,
+                    completion: "already-resolved",
+                    resolutionSummary: "Already supported.",
+                    evidence: ["src/options.ts supports this flag."],
+                },
+            ],
+            handOffService: {
+                handOff: async (_repo, _issue, input) => {
+                    handOffs.push(input);
+                    return { comment: "created", commentId: 1 };
+                },
+            },
+        }),
+    );
+    expect(calls).not.toContain("closeIssue:42");
+    expect(summary.counts[IssueExecutionOutcomeKind.HandOff]).toBe(1);
+    expect(handOffs[0]?.body).toContain("already_resolved");
+    expect(handOffs[0]?.body).toContain("src/options.ts supports this flag.");
+});
+
+test("a hand-off after opening a pull request links it instead of local patch diagnostics", async () => {
+    const calls: string[] = [];
+    const handOffs: GitHubHandOffInput[] = [];
+    let reads = 0;
+    const runtime = testRuntime(calls, [], {
+        outcomes: [
+            {
+                kind: IssueExecutionOutcomeKind.HandOff,
+                reason: HandOffReason.ImplementationExhausted,
+                summary: "Review budget exhausted.",
+                evidence: ["A review requested changes."],
+                questions: ["Finish the pull request."],
+                diagnosticsPath: "/tmp/patch",
+            },
+        ],
+        handOffService: {
+            handOff: async (_repo, _issue, input) => {
+                handOffs.push(input);
+                return { comment: "created", commentId: 1 };
+            },
+        },
+    });
+    await workflow(baseOptions, {
+        ...runtime,
+        githubPullRequests: {
+            lookupByBranch: async () =>
+                ++reads === 1
+                    ? undefined
+                    : {
+                          number: 12,
+                          url: "https://github.com/owner/repo/pull/12",
+                          nodeId: "PR12",
+                          state: "open",
+                          draft: true,
+                          headSha: "abc",
+                      },
+        },
+    });
+    expect(handOffs[0]?.body).toContain(
+        "https://github.com/owner/repo/pull/12",
+    );
+    expect(handOffs[0]?.body).not.toContain("/tmp/patch");
+});
+describe("workflow parallel scheduling", () => {
+    const issueNumbered = (
+        number: number,
+        extra: Partial<GitHubIssue> = {},
+    ) => ({
+        ...firstIssue,
+        number,
+        title: `Issue ${number}`,
+        url: `https://github.com/owner/repo/issues/${number}`,
+        ...extra,
+    });
+    const gatedExecution = () => {
+        const started: number[] = [];
+        const releases = new Map<number, () => void>();
+        const executeGate = (context: IssueExecutionContext) =>
+            new Promise<void>((resolve) => {
+                started.push(context.issue.number);
+                releases.set(context.issue.number, resolve);
+            });
+        const release = (number: number) => {
+            const resolve = releases.get(number);
+            if (resolve === undefined)
+                throw new Error(`#${number} not running`);
+            releases.delete(number);
+            resolve();
+        };
+        return { started, executeGate, release };
+    };
+    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
+    const waitUntil = async (condition: () => boolean) => {
+        for (let attempt = 0; attempt < 200 && !condition(); attempt += 1) {
+            await settle();
+        }
+        expect(condition()).toBe(true);
+    };
+    const limitsOf = (concurrency: number, maxIssuesInFlight: number) => () =>
+        Promise.resolve({ concurrency, maxIssuesInFlight });
+
+    test("starts independent issues together and holds a third for the run cap", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const gate = gatedExecution();
+        const base = testRuntime(calls, states, {
+            issueLists: [
+                [issueNumbered(42), issueNumbered(43), issueNumbered(44)],
+            ],
+            executeGate: gate.executeGate,
+        });
+        const run = workflow(
+            { ...baseOptions, runId: "parallel" },
+            { ...base, schedulingLimits: limitsOf(2, 4) },
+        );
+        await waitUntil(() => gate.started.length === 2);
+        expect(gate.started).toEqual([42, 43]);
+        gate.release(43);
+        await waitUntil(() => gate.started.length === 3);
+        expect(gate.started).toEqual([42, 43, 44]);
+        gate.release(42);
+        gate.release(44);
+        const summary = await run;
+        expect(summary.counts.completed).toBe(3);
+    });
+
+    test("one process-wide pool caps issues in flight across runs and a lowered cap stops only new starts", async () => {
+        const pool = makeIssueSlotPool();
+        const limits = { concurrency: 4, maxIssuesInFlight: 2 };
+        const read = () => Promise.resolve({ ...limits });
+        const running = new Set<number>();
+        let peak = 0;
+        const gatedRun = (issues: number[]) => {
+            const gate = gatedExecution();
+            const executeGate = async (context: IssueExecutionContext) => {
+                running.add(context.issue.number);
+                peak = Math.max(peak, running.size);
+                await gate.executeGate(context);
+                running.delete(context.issue.number);
+            };
+            return { gate, executeGate, issues };
+        };
+        const a = gatedRun([42, 43]);
+        const b = gatedRun([51, 52]);
+        const runA = workflow(
+            { ...baseOptions, runId: "run-a" },
+            {
+                ...testRuntime([], [], {
+                    issueLists: [
+                        a.issues.map((number) => issueNumbered(number)),
+                    ],
+                    executeGate: a.executeGate,
+                }),
+                issueSlots: pool,
+                schedulingLimits: read,
+            },
+        );
+        const runB = workflow(
+            { ...baseOptions, runId: "run-b", workspace: "/tmp/ralphie-b" },
+            {
+                ...testRuntime([], [], {
+                    issueLists: [
+                        b.issues.map((number) => issueNumbered(number)),
+                    ],
+                    executeGate: b.executeGate,
+                }),
+                issueSlots: pool,
+                schedulingLimits: read,
+            },
+        );
+        const releaseOne = (): void => {
+            const [number] = [...running];
+            if (number === undefined) throw new Error("nothing running");
+            (a.gate.started.includes(number) ? a.gate : b.gate).release(number);
+        };
+        await waitUntil(() => running.size === 2);
+        await settle();
+        expect(running.size).toBe(2);
+        limits.maxIssuesInFlight = 1;
+        releaseOne();
+        await settle();
+        expect(running.size).toBe(1);
+        releaseOne();
+        await waitUntil(() => running.size === 1);
+        expect(peak).toBe(2);
+        let finished = false;
+        const drained = Promise.all([runA, runB]).then(() => {
+            finished = true;
+        });
+        for (let round = 0; round < 200 && !finished; round += 1) {
+            if (running.size > 0) releaseOne();
+            await settle();
+        }
+        await drained;
+        expect(peak).toBe(2);
+    });
+
+    test("a dependent starts only after its blocker is confirmed closed, and waits while the blocker awaits merge", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const blocked = issueNumbered(43);
+        await workflow(
+            { ...baseOptions, runId: "chain" },
+            {
+                ...testRuntime(calls, states, {
+                    issueLists: [[issueNumbered(42), blocked]],
+                    blockers: { 43: [issueNumbered(42)] },
+                    outcomes: [
+                        {
+                            kind: IssueExecutionOutcomeKind.Completed,
+                            completion: "pushed-commit",
+                            commitSha: "abc123",
+                            reviewCount: 1,
+                        },
+                    ],
+                }),
+                schedulingLimits: limitsOf(2, 4),
+            },
+        );
+        const closeIndex = calls.indexOf("closeIssue:42");
+        const dependentIndex = calls.indexOf(
+            "executeIssue:43:/tmp/ralphie/test-run/issues/43:develop:claude",
+        );
+        expect(closeIndex).toBeGreaterThan(-1);
+        expect(dependentIndex).toBeGreaterThan(closeIndex);
+
+        const awaitingCalls: string[] = [];
+        const awaiting = await workflow(
+            { ...baseOptions, runId: "waiting" },
+            {
+                ...testRuntime(awaitingCalls, [], {
+                    issueLists: [[issueNumbered(42), blocked]],
+                    blockers: { 43: [issueNumbered(42)] },
+                    outcomes: [
+                        {
+                            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+                            pullRequestUrl:
+                                "https://github.com/owner/repo/pull/9",
+                            pullRequestNumber: 9,
+                            commitSha: "abc123",
+                            reviewCount: 1,
+                        },
+                    ],
+                }),
+                schedulingLimits: limitsOf(2, 4),
+            },
+        );
+        expect(awaitingCalls).not.toContain(
+            "executeIssue:43:/tmp/ralphie/test-run/issues/43:develop:claude",
+        );
+        expect(awaiting.counts[IssueExecutionOutcomeKind.AwaitingMerge]).toBe(
+            1,
+        );
+        expect(awaiting.outcomes).toContainEqual({
+            issueNumber: 43,
+            outcome: {
+                kind: IssueExecutionOutcomeKind.Skipped,
+                reason: "Blocked by open issue #42.",
+            },
+        });
+    });
+
+    test("a failed issue does not restore, remove or stop an independent sibling", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const gate = gatedExecution();
+        const runtime = testRuntime(calls, states, {
+            issueLists: [[issueNumbered(42), issueNumbered(43)]],
+            outcomes: [
+                { kind: IssueExecutionOutcomeKind.Failed, message: "boom" },
+                {
+                    kind: IssueExecutionOutcomeKind.Completed,
+                    completion: "pushed-commit",
+                    commitSha: "abc123",
+                    reviewCount: 1,
+                },
+            ],
+            executeGate: gate.executeGate,
+        });
+        const run = workflow(
+            { ...baseOptions, runId: "sibling" },
+            { ...runtime, schedulingLimits: limitsOf(2, 4) },
+        );
+        await waitUntil(() => gate.started.length === 2);
+        gate.release(42);
+        await settle();
+        gate.release(43);
+        await expect(run).rejects.toThrow("Run drained with issue failures");
+        expect(calls).toContain("closeIssue:43");
+        expect(
+            states
+                .at(-1)
+                ?.outcomes.map(({ issueNumber }) => issueNumber)
+                .sort(),
+        ).toEqual([42, 43]);
+    });
+
+    test("state saves never overlap and the final state holds every outcome once", async () => {
+        let inSave = 0;
+        let maxInSave = 0;
+        const savedStates: RunState[] = [];
+        const base = testRuntime([], [], {
+            issueLists: [
+                [issueNumbered(42), issueNumbered(43), issueNumbered(44)],
+            ],
+        });
+        const slowStore: RunStateStoreService = {
+            save: async (_path, state) => {
+                inSave += 1;
+                maxInSave = Math.max(maxInSave, inSave);
+                await settle();
+                savedStates.push(structuredClone(state));
+                inSave -= 1;
+            },
+        };
+        await workflow(
+            { ...baseOptions, runId: "saves" },
+            {
+                ...base,
+                runStateStore: slowStore,
+                schedulingLimits: limitsOf(3, 4),
+            },
+        );
+        expect(maxInSave).toBe(1);
+        const final = savedStates.at(-1);
+        expect(final?.status).toBe(RunStateStatus.Complete);
+        expect(
+            final?.outcomes.map(({ issueNumber }) => issueNumber).sort(),
+        ).toEqual([42, 43, 44]);
+        expect(final?.queue.pending).toEqual([]);
+    });
+
+    test("progress from interleaved issues keeps each record tied to its issue", async () => {
+        const progressEvents: ProgressUpdate[] = [];
+        const gate = gatedExecution();
+        const runtime = testRuntime(
+            [],
+            [],
+            {
+                issueLists: [[issueNumbered(42), issueNumbered(43)]],
+                executeGate: gate.executeGate,
+            },
+            progressEvents,
+        );
+        const run = workflow(
+            { ...baseOptions, runId: "events" },
+            { ...runtime, schedulingLimits: limitsOf(2, 4) },
+        );
+        await waitUntil(() => gate.started.length === 2);
+        gate.release(43);
+        await settle();
+        gate.release(42);
+        await run;
+        const executing = progressEvents.filter(
+            (event) =>
+                event.stage === "issue-execution" && event.status === "started",
+        );
+        expect(executing.map((event) => event.issue?.number).sort()).toEqual([
+            42, 43,
+        ]);
+        expect(progressEvents.at(-1)?.stage).toBe("run");
+    });
+});
+describe("workflow parallel AFK triage", () => {
+    const stateLabels = {
+        "needs-triage": "needs-triage",
+        "needs-info": "needs-info",
+        "ready-for-agent": "ready-for-agent",
+        "ready-for-human": "ready-for-human",
+        wontfix: "wontfix",
+    } as const;
+    const handOff = {
+        kind: "hand-off",
+        reason: HandOffReason.NeedsHumanJudgment,
+        summary: "A design call.",
+        evidence: [],
+        questions: ["Decide."],
+    } as const;
+    const needsTriage = (number: number): GitHubIssue => ({
+        ...firstIssue,
+        number,
+        title: `Candidate ${number}`,
+        url: `https://github.com/owner/repo/issues/${number}`,
+        labels: ["needs-triage"],
+    });
+
+    const overlappingTriage = () => {
+        let running = 0;
+        let peak = 0;
+        const service: TriageService = {
+            triage: async () => {
+                running += 1;
+                peak = Math.max(peak, running);
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                running -= 1;
+                return handOff;
+            },
+        };
+        return { service, peak: () => peak };
+    };
+
+    const runTriage = async (concurrency: number) => {
+        const overlap = overlappingTriage();
+        await workflow(
+            {
+                ...baseOptions,
+                runId: `triage-${concurrency}`,
+                triage: { labels: stateLabels, requireLabels: [] },
+            },
+            {
+                ...testRuntime([], [], {
+                    issueLists: [[], [needsTriage(60), needsTriage(61)]],
+                    triageService: overlap.service,
+                }),
+                schedulingLimits: () =>
+                    Promise.resolve({ concurrency, maxIssuesInFlight: 4 }),
+            },
+        );
+        return overlap.peak();
+    };
+
+    test("a single slot per run serializes triage candidates", async () => {
+        expect(await runTriage(1)).toBe(1);
+    });
+
+    test("candidates triage together when the run has slots to spare", async () => {
+        expect(await runTriage(2)).toBe(2);
+    });
+});
+describe("workflow run control", () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const executed = (calls: ReadonlyArray<string>) =>
+        calls.filter((call) => call.startsWith("executeIssue:"));
+    const sessionCut = (signal: AbortSignal | undefined) =>
+        new Promise<never>((_resolve, reject) => {
+            signal?.addEventListener(
+                "abort",
+                () => reject(new RalphieError({ message: "session cut" })),
+                { once: true },
+            );
+        });
+
+    test("pausing before the run starts no issue until resume", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const control = makeRunControl();
+        control.pause();
+        const run = workflow(baseOptions, {
+            ...testRuntime(calls, states, {
+                issueLists: [[firstIssue, secondIssue]],
+            }),
+            runControl: control,
+        });
+        await settle();
+        expect(executed(calls)).toEqual([]);
+        control.resume();
+        await run;
+        expect(executed(calls)).toHaveLength(2);
+    });
+
+    test("stop lets the in-flight issue finish, starts nothing new, keeps the workspace, and records stopped", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const control = makeRunControl();
+        let markStarted!: () => void;
+        const started = new Promise<void>((resolve) => {
+            markStarted = resolve;
+        });
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const summary = await (async () => {
+            const run = workflow(baseOptions, {
+                ...testRuntime(calls, states, {
+                    issueLists: [[firstIssue, secondIssue]],
+                    executeGate: async (context) => {
+                        if (context.issue.number !== 42) return;
+                        markStarted();
+                        await gate;
+                    },
+                }),
+                runControl: control,
+            });
+            await started;
+            control.stop();
+            release();
+            return await run;
+        })();
+        expect(summary.outcomes.map(({ issueNumber }) => issueNumber)).toEqual([
+            42,
+        ]);
+        expect(executed(calls).map((call) => call.split(":")[1])).toEqual([
+            "42",
+        ]);
+        expect(states.some((state) => state.stopRequested === true)).toBe(true);
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
+        expect(states.at(-1)?.runOutcome).toEqual({ kind: "stopped" });
+        expect(
+            states.at(-1)?.queue.pending.map(({ number }) => number),
+        ).toEqual([43]);
+        // The workspace is removed once, at run start; a stop keeps it.
+        expect(
+            calls.filter(
+                (call) => call === "removeWorkspace:/tmp/ralphie/test-run",
+            ),
+        ).toHaveLength(1);
+    });
+
+    test("a stop on a paused run thaws it and the held issue finishes", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const control = makeRunControl();
+        control.pause();
+        const run = workflow(baseOptions, {
+            ...testRuntime(calls, states, {
+                issueLists: [[firstIssue, secondIssue]],
+            }),
+            runControl: control,
+        });
+        await settle();
+        control.stop();
+        const summary = await run;
+        expect(executed(calls)).toEqual([]);
+        expect(summary.outcomes).toEqual([]);
+        expect(states.at(-1)?.runOutcome).toEqual({ kind: "stopped" });
+    });
+
+    test("end cuts every in-flight issue, which ends interrupted with GitHub untouched", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const control = makeRunControl();
+        let startedCount = 0;
+        let markBothStarted!: () => void;
+        const bothStarted = new Promise<void>((resolve) => {
+            markBothStarted = resolve;
+        });
+        const run = workflow(
+            { ...baseOptions, concurrency: 2 },
+            {
+                ...testRuntime(calls, states, {
+                    issueLists: [[firstIssue, secondIssue]],
+                    executeGate: async (context) => {
+                        startedCount += 1;
+                        if (startedCount === 2) markBothStarted();
+                        await sessionCut(context.signal);
+                    },
+                }),
+                runControl: control,
+            },
+        );
+        await bothStarted;
+        control.end();
+        let thrown: unknown;
+        try {
+            await run;
+        } catch (error) {
+            thrown = error;
+        }
+        expect(String(thrown)).toContain("Run ended");
+        expect(exitCodeForError(thrown, control.signal)).toBe(130);
+        expect(states.at(-1)?.runOutcome).toEqual({ kind: "ended" });
+        expect(
+            states
+                .at(-1)
+                ?.outcomes.map(({ issueNumber, outcome }) => [
+                    issueNumber,
+                    outcome.kind,
+                ]),
+        ).toEqual([
+            [42, IssueExecutionOutcomeKind.Interrupted],
+            [43, IssueExecutionOutcomeKind.Interrupted],
+        ]);
+        expect(calls.filter((call) => call.startsWith("closeIssue:"))).toEqual(
+            [],
+        );
+        expect(
+            calls.filter((call) => call.startsWith("save:hand-off")),
+        ).toEqual([]);
+    });
+
+    test("a normal drain records the drained outcome", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        await workflow(baseOptions, testRuntime(calls, states));
+        expect(states.at(-1)?.runOutcome).toEqual({ kind: "drained" });
+        expect(states.at(-1)?.stopRequested).toBeUndefined();
+    });
+
+    test("pauses hold a session before it starts and resume releases it", async () => {
+        const started: string[] = [];
+        const inner = {
+            run: (request: { readonly role: string }) => {
+                started.push(request.role);
+                return Promise.resolve({ ok: true });
+            },
+        } as unknown as HarnessService;
+        const control = makeRunControl();
+        const held = holdSessionsWhilePaused(inner, control);
+        control.pause();
+        const session = held.run({ role: "implementer" } as never);
+        await settle();
+        expect(started).toEqual([]);
+        control.resume();
+        await session;
+        expect(started).toEqual(["implementer"]);
+    });
+});
+describe("workflow issue settings (ADR-0010)", () => {
+    /** Default roles with the implementer on `model`. */
+    const settingsWith = (model: string): IssueSettings => {
+        const roles = defaultRoles();
+        return {
+            roles: {
+                ...roles,
+                implementer: { ...roles.implementer, model },
+            },
+        };
+    };
+    const differLines = (events: ReadonlyArray<ProgressUpdate>) =>
+        events.filter((event) => event.message.includes(" differ from #"));
+    /** An executor that builds each session request from the issue's own context. */
+    const contextRequestExecutor = (calls: string[]): IssueExecutorService => ({
+        execute: async (context) => {
+            const request = sessionRequest(context.agent, {
+                role: "implementer",
+                issue: context.issue.number,
+                directory: context.repositoryPath,
+                title: "implement",
+                prompt: "Implement the issue.",
+            });
+            const outcome = await context.agent.harness.run(request);
+            calls.push(
+                `session:${context.issue.number}:${outcome.ok ? "ok" : outcome.failure.kind}`,
+            );
+            if (!outcome.ok)
+                throw sessionFailure("implementer", outcome.failure);
+            return {
+                kind: IssueExecutionOutcomeKind.Completed,
+                completion: "pushed-commit",
+                commitSha: "abc123",
+                reviewCount: 1,
+            };
+        },
+    });
+
+    test("each issue start re-reads the settings, and only the next issue takes a change", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const events: ProgressUpdate[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        let reads = 0;
+        await workflow(baseOptions, {
+            ...testRuntime(
+                calls,
+                states,
+                {
+                    issueLists: [[firstIssue, secondIssue]],
+                    executionContexts: contexts,
+                },
+                events,
+            ),
+            issueSettings: async () => {
+                reads += 1;
+                return {
+                    valid: true,
+                    settings: settingsWith(reads === 1 ? "model-a" : "model-b"),
+                };
+            },
+        });
+        expect(reads).toBe(2);
+        expect(
+            contexts.map((context) => context.agent.roles.implementer.model),
+        ).toEqual(["model-a", "model-b"]);
+        expect(differLines(events).map((event) => event.message)).toEqual([
+            "Settings for #43 differ from #42: roles.implementer.model.",
+        ]);
+        expect(differLines(events)[0]?.details).toMatchObject({
+            issueNumber: 43,
+            previousIssueNumber: 42,
+            changed: ["roles.implementer.model"],
+        });
+        expect(
+            states
+                .at(-1)
+                ?.issueSettings?.map(({ issueNumber, settings }) => [
+                    issueNumber,
+                    settings.roles.implementer.model,
+                ]),
+        ).toEqual([
+            [42, "model-a"],
+            [43, "model-b"],
+        ]);
+    });
+
+    test("an unchanged re-read logs no settings change", async () => {
+        const events: ProgressUpdate[] = [];
+        await workflow(baseOptions, {
+            ...testRuntime(
+                [],
+                [],
+                { issueLists: [[firstIssue, secondIssue]] },
+                events,
+            ),
+            issueSettings: async () => ({
+                valid: true,
+                settings: settingsWith("model-a"),
+            }),
+        });
+        expect(differLines(events)).toEqual([]);
+    });
+
+    test("invalid settings stall the run until a later read is valid, and no issue starts before", async () => {
+        const calls: string[] = [];
+        const events: ProgressUpdate[] = [];
+        const contexts: IssueExecutionContext[] = [];
+        let reads = 0;
+        await workflow(baseOptions, {
+            ...testRuntime(
+                calls,
+                [],
+                { issueLists: [[firstIssue]], executionContexts: contexts },
+                events,
+            ),
+            issueSettings: async () => {
+                reads += 1;
+                return reads < 3
+                    ? {
+                          valid: false,
+                          message:
+                              "Invalid configuration in config.yaml: approval: nope",
+                      }
+                    : { valid: true, settings: settingsWith("model-a") };
+            },
+        });
+        expect(reads).toBe(3);
+        expect(contexts).toHaveLength(1);
+        expect(stallEvents(events)).toMatchObject([
+            { status: "started", details: { fault: "config" } },
+            { status: "succeeded", details: { fault: "config" } },
+        ]);
+    });
+
+    test("a model fault clears when the settings change, and the step restarts fresh on the new model without an attempt", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const events: ProgressUpdate[] = [];
+        // A clock whose sleeps yield, so the watch for a change can run.
+        const yieldingClock: Clock = {
+            now: () => new Date("2026-09-11T00:00:00.000Z"),
+            sleep: () => new Promise((resolve) => setTimeout(resolve, 0)),
+        };
+        let reads = 0;
+        const fake = makeFakeHarness({
+            roles: {
+                implementer: [
+                    {
+                        failure: {
+                            kind: "model",
+                            message: "Unknown model x",
+                            harnessSessionID: "session-1",
+                        },
+                    },
+                    { text: "done" },
+                ],
+            },
+        });
+        await workflow(baseOptions, {
+            ...testRuntime(
+                calls,
+                states,
+                {
+                    issueLists: [[firstIssue]],
+                    issueExecutor: contextRequestExecutor(calls),
+                },
+                events,
+            ),
+            clock: yieldingClock,
+            harness: fake.service,
+            issueSettings: async () => {
+                reads += 1;
+                return {
+                    valid: true,
+                    settings: settingsWith(reads === 1 ? "model-a" : "model-b"),
+                };
+            },
+        });
+        expect(fake.requests).toHaveLength(2);
+        expect(fake.requests[0]).toMatchObject({ model: "model-a" });
+        expect(fake.requests[1]).toMatchObject({ model: "model-b" });
+        expect(fake.requests[1]?.resumeSessionID).toBeUndefined();
+        expect(fake.requests[1]?.prompt).toBe("Implement the issue.");
+        expect(calls.filter((call) => call.startsWith("session:"))).toEqual([
+            "session:42:ok",
+        ]);
+        expect(stallEvents(events).map((event) => event.status)).toEqual([
+            "started",
+            "succeeded",
+        ]);
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
+    });
+});
+
+describe("workflow interrupted runs (ADR-0009)", () => {
+    test("an interrupt with two issues in flight saves both as in flight, with their outcomes interrupted and no checkout restored", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const controller = new AbortController();
+        let started = 0;
+        let bothStarted!: () => void;
+        const ready = new Promise<void>((resolve) => {
+            bothStarted = resolve;
+        });
+        const run = workflow(
+            { ...baseOptions, concurrency: 2, signal: controller.signal },
+            testRuntime(calls, states, {
+                issueLists: [[firstIssue, secondIssue]],
+                executeGate: async (context) => {
+                    started += 1;
+                    if (started === 2) bothStarted();
+                    await new Promise<never>((_resolve, reject) => {
+                        const cut = () =>
+                            reject(
+                                new RalphieError({ message: "session cut" }),
+                            );
+                        if (context.signal?.aborted === true) cut();
+                        context.signal?.addEventListener("abort", cut, {
+                            once: true,
+                        });
+                    });
+                },
+            }),
+        );
+        await ready;
+        controller.abort();
+        await expect(run).rejects.toThrow("Run cancelled");
+        const saved = states.at(-1);
+        expect(saved?.status).toBe(RunStateStatus.Interrupted);
+        expect(
+            saved?.inFlight?.map(({ issueNumber, stage }) => [
+                issueNumber,
+                stage,
+            ]),
+        ).toEqual([
+            [42, "issue-execution"],
+            [43, "issue-execution"],
+        ]);
+        expect(
+            saved?.outcomes.map(({ issueNumber, outcome }) => [
+                issueNumber,
+                outcome.kind,
+            ]),
+        ).toEqual([
+            [42, IssueExecutionOutcomeKind.Interrupted],
+            [43, IssueExecutionOutcomeKind.Interrupted],
+        ]);
+        expect(calls).not.toContain("restoreCheckout");
+    });
+
+    const delivered = { ...baseOptions, branch: "develop" };
+    const cutAt = (signal: AbortSignal | undefined) =>
+        new Promise<never>((_resolve, reject) => {
+            const cut = () =>
+                reject(new RalphieError({ message: "session cut" }));
+            if (signal?.aborted === true) cut();
+            signal?.addEventListener("abort", cut, { once: true });
+        });
+
+    /** Interrupts the first run while issue 42 is in flight, returning its saved state. */
+    const interruptedState = async (
+        options: TestRuntimeOptions = {},
+    ): Promise<RunState> => {
+        const states: RunState[] = [];
+        const controller = new AbortController();
+        await expect(
+            workflow(
+                { ...delivered, signal: controller.signal },
+                testRuntime([], states, {
+                    issueLists: [[firstIssue, secondIssue]],
+                    abortOnExecute: controller,
+                    ...options,
+                }),
+            ),
+        ).rejects.toThrow("Run cancelled");
+        const state = states.at(-1);
+        if (state === undefined) throw new Error("No state was saved");
+        return state;
+    };
+
+    test("a resumed run keeps its id and workspace, finishes the interrupted issue, then takes the queue", async () => {
+        const saved = await interruptedState();
+        expect(saved.status).toBe(RunStateStatus.Interrupted);
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: saved },
+            testRuntime(calls, states, {
+                issueLists: [[firstIssue, secondIssue]],
+            }),
+        );
+        // Only the final cleanup removes the workspace; a resume never clears it first.
+        expect(
+            calls.filter((call) => call.startsWith("removeWorkspace:")),
+        ).toEqual(["removeWorkspace:/tmp/ralphie/test-run"]);
+        expect(
+            calls
+                .filter((call) => call.startsWith("executeIssue:"))
+                .map((call) => call.split(":")[1]),
+        ).toEqual(["42", "43"]);
+        expect(states[0]?.runId).toBe(saved.runId);
+        expect(states[0]?.status).toBe(RunStateStatus.Active);
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
+        expect(
+            states.at(-1)?.outcomes.map(({ issueNumber }) => issueNumber),
+        ).toEqual([42, 43]);
+    });
+
+    test("a resumed issue saved at hand-off finishes that hand-off and is not adopted again", async () => {
+        const saved = await interruptedState();
+        const resumed: RunState = {
+            ...saved,
+            inFlight: saved.inFlight?.map((record) =>
+                record.issueNumber === 42
+                    ? { ...record, stage: "hand-off" }
+                    : record,
+            ),
+            outcomes: [
+                {
+                    issueNumber: 42,
+                    outcome: {
+                        kind: IssueExecutionOutcomeKind.HandOff,
+                        reason: HandOffReason.ImplementationExhausted,
+                        summary: "Review budget exhausted.",
+                        evidence: ["A review requested changes."],
+                        questions: ["Finish the pull request."],
+                        route: "hand-off",
+                    },
+                },
+            ],
+        } as RunState;
+        const calls: string[] = [];
+        const handOffs: GitHubHandOffInput[] = [];
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: resumed },
+            {
+                ...testRuntime(calls, [], {
+                    issueLists: [[firstIssue]],
+                    handOffService: {
+                        handOff: async (_repo, _issue, input) => {
+                            handOffs.push(input);
+                            return { comment: "created", commentId: 1 };
+                        },
+                    },
+                }),
+                githubPullRequests: {
+                    lookupByBranch: async () => ({
+                        number: 12,
+                        url: "https://github.com/owner/repo/pull/12",
+                        nodeId: "PR12",
+                        state: "open",
+                        draft: true,
+                        headSha: "e".repeat(40),
+                    }),
+                },
+                gitDeliveryBranches: {
+                    prepare: async () => "unused",
+                    inspect: async () => ({
+                        head: "e".repeat(40),
+                        fixedPoint: "f".repeat(40),
+                        commits: [
+                            {
+                                sha: "1".repeat(40),
+                                parents: 1,
+                                message: "Candidate\n\nRalphie-Run: earlier",
+                            },
+                        ],
+                    }),
+                },
+            },
+        );
+        expect(calls.some((call) => call.startsWith("executeIssue:42"))).toBe(
+            false,
+        );
+        expect(handOffs[0]?.body).toContain(
+            "https://github.com/owner/repo/pull/12",
+        );
+    });
+
+    test("a resumed run does not save the same issue's settings twice", async () => {
+        const saved = await interruptedState();
+        const states: RunState[] = [];
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: saved },
+            testRuntime([], states, {
+                issueLists: [[firstIssue, secondIssue]],
+            }),
+        );
+        expect(
+            states.at(-1)?.issueSettings?.map(({ issueNumber }) => issueNumber),
+        ).toEqual([42, 43]);
+    });
+
+    test("a resumed run keeps the intake settings it started with", async () => {
+        const saved = await interruptedState();
+        const states: RunState[] = [];
+        await workflow(
+            {
+                ...delivered,
+                issueFilters: {
+                    labels: ["changed"],
+                    sort: IssueSort.Updated,
+                    order: IssueOrder.Descending,
+                },
+                runId: saved.runId,
+                resume: saved,
+            },
+            testRuntime([], states, { issueLists: [[firstIssue]] }),
+        );
+        expect(states.at(-1)?.runSettings?.issueFilters).toEqual({
+            labels: ["bug"],
+            sort: IssueSort.Created,
+            order: IssueOrder.Ascending,
+        });
+    });
+
+    test("an issue whose closure was saved finishes from its saved outcome without running again", async () => {
+        const states: RunState[] = [];
+        await expect(
+            workflow(
+                delivered,
+                testRuntime([], states, {
+                    issueLists: [[firstIssue]],
+                    closeFailure: new RalphieError({
+                        message: "close response lost",
+                    }),
+                }),
+            ),
+        ).rejects.toThrow("close response lost");
+        const saved = states.at(-1);
+        if (saved === undefined) throw new Error("No state was saved");
+        expect(saved.inFlight).toMatchObject([
+            { issueNumber: 42, stage: "issue-closure" },
+        ]);
+        const calls: string[] = [];
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: saved },
+            testRuntime(calls, [], { issueLists: [[firstIssue]] }),
+        );
+        expect(calls).toContain("closeIssue:42");
+        expect(
+            calls.filter((call) => call.startsWith("executeIssue:")),
+        ).toEqual([]);
+    });
+
+    test("a missing or mismatched worktree is rebuilt at the saved base, and the step restarts", async () => {
+        const saved = await interruptedState({
+            refreshedIssues: {},
+        });
+        const saved2: RunState = {
+            ...saved,
+            inFlight: (saved.inFlight ?? []).map((record) => ({
+                ...record,
+                worktreeHead: "f".repeat(40),
+            })),
+        };
+        const calls: string[] = [];
+        const rebuilt: string[] = [];
+        const runtime = testRuntime(calls, [], {
+            issueLists: [[firstIssue, secondIssue]],
+        });
+        await workflow(
+            { ...delivered, runId: saved2.runId, resume: saved2 },
+            {
+                ...runtime,
+                gitRepository: {
+                    ...runtime.gitRepository,
+                    worktreeHead: async () => "0".repeat(40),
+                    removeWorktree: async (_clone, path) => {
+                        rebuilt.push(`remove:${path}`);
+                    },
+                    createWorktree: async (_clone, path, base) => {
+                        rebuilt.push(`create:${path}:${base}`);
+                    },
+                },
+            },
+        );
+        const checkpointHead = saved2.inFlight?.[0]?.checkpoint.head;
+        // The rebuild comes first; the finished issue's worktree is removed after it.
+        expect(
+            rebuilt.filter((entry) => entry.includes("/issues/42")).slice(0, 2),
+        ).toEqual([
+            "remove:/tmp/ralphie/test-run/issues/42",
+            `create:/tmp/ralphie/test-run/issues/42:${checkpointHead}`,
+        ]);
+        expect(
+            calls.filter(
+                (call) =>
+                    call ===
+                    "executeIssue:42:/tmp/ralphie/test-run/issues/42:develop:claude",
+            ),
+        ).toHaveLength(1);
+    });
+
+    test("an interrupted issue closed while the run was down leaves the run and its worktree is removed", async () => {
+        const saved = await interruptedState();
+        const removed: string[] = [];
+        const runtime = testRuntime([], [], {
+            issueLists: [[secondIssue]],
+            refreshedIssues: {
+                42: { ...firstIssue, state: "closed" },
+            },
+        });
+        const states: RunState[] = [];
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: saved },
+            {
+                ...runtime,
+                runStateStore: {
+                    save: async (_path, state) => {
+                        states.push(state);
+                    },
+                },
+                gitRepository: {
+                    ...runtime.gitRepository,
+                    worktreeHead: async () => "1".repeat(40),
+                    removeWorktree: async (_clone, path) => {
+                        removed.push(path);
+                    },
+                },
+            },
+        );
+        // Issue 43's worktree is removed once it finishes; 42's leaves with the closure.
+        expect(removed).toContain("/tmp/ralphie/test-run/issues/42");
+        expect(
+            states
+                .at(-1)
+                ?.outcomes.find(({ issueNumber }) => issueNumber === 42)
+                ?.outcome.kind,
+        ).toBe(IssueExecutionOutcomeKind.Skipped);
+    });
+
+    test("a resumed run whose branch changed ends with that reason and says so", async () => {
+        const saved = await interruptedState();
+        const states: RunState[] = [];
+        await expect(
+            workflow(
+                {
+                    ...delivered,
+                    runId: saved.runId,
+                    resume: { ...saved, branch: "main" },
+                },
+                testRuntime([], states, { issueLists: [[firstIssue]] }),
+            ),
+        ).rejects.toThrow("the branch changed from main to develop");
+        expect(states.at(-1)).toMatchObject({
+            status: RunStateStatus.Complete,
+            runOutcome: { kind: "ended" },
+        });
+    });
+
+    test("the saved session id of an interrupted issue resumes its session, and a failed resume starts a fresh one", async () => {
+        const controller = new AbortController();
+        const states: RunState[] = [];
+        const first = makeFakeHarness({
+            roles: {
+                implementer: [{ text: "ok", harnessSessionID: "session-1" }],
+            },
+        });
+        const interruptingExecutor: IssueExecutorService = {
+            execute: async (context) => {
+                await context.agent.harness.run({
+                    role: "implementer",
+                    issue: context.issue.number,
+                    harness: "claude",
+                    prompt: "Implement the issue.",
+                    directory: context.repositoryPath,
+                    access: "safe",
+                    timeoutMs: 60_000,
+                });
+                controller.abort();
+                await cutAt(context.signal);
+                throw new Error("unreachable");
+            },
+        };
+        await expect(
+            workflow(
+                { ...delivered, signal: controller.signal },
+                {
+                    ...testRuntime([], states, {
+                        issueLists: [[firstIssue]],
+                        issueExecutor: interruptingExecutor,
+                    }),
+                    harness: first.service,
+                },
+            ),
+        ).rejects.toThrow("Run cancelled");
+        const saved = states.at(-1);
+        if (saved === undefined) throw new Error("No state was saved");
+        expect(saved.inFlight?.[0]?.sessions).toEqual([
+            { role: "implementer", harnessSessionID: "session-1" },
+        ]);
+
+        const second = makeFakeHarness({
+            roles: {
+                implementer: [
+                    {
+                        failure: {
+                            kind: "harness",
+                            message: "could not resume",
+                        },
+                    },
+                    { text: "ok", harnessSessionID: "session-2" },
+                ],
+            },
+        });
+        await workflow(
+            { ...delivered, runId: saved.runId, resume: saved },
+            {
+                ...testRuntime([], [], {
+                    issueLists: [[firstIssue]],
+                    issueExecutor: sessionExecutor([]),
+                }),
+                harness: second.service,
+            },
+        );
+        expect(
+            second.requests.map((request) => request.resumeSessionID),
+        ).toEqual(["session-1", undefined]);
     });
 });

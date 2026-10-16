@@ -24,6 +24,7 @@ const NAMES_TOOLS = /no shell|file tools|cannot run|have no shell/i;
 
 const request = (overrides: Partial<SessionRequest>): SessionRequest => ({
     role: "resolution-verifier",
+    issue: 1,
     harness: "pi",
     prompt: "PROMPT",
     directory: "/work/repo",

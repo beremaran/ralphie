@@ -5,6 +5,7 @@ import { makeRunLayout } from "../../src/run/adapters/layout.ts";
 /** Fixed wall clock so persisted timestamps are deterministic. */
 export const fixedClock = (iso = "2026-09-11T00:00:00.000Z"): Clock => ({
     now: () => new Date(iso),
+    sleep: async () => {},
 });
 
 /** Monotonic id generator so temporary names are deterministic. */

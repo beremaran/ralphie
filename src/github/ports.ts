@@ -77,6 +77,8 @@ export type GitHubHandOffInput = {
 
 export type GitHubHandOffResult = {
     readonly comment: "created" | "updated" | "unchanged";
+    /** The posted comment's id, so callers can link it exactly. */
+    readonly commentId: number;
 };
 
 export type GitHubHandOffService = {
@@ -118,3 +120,97 @@ export type GitHubTriageService = {
         body: string,
     ) => Promise<GitHubTriageCommentResult>;
 };
+export type GitHubPullRequest = {
+    readonly number: number;
+    readonly url: string;
+    readonly nodeId: string;
+};
+
+export type GitHubPullRequestService = {
+    readonly openDraft: (input: {
+        readonly repository: string;
+        readonly branch: string;
+        readonly base: string;
+        readonly title: string;
+        readonly body: string;
+    }) => Promise<GitHubPullRequest>;
+    readonly review: (input: {
+        readonly repository: string;
+        readonly pullRequest: GitHubPullRequest;
+        readonly commitSha: string;
+        readonly body: string;
+        readonly comments: ReadonlyArray<{
+            readonly path: string;
+            readonly line: number;
+            readonly side: "LEFT" | "RIGHT";
+            readonly body: string;
+        }>;
+    }) => Promise<void>;
+    readonly ready: (
+        repository: string,
+        pullRequest: GitHubPullRequest,
+    ) => Promise<void>;
+    /** Whether a review for this round and head was already posted (ADR-0009). */
+    readonly reviewPosted: (input: {
+        readonly repository: string;
+        readonly pullRequest: GitHubPullRequest;
+        readonly commitSha: string;
+        readonly round: number;
+    }) => Promise<boolean>;
+};
+
+/** Delivery state re-read from GitHub before an issue is scheduled. */
+export type GitHubDeliveryPullRequest = GitHubPullRequest & {
+    readonly state: "open" | "closed" | "merged";
+    readonly draft: boolean;
+    readonly headSha: string;
+};
+
+export type GitHubDeliveryLookupService = {
+    readonly lookupByBranch: (
+        repository: string,
+        branch: string,
+        base?: string,
+    ) => Promise<GitHubDeliveryPullRequest | undefined>;
+};
+/** Resolve the canonical owner/repository spelling without mutating GitHub. */
+export type GitHubRepositoryService = {
+    readonly resolve: (repository: string) => Promise<string>;
+};
+
+/** Required checks and merge mutations for an approved delivery pull request. */
+export type GitHubMergeService = {
+    readonly read: (
+        repository: string,
+        pullRequest: GitHubPullRequest,
+        base: string,
+    ) => Promise<{
+        readonly headSha: string;
+        readonly mergedSha: string | undefined;
+        readonly contained: boolean;
+    }>;
+    readonly requiredChecks: (
+        repository: string,
+        pullRequest: GitHubPullRequest,
+        headSha: string,
+        base: string,
+    ) => Promise<{
+        readonly state: "passed" | "pending" | "failed";
+        readonly failures: ReadonlyArray<string>;
+    }>;
+    readonly merge: (
+        repository: string,
+        pullRequest: GitHubPullRequest,
+        headSha: string,
+        message: { readonly subject: string; readonly body?: string },
+    ) => Promise<"merged" | "policy-blocked" | "head-moved">;
+    readonly enableAutoMerge: (
+        repository: string,
+        pullRequest: GitHubPullRequest,
+        headSha: string,
+        message: { readonly subject: string; readonly body?: string },
+    ) => Promise<boolean>;
+};
+
+/** GitHub infrastructure failures defer an issue without handing it off. */
+export class GitHubDeliveryError extends RalphieError {}

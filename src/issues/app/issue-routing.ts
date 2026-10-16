@@ -1,3 +1,4 @@
+import { GitHubDeliveryError } from "../../github/ports.ts";
 import { type ProgressReporterService } from "../../progress/ports.ts";
 import { RalphieError } from "../../shared/error.ts";
 import {
@@ -92,13 +93,24 @@ export const makeIssueExecutorService = (
     };
 
     /**
-     * A limit, outage, expired login, rejected model or a session that could
-     * not read the checkout says nothing about the issue: it is deferred untouched and the run halts, so no label or comment changes.
+     * The stall guard absorbs environmental faults (ADR-0007) before an
+     * executor sees them. Should one reach here anyway, the issue is deferred
+     * untouched: no hand-off, no label or comment changes, no attempt used.
      */
     const deferredOutcome = (
         context: IssueExecutionContext,
         error: RalphieError,
     ): IssueExecutionOutcome | undefined => {
+        if (
+            error instanceof GitHubDeliveryError &&
+            context.signal?.aborted !== true
+        ) {
+            return {
+                kind: IssueExecutionOutcomeKind.Deferred,
+                reason: error.message,
+                cause: "transient",
+            };
+        }
         const failure = haltingFailure(error);
         if (failure === undefined || context.signal?.aborted === true) {
             return undefined;

@@ -16,6 +16,8 @@ export type AgentSessions = {
     readonly roles: RoleAssignments;
     /** Session limits; the defaults below apply when omitted. */
     readonly limits?: SessionLimits;
+    /** Directory the skills injected into this run's sessions come from. */
+    readonly skillsDirectory?: string;
 };
 
 /** Wall-clock and spend limits applied to every session. */
@@ -48,6 +50,7 @@ export const accessForRole = (
 
 export type SessionInput = {
     readonly role: HarnessRole;
+    readonly issue: number;
     /** Narrow the role's default access, for example a read-only commit message. */
     readonly access?: SessionAccess;
     readonly directory: string;
@@ -69,6 +72,7 @@ export const sessionRequest = (
     const limits = sessions.limits ?? DEFAULT_SESSION_LIMITS;
     return {
         role: input.role,
+        issue: input.issue,
         harness: assignment.harness,
         prompt: input.prompt,
         directory: input.directory,
@@ -85,6 +89,9 @@ export const sessionRequest = (
         ...(assignment.effort === undefined
             ? {}
             : { effort: assignment.effort }),
+        ...(sessions.skillsDirectory === undefined
+            ? {}
+            : { skillsDirectory: sessions.skillsDirectory }),
         ...(input.resumeSessionID === undefined
             ? {}
             : { resumeSessionID: input.resumeSessionID }),

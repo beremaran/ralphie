@@ -15,9 +15,8 @@ bun run check
 ```
 
 `bun run check` runs, in this order: `format:check`, `lint`, `typecheck`, the
-source-reachability audit, `test`, and `build`. CI runs the same steps except
-the source-reachability audit, which only `bun run check` runs, so run it
-locally.
+source-reachability audit, `test`, and `build`. CI runs the same steps plus
+`bun run package:check`, the packed-tarball check.
 
 Useful individual commands:
 
@@ -28,9 +27,9 @@ Useful individual commands:
 | `bun run format` | Format the repository with Biome. |
 | `bun run format:check` | Verify formatting without modifying files. |
 | `bun run lint` | Check TypeScript cognitive complexity (maximum 12). |
-| `bun run build` | Build the publishable package bundle at `dist/ralphie.js` (local builds use the `local` commit sentinel). |
+| `bun run build` | Build the CLI at `dist/ralphie.js` and browser assets at `dist/ui` (local builds use the `local` commit sentinel). |
 | `bun run build -- --commit-sha <sha> [--version <version>]` | Build with explicit release metadata. |
-| `bun run build:package` | Same as `bun run build`; the package bundle at `dist/ralphie.js`. |
+| `bun run build:package` | Same as `bun run build`; includes the CLI and browser assets. |
 | `bun run package:check` | Pack, inspect, install, and run the local package in isolated temporary directories. |
 | `bun run package:inspect` | Inspect the local package-manager pack file list without installing it. |
 | `bun run source:audit` | Run the deterministic, offline source/module/export reachability audit as sorted JSON. |
@@ -38,7 +37,12 @@ Useful individual commands:
 
 The package check builds an actual tarball, verifies its allowlist, installs it
 with `npm install --omit=dev` in a fresh project, and invokes the installed bin
-with Bun. Its isolated install does not use the checkout's lockfile or `node_modules`;
+with Bun. It also starts `ralphie run --port 0` through `bunx --no-install`
+from the temporary install directory, exchanges its launch token for a cookie,
+and fetches `index.html` and a hashed JavaScript asset from the packed `dist/ui`.
+The spawned server and its process group are stopped on success or failure. CI
+runs this check after building. Its isolated install does not use the checkout's
+lockfile or `node_modules`;
 all temporary pack, install, cache, and home directories are created outside the
 checkout.
 For an explicitly opt-in registry check, pass a package spec:
@@ -70,9 +74,10 @@ it with `--output json`, and prints the path of the saved JSON Lines log with
 the final `Run completed` line. The implementation scenario passes only when
 the log shows Ralphie closing the issue as completed and a new commit on the
 default branch added `greeting.txt` containing `hello`; a closed issue alone is
-not evidence. Each harness ends as PASS, FAIL or INCONCLUSIVE. When Ralphie exits `75` because a usage limit, outage or
-expired login halted the run, the harness is INCONCLUSIVE, not a pass or a
-failure; rerun it once the limit clears.
+not evidence. Each harness ends as PASS or FAIL. A usage limit, outage or
+expired login stalls the run instead of exiting (see
+[Stalls](operations-and-recovery.md#stalls)), so a smoke run that stalls never
+finishes on its own: stop it by hand and rerun it once the fault clears.
 
 It is never run by `bun run test`, `bun run check`, or CI: it needs live
 harness logins, model spend, and GitHub credentials. Run it by hand before a
@@ -89,13 +94,24 @@ RALPHIE_ALLOW_LIVE_SMOKE=1 RALPHIE_SMOKE_SCRATCH_REPO=you/ralphie-scratch \
 
 The scratch repository must be named both by flag and by the
 `RALPHIE_SMOKE_SCRATCH_REPO` environment variable, and the project repository
-is refused. Use a throwaway repository: Ralphie commits and pushes to its
-default branch. Outcomes depend on model judgement, so one failed scenario is
+is refused. Use a throwaway repository: Ralphie opens pull requests against its
+default branch and, under the default `merge: auto`, merges them. Outcomes
+depend on model judgement, so one failed scenario is
 a prompt to inspect the run, not necessarily a regression. The script was
 run live on 2026-10-06 against `claude`, `codex` and `pi`. Those runs found and
 fixed real defects (the Codex output schema, a parallel skill-preparation race,
 and the exit status of a halted run), and not every scenario passed on every
 harness, so expect to inspect a run rather than trust a single result.
+
+## Config JSON Schemas
+
+`bun run schema:generate` writes `schema/config.schema.json` and
+`schema/repository.schema.json` from the zod file schemas with
+`z.toJSONSchema`. Both are committed, excluded from Biome formatting, and not
+in the npm `files`; editors fetch them from the tag named in the
+`yaml-language-server` modeline. `tests/schema.test.ts` fails when the
+committed files differ from freshly generated ones, so rerun the generator
+after changing `src/config/settings.ts`.
 
 ## Source reachability boundary
 
@@ -248,3 +264,25 @@ landing page, and place changes in the page that owns the fact:
 
 Update the [documentation index](README.md)
 when pages or reading paths change.
+
+## Browser build and development
+
+Use Bun 1.4.3, matching CI. Earlier Bun releases can emit incorrect HTML entry
+references when code splitting is enabled. `bun run build` bundles the CLI and
+`web/index.html`; the browser assets go to `dist/ui`. The browser build uses
+`Bun.build`, code splitting and `bun-plugin-tailwind`, and rejects HTML whose
+asset references are missing from the output.
+
+The Monaco editor's workers are extra entries: `web/src/settings/editor.worker.ts`
+and `yaml.worker.ts` are emitted as `dist/ui/editor.worker.js` and
+`yaml.worker.js`, which the editor loads by those names. The source audit follows
+lazy `import()` calls and `new URL("./x.js", import.meta.url)` worker references
+to their `.ts` sources.
+
+`bun run dev:web` performs the browser build and watches `web/` for changes,
+serializing rebuilds. It writes static files to `dist/ui`; it starts no HTTP
+server. Use the server's static asset delivery when available to view changes.
+`bun run typecheck` checks server code, browser code and browser tests separately.
+`bun run test` includes `web/tests`; the source audit treats `web/src/main.tsx`
+as a production root and audits browser source modules as well as server source.
+CI runs this audit too.

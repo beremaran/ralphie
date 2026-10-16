@@ -76,6 +76,7 @@ const isolatedEnv = (home: string): Record<string, string> => {
     }
     env.HOME = home;
     env.XDG_CONFIG_HOME = join(home, ".config");
+    env.XDG_STATE_HOME = join(home, ".local", "state");
     env.NPM_CONFIG_USERCONFIG = join(home, ".npmrc");
     env.BUN_INSTALL_CACHE_DIR = join(home, ".bun", "install", "cache");
     delete env.NODE_PATH;
@@ -148,6 +149,7 @@ const assertAllowlist = (files: ReadonlyArray<string>): void => {
     const expected = [
         ...((packageJson as { files?: ReadonlyArray<string> }).files ?? []),
         "package.json",
+        "dist/ui/index.html",
     ];
     const actual = files
         .map(normalizeEntry)
@@ -360,6 +362,156 @@ const assertVersionOutputs = (
     }
 };
 
+const launchUrlFrom = async (
+    stdout: ReadableStream<Uint8Array>,
+): Promise<URL> => {
+    const reader = stdout.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    try {
+        while (text.length < 16_384) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            text += decoder.decode(chunk.value, { stream: true });
+            const line = text
+                .split("\n")
+                .find((value) => value.startsWith("http://"));
+            if (line === undefined || !text.includes("\n")) continue;
+            const url = new URL(line.trim());
+            if (url.searchParams.has("token")) return url;
+        }
+        return fail("the packed server did not print a launch URL.");
+    } finally {
+        reader.releaseLock();
+    }
+};
+
+const waitForLaunch = async (
+    child: ReturnType<typeof spawnPackedServer>,
+): Promise<URL> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        return await Promise.race([
+            launchUrlFrom(child.stdout),
+            child.exited.then(() =>
+                fail(
+                    "the packed server exited before printing its launch URL.",
+                ),
+            ),
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                    () =>
+                        reject(
+                            new Error(
+                                "Package check: timed out waiting for the packed server.",
+                            ),
+                        ),
+                    30_000,
+                );
+            }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+const spawnPackedServer = (layout: CheckLayout) =>
+    Bun.spawn(
+        [
+            process.execPath,
+            "x",
+            "--bun",
+            "--no-install",
+            "ralphie",
+            "run",
+            "--port",
+            "0",
+        ],
+        {
+            cwd: layout.install,
+            env: isolatedEnv(layout.home),
+            stdout: "pipe",
+            stderr: "ignore",
+            detached: process.platform !== "win32",
+        },
+    );
+
+const stopPackedServer = async (
+    child: ReturnType<typeof spawnPackedServer>,
+): Promise<void> => {
+    const signal = (name: NodeJS.Signals): void => {
+        try {
+            if (process.platform === "win32") child.kill(name);
+            else process.kill(-child.pid, name);
+        } catch {
+            /* The process group may already have exited. */
+        }
+    };
+    signal("SIGTERM");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        await Promise.race([
+            child.exited,
+            new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, 2_000);
+            }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+        signal("SIGKILL");
+        await child.exited;
+    }
+};
+
+const assertBrowserDelivery = async (layout: CheckLayout): Promise<void> => {
+    const child = spawnPackedServer(layout);
+    try {
+        const launch = await waitForLaunch(child);
+        const exchange = await fetch(launch, {
+            redirect: "manual",
+            signal: AbortSignal.timeout(5_000),
+        });
+        const cookie = exchange.headers.get("Set-Cookie")?.split(";")[0];
+        if (exchange.status !== 303 || cookie === undefined)
+            return fail(
+                "the packed server did not exchange its launch token for a cookie.",
+            );
+        if (exchange.headers.get("Location")?.includes("token="))
+            return fail(
+                "the packed server did not remove its token from the redirect.",
+            );
+        const base = new URL("/", launch);
+        const html = await fetch(new URL("index.html", base), {
+            headers: { Cookie: cookie },
+            signal: AbortSignal.timeout(5_000),
+        });
+        if (
+            html.status !== 200 ||
+            !html.headers.get("Content-Type")?.includes("text/html")
+        )
+            return fail("the packed server did not serve index.html.");
+        const source = (await html.text()).match(
+            /src="([^"\s]+-[a-z0-9]{8,}\.js)"/i,
+        )?.[1];
+        if (source === undefined)
+            return fail("the packed HTML has no hashed JavaScript asset.");
+        const assetUrl = new URL(source, base);
+        if (assetUrl.origin !== base.origin)
+            return fail("the packed HTML references a foreign asset.");
+        const asset = await fetch(assetUrl, {
+            headers: { Cookie: cookie },
+            signal: AbortSignal.timeout(5_000),
+        });
+        if (
+            asset.status !== 200 ||
+            (await asset.arrayBuffer()).byteLength === 0
+        )
+            return fail("the packed server did not serve its hashed asset.");
+    } finally {
+        await stopPackedServer(child);
+    }
+};
+
 const makeLayout = async (): Promise<CheckLayout> => {
     const root = await mkdtemp(join(tmpdir(), "ralphie-package-"));
     const layout = {
@@ -435,6 +587,7 @@ const installAndVerify = async (
     }
     const executable = resolve(installedRoot, bin.ralphie);
     assertVersionOutputs(executable, layout.install, expectedVersion, env);
+    await assertBrowserDelivery(layout);
     // The bundle finds the vendored skills one level above its own directory.
     const vendoredLock = resolve(
         dirname(executable),

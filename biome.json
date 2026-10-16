@@ -6,6 +6,7 @@
       "!!dist",
       "!!coverage",
       "!!vendor",
+      "!!schema",
       "!!targets/posix-installer-targets.json"
     ]
   },
@@ -13,7 +14,21 @@
     "enabled": true,
     "useEditorconfig": true
   },
-  "overrides": [],
+  "overrides": [
+    {
+      "includes": [
+        "web/src/components/ai-elements/**",
+        "web/src/components/ui/**"
+      ],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": "off"
+          }
+        }
+      }
+    }
+  ],
   "linter": {
     "enabled": true,
     "rules": {
@@ -30,5 +45,10 @@
   },
   "assist": {
     "enabled": false
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
   }
 }

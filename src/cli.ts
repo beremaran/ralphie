@@ -9,6 +9,7 @@ export const runCli = async (
     const controller = new AbortController();
     const onInterrupt = () => controller.abort();
     process.once("SIGINT", onInterrupt);
+    process.once("SIGTERM", onInterrupt);
     try {
         await runCommand(args, { signal: controller.signal });
     } catch (error) {
@@ -17,5 +18,6 @@ export const runCli = async (
         process.stderr.write(`${message}\n`);
     } finally {
         process.removeListener("SIGINT", onInterrupt);
+        process.removeListener("SIGTERM", onInterrupt);
     }
 };

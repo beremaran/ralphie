@@ -21,15 +21,22 @@ import {
 import type { ReviewAttempt } from "./recovery.ts";
 import { MAX_REVIEW_ROUNDS } from "../domain/stage.ts";
 import { verificationEvidenceSchema } from "./verification.ts";
+import {
+    gitHubIntentSchema,
+    type GitHubIntent,
+} from "../domain/github-intent.ts";
 
 export enum IssueArtifactKind {
     IssueCheckpoint = "issue-checkpoint",
     ReviewAttempts = "review-attempts",
     CommitMessageDecision = "commit-message-decision",
+    ImplementationSummary = "implementation-summary",
     CreatedCommit = "created-commit",
     IssueResolutionDecision = "issue-resolution-decision",
     HandOffDecision = "hand-off-decision",
     PendingHandOff = "pending-hand-off",
+    /** A GitHub mutation recorded before it is sent (ADR-0009). */
+    GitHubIntent = "github-intent",
 }
 
 export type IssueFreshnessFingerprint =
@@ -64,6 +71,7 @@ export type IssueArtifactValues = {
     readonly [IssueArtifactKind.IssueCheckpoint]: IssueCheckpoint;
     readonly [IssueArtifactKind.ReviewAttempts]: ReadonlyArray<ReviewAttempt>;
     readonly [IssueArtifactKind.CommitMessageDecision]: CommitMessageDecision;
+    readonly [IssueArtifactKind.ImplementationSummary]: string;
     readonly [IssueArtifactKind.CreatedCommit]: {
         readonly sha: string;
         readonly treeSha: string;
@@ -71,6 +79,7 @@ export type IssueArtifactValues = {
     readonly [IssueArtifactKind.IssueResolutionDecision]: IssueResolutionDecisionArtifact;
     readonly [IssueArtifactKind.HandOffDecision]: HandOffDecisionArtifact;
     readonly [IssueArtifactKind.PendingHandOff]: PendingHandOffArtifact;
+    readonly [IssueArtifactKind.GitHubIntent]: GitHubIntent;
 };
 
 export type IssueArtifactStore = {
@@ -126,6 +135,13 @@ export type IssueArtifactStore = {
         signal?: AbortSignal,
     ) => Promise<boolean>;
     readonly clearPendingHandOff: (signal?: AbortSignal) => Promise<void>;
+    /** Record a GitHub mutation before it is sent, replacing any earlier intent. */
+    readonly beginGitHubIntent: (
+        intent: GitHubIntent,
+        signal?: AbortSignal,
+    ) => Promise<void>;
+    /** Forget the intent once its mutation is known to have completed. */
+    readonly clearGitHubIntent: (signal?: AbortSignal) => Promise<void>;
 };
 
 export type IssueArtifactScope = {
@@ -294,6 +310,7 @@ const validatedArtifactSchemas: Partial<Record<IssueArtifactKind, z.ZodType>> =
         [IssueArtifactKind.IssueResolutionDecision]:
             issueResolutionDecisionArtifactSchema,
         [IssueArtifactKind.PendingHandOff]: pendingHandOffArtifactSchema,
+        [IssueArtifactKind.GitHubIntent]: gitHubIntentSchema,
     };
 
 const createdCommitSchema = z.object({
@@ -310,6 +327,7 @@ const persistedArtifactsV2BaseSchema = z
             .optional(),
         [IssueArtifactKind.CommitMessageDecision]:
             commitMessageDecisionSchema.optional(),
+        [IssueArtifactKind.ImplementationSummary]: z.string().optional(),
         [IssueArtifactKind.CreatedCommit]: createdCommitSchema.optional(),
         [IssueArtifactKind.IssueResolutionDecision]:
             issueResolutionDecisionSchema.optional(),
@@ -338,6 +356,7 @@ const persistedArtifactsSchema = persistedArtifactsV2BaseSchema
             handOffDecisionArtifactSchema.optional(),
         [IssueArtifactKind.PendingHandOff]:
             pendingHandOffArtifactSchema.optional(),
+        [IssueArtifactKind.GitHubIntent]: gitHubIntentSchema.optional(),
     })
     .strict();
 
@@ -355,6 +374,7 @@ const persistedArtifactsLoadSchema = persistedArtifactsV2BaseSchema
         [IssueArtifactKind.IssueResolutionDecision]: z.unknown().optional(),
         [IssueArtifactKind.HandOffDecision]: z.unknown().optional(),
         [IssueArtifactKind.PendingHandOff]: z.unknown().optional(),
+        [IssueArtifactKind.GitHubIntent]: z.unknown().optional(),
     })
     .strict();
 
@@ -519,6 +539,7 @@ const loadCurrentArtifactState = (value: unknown): LoadedArtifactState => {
             issueResolutionDecisionArtifactSchema,
         [IssueArtifactKind.HandOffDecision]: handOffDecisionArtifactSchema,
         [IssueArtifactKind.PendingHandOff]: pendingHandOffArtifactSchema,
+        [IssueArtifactKind.GitHubIntent]: gitHubIntentSchema,
     } as const;
     const stale = Object.entries(schemas).filter(([kind, schema]) => {
         const artifact = loaded.artifacts[kind as keyof typeof schemas];
@@ -829,7 +850,11 @@ const makeStore = (
         issueNumber,
         write: async (kind, value, signal) => {
             throwIfArtifactWriteAborted(signal, issueNumber);
-            if (values.has(kind)) {
+            if (
+                values.has(kind) &&
+                kind !== IssueArtifactKind.CreatedCommit &&
+                kind !== IssueArtifactKind.ImplementationSummary
+            ) {
                 throw new RalphieError({
                     message: `Artifact ${kind} has already been produced for issue ${issueNumber}.`,
                 });
@@ -930,6 +955,7 @@ const makeStore = (
             nextValues.delete(IssueArtifactKind.ReviewAttempts);
             nextValues.delete(IssueArtifactKind.CommitMessageDecision);
             nextValues.delete(IssueArtifactKind.CreatedCommit);
+            nextValues.delete(IssueArtifactKind.ImplementationSummary);
             nextValues.delete(IssueArtifactKind.IssueResolutionDecision);
             await save(nextValues, signal);
         },
@@ -958,6 +984,24 @@ const makeStore = (
             if (!values.has(IssueArtifactKind.PendingHandOff)) return;
             const nextValues = new Map(values);
             nextValues.delete(IssueArtifactKind.PendingHandOff);
+            await save(nextValues, signal);
+        },
+        beginGitHubIntent: async (intent, signal) => {
+            throwIfArtifactWriteAborted(signal, issueNumber);
+            validateArtifactValue(
+                issueNumber,
+                IssueArtifactKind.GitHubIntent,
+                intent,
+            );
+            const nextValues = new Map(values);
+            nextValues.set(IssueArtifactKind.GitHubIntent, intent);
+            await save(nextValues, signal);
+        },
+        clearGitHubIntent: async (signal) => {
+            throwIfArtifactWriteAborted(signal, issueNumber);
+            if (!values.has(IssueArtifactKind.GitHubIntent)) return;
+            const nextValues = new Map(values);
+            nextValues.delete(IssueArtifactKind.GitHubIntent);
             await save(nextValues, signal);
         },
     };

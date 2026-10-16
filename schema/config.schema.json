@@ -1,0 +1,636 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "workspace": {
+      "default": "~/.ralphie",
+      "type": "string",
+      "minLength": 1
+    },
+    "maxIssuesInFlight": {
+      "default": 4,
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "approval": {
+      "default": "safe",
+      "type": "string",
+      "enum": [
+        "safe",
+        "yolo"
+      ]
+    },
+    "harnesses": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "claude": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "effort": {
+              "type": "string",
+              "minLength": 1
+            },
+            "approval": {
+              "type": "string",
+              "enum": [
+                "safe",
+                "yolo"
+              ]
+            },
+            "experimental": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "codex": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "effort": {
+              "type": "string",
+              "minLength": 1
+            },
+            "approval": {
+              "type": "string",
+              "enum": [
+                "safe",
+                "yolo"
+              ]
+            },
+            "experimental": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "pi": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "effort": {
+              "type": "string",
+              "minLength": 1
+            },
+            "approval": {
+              "type": "string",
+              "enum": [
+                "safe",
+                "yolo"
+              ]
+            },
+            "experimental": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "opencode": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "effort": {
+              "type": "string",
+              "minLength": 1
+            },
+            "approval": {
+              "type": "string",
+              "enum": [
+                "safe",
+                "yolo"
+              ]
+            },
+            "experimental": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "roles": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi",
+                "opencode"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "harness": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi",
+                    "opencode"
+                  ]
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "harness"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "reviewer": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi",
+                "opencode"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "harness": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi",
+                    "opencode"
+                  ]
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "harness"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "triager": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi",
+                "opencode"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "harness": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi",
+                    "opencode"
+                  ]
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "harness"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "hand-off-verifier": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi",
+                "opencode"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "harness": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi",
+                    "opencode"
+                  ]
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "harness"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "implementer": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi",
+                "opencode"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "harness": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi",
+                    "opencode"
+                  ]
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "harness"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "fixer": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi",
+                "opencode"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "harness": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi",
+                    "opencode"
+                  ]
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "harness"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "standards-reviewer": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi",
+                "opencode"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "harness": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi",
+                    "opencode"
+                  ]
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "harness"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "spec-reviewer": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi",
+                "opencode"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "harness": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi",
+                    "opencode"
+                  ]
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "harness"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "resolution-verifier": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi",
+                "opencode"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "harness": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi",
+                    "opencode"
+                  ]
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "harness"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "intake": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "requireLabels": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "sort": {
+          "default": "created:asc",
+          "type": "string",
+          "enum": [
+            "created",
+            "created:asc",
+            "created:desc",
+            "updated",
+            "updated:asc",
+            "updated:desc",
+            "comments",
+            "comments:asc",
+            "comments:desc"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "triage": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "labels": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "needs-triage": {
+          "default": "needs-triage",
+          "type": "string",
+          "minLength": 1
+        },
+        "needs-info": {
+          "default": "needs-info",
+          "type": "string",
+          "minLength": 1
+        },
+        "ready-for-agent": {
+          "default": "ready-for-agent",
+          "type": "string",
+          "minLength": 1
+        },
+        "ready-for-human": {
+          "default": "ready-for-human",
+          "type": "string",
+          "minLength": 1
+        },
+        "wontfix": {
+          "default": "wontfix",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "skills": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "limits": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "sessionTimeoutMinutes": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "edit": {
+              "default": 60,
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "readOnly": {
+              "default": 15,
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        },
+        "maxBudgetUsd": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "implementationAttempts": {
+          "default": 3,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reviewRounds": {
+          "default": 5,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 20
+        },
+        "verificationFixes": {
+          "default": 5,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "history": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "autoCleanup": {
+          "default": true,
+          "type": "boolean"
+        },
+        "keep": {
+          "default": 20,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

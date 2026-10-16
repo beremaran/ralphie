@@ -1,45 +1,21 @@
 # Ralphie
 
-**Turn a GitHub issue queue into reviewed commits with a coding-agent harness.**
+**Turn a GitHub issue queue into reviewed pull requests with a coding-agent harness.**
 
 [![CI](https://github.com/beremaran/ralphie/actions/workflows/ci.yml/badge.svg)](https://github.com/beremaran/ralphie/actions/workflows/ci.yml)
 
 Ralphie is an opinionated CLI that reads open GitHub issues, asks
 a headless coding-agent harness (Claude Code first) for schema-validated
-decisions, and implements each agent-ready issue. Agents handle reasoning and code changes; Ralphie keeps Git,
-GitHub, run state, diagnostics, and safety checks deterministic.
+decisions, and implements each agent-ready issue. Agents handle reasoning and
+code changes; Ralphie keeps Git, GitHub, run state, diagnostics, and safety
+checks deterministic.
 
-> [!CAUTION]
-> Ralphie works directly on the branch selected in the configuration file, commits approved
-> work, and pushes directly to that branch. Ralphie is pre-1.0. Validate against
-> a repository you control before enabling mutations.
-
-## Quick start
-
-Run the latest release without installing globally:
-
-```bash
-bunx @beremaran/ralphie --version
-```
-
-Or install it globally; the command it provides is `ralphie`:
-
-```bash
-bun add -g @beremaran/ralphie
-ralphie --version
-```
-
-Write a starter config with `bunx @beremaran/ralphie init` (it detects the
-harnesses on PATH; see [Configuration](./docs/configuration.md)), then run the
-issue queue:
-
-```bash
-bunx @beremaran/ralphie owner/repository
-```
-
-See [Getting started](./docs/getting-started.md) for prerequisites,
-authentication, verification, and the full first-run contract, and read the
-[safety model](./docs/safety.md) before enabling mutations.
+Ralphie runs as a local web server with a browser UI, or headlessly through
+`ralphie drain` for scripts and CI. Install the latest release with
+`bun add -g @beremaran/ralphie`, or try it with `bunx @beremaran/ralphie
+--version`. The [getting-started guide](./docs/getting-started.md) walks
+`ralphie init`, tracking a repository, the first server run, and the headless
+path; read the [safety model](./docs/safety.md) before enabling mutations.
 
 ## Documentation
 

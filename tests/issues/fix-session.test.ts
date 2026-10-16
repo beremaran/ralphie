@@ -10,6 +10,7 @@ import {
 } from "../../src/issues/app/fix-session.ts";
 
 const request = (reasons: string[]) => ({
+    issue: 1,
     directory: "/work/repository",
     title: "Fix",
     resumePrompt: "resume",
