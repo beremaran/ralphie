@@ -1,5 +1,11 @@
 # Ralphie configuration editor: best practices and design
 
+> **Historical, pre-1.0 research.** This file records the state of the code when
+> it was written. "Config is read once at run start and never reloaded" is
+> history: settings are now re-read at each issue start (ADR-0010) and the
+> config directory holds `config.yaml` plus one file per tracked repository; see
+> `docs/configuration.md` for the built 1.0 contract.
+
 Research date: 2026-10-13. Scope: a configuration editor for Ralphie's planned React web UI. It must read and write the YAML config file, validate it against the code's schema, and stay free of vendor lock-in. Ralphie code facts are cited as `path:line`. External claims are cited with URLs. Where a primary source did not state a fact, the text says so instead of guessing.
 
 ## Summary

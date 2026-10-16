@@ -114,7 +114,7 @@ All notable changes to Ralphie are documented here. The project follows
 - Run state version `18` records each run's `runOutcome` and
   `stopRequested`, an issue can end `interrupted`, and `issueSettings` holds
   the issue-scoped settings every started issue ran with. Version `17` and
-  earlier state is not migrated; version `18` is superseded by `19`.
+  earlier state is not migrated; versions `18` and `19` are superseded by `20`.
 - Serve tracked repositories, read-only queue previews and raw config documents
   through the guarded local API. Config saves require a matching ETag, validate
   inherited settings, preserve comments and permissions, keep one rolling backup,
@@ -132,6 +132,17 @@ All notable changes to Ralphie are documented here. The project follows
 
 - Add `ralphie run` with a guarded local browser server, per-launch authentication,
   static UI delivery, `--open`, `--host` and `--port`.
+
+- The browser app is the operator UI: a repository rail with live run-status
+  dots and stalled badges, **+ Add repository**, and Global settings, plus Run,
+  History and Settings tabs per repository. The Run tab previews the queue,
+  starts a run, shows its issue tree with the stalled, paused, stopping and
+  interrupted banners, drives Pause, Resume, Stop and End, and hosts the
+  per-issue transcript pane (session chips, usage and the issue settings);
+  History lists finished runs with their summaries and replays one read-only;
+  Settings edits `config.yaml` and repository files in Form and Raw tabs.
+  Untracking is confirmed in the UI and refused while the repository has an
+  unfinished run.
 
 - Reconcile earlier delivery PRs before scheduling: ready PRs await merge,
   merged PRs close issues, and drafts or closed unmerged PRs hand off. Human
@@ -169,12 +180,12 @@ All notable changes to Ralphie are documented here. The project follows
   `schema/config.schema.json` for the running version.
   `bun run schema:generate` regenerates both config JSON Schemas.
 
-- The command surface is `ralphie drain owner/repo`, `init`, `models` and
-  `--version`/`--help`. `ralphie owner/repo` now fails with a pointer to
-  `ralphie drain owner/repo`; bare `ralphie` prints the help. `drain` accepts
-  `--set` paths into the repository's effective settings, never writes a file,
-  and exits `0` when the queue drained, `1` on failure, `75` when the run was
-  halted and `130` on Ctrl-C or SIGTERM.
+- The command surface is `ralphie drain owner/repo`, `run`, `init`, `models`
+  and `--version`/`--help`. A bare repository argument now fails with a pointer
+  to `ralphie drain owner/repo`; bare `ralphie` prints the help. `drain`
+  accepts `--set` paths into the repository's effective settings, never writes
+  a file, and exits `0` when the queue drained, `1` on failure and `130` on
+  Ctrl-C or SIGTERM (an interrupted, resumable run).
 - Output: without `--output json`, only the run id and run-history path, then
   a final summary, go to stderr. `--output json` prints exactly the records
   `events.jsonl` persists.

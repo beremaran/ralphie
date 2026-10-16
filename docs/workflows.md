@@ -178,7 +178,7 @@ flowchart TD
     only when GitHub reports the PR merged and its base contains the merge
     commit. Ralphie then closes the issue and reconsiders its dependents in
     the same run. Review exhaustion leaves the PR open and links it from the
-    hand-off; there is no direct push to the configured branch.
+    hand-off.
 
 Before scheduling each queued issue, Ralphie looks up `ralphie/issue-<n>` on
 GitHub. An open ready PR makes the issue awaiting merge without starting a
@@ -292,6 +292,7 @@ sequenceDiagram
                 R->>G: Restage and rerun verification
             end
             R->>G: Create local candidate commit
+            R->>G: Push the candidate to the delivery branch without force
             R->>P: Start standards and spec review sessions
             P-->>R: Return findings; Ralphie computes the verdict
             opt Changes requested and budget remains
@@ -302,12 +303,14 @@ sequenceDiagram
         end
         R->>G: Reverify the exact approved staged tree
     alt Review approved
-            R->>G: Squash candidates, commit with the implementer's message
-            R->>G: Revalidate destination, HEAD, and remote base
-            R->>G: Push selected branch without force
-            G->>GH: Send branch update
-            GH-->>G: Accept or return authoritative policy rejection
-            R->>GH: Close issue as completed
+            R->>GH: Mark the draft pull request ready for review
+            alt merge: auto
+                R->>GH: Wait for required checks and merge the pull request
+                R->>GH: Confirm the merge landed in the base
+                R->>GH: Close issue as completed
+            else merge: human
+                Note over R,GH: Issue stays open, awaiting merge
+            end
         else Review budget exhausted
             R->>G: Preserve patch and restore checkpoint
             R->>GH: Hand off ready-for-human with implementation_exhausted
@@ -315,8 +318,11 @@ sequenceDiagram
     else No changes
         R->>P: Start fresh structured resolution verification
         P-->>R: Return status and concrete evidence
-        opt Resolved
-            R->>GH: Close issue as completed
+        opt Resolved and merge: auto
+            R->>GH: Post the evidence and close issue as completed
+        end
+        opt Resolved and merge: human
+            R->>GH: Hand off ready-for-human as already_resolved
         end
     end
 ```
@@ -355,8 +361,8 @@ later work and completes the run. Blocked issues remain open and keep their
 labels.
 
 Review exhaustion returns a `hand-off` outcome with reason
-`implementation_exhausted` and the recovery diagnostic path. It never starts
-decomposition or creates child issues or relationships. Diagnostic preservation
+`implementation_exhausted` and the recovery diagnostic path. Ralphie never
+creates child issues or relationships. Diagnostic preservation
 or checkpoint restoration/verification failures fail the issue without publishing
 a successful hand-off.
 

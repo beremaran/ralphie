@@ -1,8 +1,8 @@
 # Ralphie documentation
 
 This directory is the detailed documentation set for Ralphie. The [root
-README](../README.md) is the concise product overview and first-run guide;
-these pages are the authoritative home for contracts that should not be
+README](../README.md) is the concise product overview and a pointer into this
+set; these pages are the authoritative home for contracts that should not be
 buried in a landing page.
 
 ## Suggested reading paths
@@ -10,7 +10,8 @@ buried in a landing page.
 ### New user
 
 1. [Getting started](getting-started.md): prerequisites, installation,
-   authentication, verification, and a safe first run.
+   authentication, verification, and a safe first run in the browser or with
+   `drain`.
 2. [Safety](safety.md): understand what a mutation-enabled run can change.
 3. [Workflows](workflows.md): see how issues are routed and delivered.
 4. [Configuration](configuration.md): write the config file.
@@ -18,14 +19,14 @@ buried in a landing page.
 
 ### Operator
 
-1. [Safety](safety.md): review direct-push defaults, invariants, and workspace
-   risks before operating on a real repository.
+1. [Safety](safety.md): review delivery guardrails, the local server's mutation
+   boundaries, and workspace risks before operating on a real repository.
 2. [Configuration](configuration.md) and [CLI reference](cli-reference.md) -
    settings, invocation, output, and environment variables.
 3. [Operations and recovery](operations-and-recovery.md): interpret output,
    inspect artifacts, and understand what remains after interruption.
 4. [Workflows](workflows.md): understand implementation and
-   direct-push delivery.
+   pull-request delivery.
 
 ### Contributor
 
@@ -49,14 +50,14 @@ buried in a landing page.
 
 | Page | Purpose |
 | --- | --- |
-| [Getting started](getting-started.md) | Install Ralphie, configure credentials, verify it, and run the first run. |
-| [Workflows](workflows.md) | Explain issue routing, implementation and direct-push delivery. |
-| [Safety](safety.md) | Define deterministic Git/GitHub safety checks and destructive workspace behavior. |
-| [Configuration](configuration.md) | Define the YAML config file, every key and default, repository overrides, and `--set`. |
-| [CLI reference](cli-reference.md) | Record the command syntax, remaining options, environment variables, and recipes. |
+| [Getting started](getting-started.md) | Install Ralphie, configure credentials, verify it, and make the first run in the browser or with `drain`. |
+| [Workflows](workflows.md) | Explain issue routing, implementation, pull-request delivery, and run controls. |
+| [Safety](safety.md) | Define deterministic Git/GitHub safety checks, the local server's mutation boundaries and threat model, and destructive workspace behavior. |
+| [Configuration](configuration.md) | Define the YAML config directory, every key and default, repository files, and `--set`. |
+| [CLI reference](cli-reference.md) | Record the command syntax (`drain`, `run`, `init`, `models`), remaining options, environment variables, and recipes. |
 | [Operations and recovery](operations-and-recovery.md) | Document progress, artifacts, state, cancellation, failure, and cleanup. |
-| [Architecture](architecture.md) | Map runtime, orchestrator, domain services, and source locations. |
-| [Development](development.md) | Explain local development, test commands, optional registry checks, the vendored skills sync, and contribution rules. |
+| [Architecture](architecture.md) | Map runtime, orchestrator, domain services, the local server and browser app, and source locations. |
+| [Development](development.md) | Explain local development, the browser build, test commands, optional registry checks, the vendored skills sync, and contribution rules. |
 
 ## Keeping documentation current
 
