@@ -161,10 +161,24 @@ flowchart TD
    another verified commit and review round.
 9. Mark the draft PR ready for review. With `merge: human`, the issue is
    **awaiting merge**, remains open, and appears with its PR URL in the run
-   outcomes and summary. Its dependents remain queued. Until automatic merging
-   is implemented, `merge: auto` behaves the same way.
-10. There is no direct push to the configured branch and no issue closure for
-    PR delivery. Review exhaustion leaves the draft open and links it from the hand-off.
+   outcomes and summary. Its dependents remain queued.
+10. With `merge: auto`, hold the issue's slot while required checks run. Missing
+    required checks remain pending; optional failures do not block. Polling uses
+    the injected clock and stops on cancellation. A red required check resumes
+    a fixer within the remaining review-round budget, verifies and publishes
+    `Fix failing checks`, then runs the ordinary review gate again.
+11. Merge a moved base into the delivery branch without rebasing. A clean merge
+    is verified before publishing; conflicts go through a fixer, verification
+    and another review round. Every merge commit carries the run trailer and
+    every push remains non-force.
+12. Squash-merge with the implementer's message, or use a merge commit if squash
+    is disabled. A GitHub policy refusal enables native auto-merge when
+    available, then leaves the PR awaiting merge. Authentication, rate limits
+    and outages defer the issue instead of handing it off. A merge completes
+    only when GitHub reports the PR merged and its base contains the merge
+    commit. Ralphie then closes the issue and reconsiders its dependents in
+    the same run. Review exhaustion leaves the PR open and links it from the
+    hand-off; there is no direct push to the configured branch.
 
 Before scheduling each queued issue, Ralphie looks up `ralphie/issue-<n>` on
 GitHub. An open ready PR makes the issue awaiting merge without starting a

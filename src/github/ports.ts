@@ -161,5 +161,42 @@ export type GitHubDeliveryLookupService = {
     readonly lookupByBranch: (
         repository: string,
         branch: string,
+        base?: string,
     ) => Promise<GitHubDeliveryPullRequest | undefined>;
 };
+/** Required checks and merge mutations for an approved delivery pull request. */
+export type GitHubMergeService = {
+    readonly read: (
+        repository: string,
+        pullRequest: GitHubPullRequest,
+        base: string,
+    ) => Promise<{
+        readonly headSha: string;
+        readonly mergedSha: string | undefined;
+        readonly contained: boolean;
+    }>;
+    readonly requiredChecks: (
+        repository: string,
+        pullRequest: GitHubPullRequest,
+        headSha: string,
+        base: string,
+    ) => Promise<{
+        readonly state: "passed" | "pending" | "failed";
+        readonly failures: ReadonlyArray<string>;
+    }>;
+    readonly merge: (
+        repository: string,
+        pullRequest: GitHubPullRequest,
+        headSha: string,
+        message: { readonly subject: string; readonly body?: string },
+    ) => Promise<"merged" | "policy-blocked" | "head-moved">;
+    readonly enableAutoMerge: (
+        repository: string,
+        pullRequest: GitHubPullRequest,
+        headSha: string,
+        message: { readonly subject: string; readonly body?: string },
+    ) => Promise<boolean>;
+};
+
+/** GitHub infrastructure failures defer an issue without handing it off. */
+export class GitHubDeliveryError extends RalphieError {}

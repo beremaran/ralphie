@@ -35,6 +35,11 @@ export type RunEventLog = {
 /** Injectable wall clock; adapters use the system clock, tests a fixed one. */
 export type Clock = {
     readonly now: () => Date;
+    /** Abortable polling delay, supplied by the runtime clock. */
+    readonly sleep: (
+        milliseconds: number,
+        signal?: AbortSignal,
+    ) => Promise<void>;
 };
 
 /** Injectable unique-id generator for run ids and temporary names. */

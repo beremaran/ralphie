@@ -1,3 +1,4 @@
+import { GitHubDeliveryError } from "../ports.ts";
 import type {
     GitHubDeliveryLookupService,
     GitHubPullRequestService,
@@ -12,8 +13,33 @@ export const makeGitHubPullRequestService = (
         const [owner, repo] = parseRepositorySlug(repository).slug.split("/");
         return { owner: owner!, repo: repo! };
     };
+    const confirmPreviousMerge = async (
+        repository: string,
+        number: number,
+        base?: string,
+    ): Promise<void> => {
+        const params = parameters(repository);
+        const { data } = await session
+            .client()
+            .rest.pulls.get({ ...params, pull_number: number });
+        if (!data.merged || !data.merge_commit_sha)
+            throw new GitHubDeliveryError({
+                message: "Earlier pull request merge is not confirmed.",
+            });
+        const comparison = await session
+            .client()
+            .rest.repos.compareCommitsWithBasehead({
+                ...params,
+                basehead: `${data.merge_commit_sha}...${base ?? data.base.ref}`,
+            });
+        if (!["ahead", "identical"].includes(comparison.data.status))
+            throw new GitHubDeliveryError({
+                message:
+                    "Earlier pull request merge is not confirmed in its base.",
+            });
+    };
     return {
-        lookupByBranch: async (repository, branch) => {
+        lookupByBranch: async (repository, branch, base) => {
             const params = parameters(repository);
             const response = await session.client().rest.pulls.list({
                 ...params,
@@ -25,6 +51,8 @@ export const makeGitHubPullRequestService = (
             });
             const previous = response.data[0];
             if (previous === undefined) return undefined;
+            if (previous.merged_at)
+                await confirmPreviousMerge(repository, previous.number, base);
             return {
                 number: previous.number,
                 url: previous.html_url,
