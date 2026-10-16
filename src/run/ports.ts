@@ -114,3 +114,43 @@ export type RunHistory = {
     /** Delete one run; rejects for a run that is active, interrupted or unknown. */
     readonly delete: (repository: string, runId: string) => Promise<void>;
 };
+/**
+ * Where a run is in its controls: `running`, `paused` (not persisted),
+ * `stopping` (a graceful stop was accepted; persisted) or `ended` (terminal).
+ */
+export type RunControlPhase = "running" | "paused" | "stopping" | "ended";
+
+export type RunControlState = {
+    readonly phase: RunControlPhase;
+    /** Once a stop is accepted it stays true, even after End. */
+    readonly stopRequested: boolean;
+};
+
+export type RunControlCommand = "pause" | "resume" | "stop" | "end";
+
+/** Why a command was refused; the state is unchanged. */
+export type RunControlRejection = "stopping" | "ended";
+
+export type RunControlResult =
+    | { readonly ok: true; readonly state: RunControlState }
+    | { readonly ok: false; readonly reason: RunControlRejection };
+
+/**
+ * The controls of one run, exposed through a port the local server drives.
+ * `signal` aborts on End; the workflow waits on `waitWhilePaused` at step
+ * boundaries.
+ */
+export type RunControlService = {
+    readonly snapshot: () => RunControlState;
+    readonly pause: () => RunControlResult;
+    readonly resume: () => RunControlResult;
+    readonly stop: () => RunControlResult;
+    readonly end: () => RunControlResult;
+    readonly signal: AbortSignal;
+    /** Resolves when the run is not paused: on resume, stop or end. */
+    readonly waitWhilePaused: () => Promise<void>;
+    /** Notified after each accepted change; returns the unsubscribe. */
+    readonly subscribe: (
+        listener: (state: RunControlState) => void,
+    ) => () => void;
+};

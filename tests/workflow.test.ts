@@ -53,6 +53,9 @@ import {
 } from "../src/run/state.ts";
 import { type WorkspaceService } from "../src/workspace/ports.ts";
 import { workflow } from "../src/workflow/workflow.ts";
+import { makeRunControl } from "../src/run/app/run-control.ts";
+import { holdSessionsWhilePaused } from "../src/run/app/run-control.ts";
+import type { HarnessService } from "../src/harness/ports.ts";
 import { makeIssueSlotPool } from "../src/workflow/app/issue-slots.ts";
 import { IssueOrder, IssueSort } from "../src/github/domain.ts";
 import type { IssueWorkflowRuntime } from "../src/runtime.ts";
@@ -3079,5 +3082,184 @@ describe("workflow parallel AFK triage", () => {
 
     test("candidates triage together when the run has slots to spare", async () => {
         expect(await runTriage(2)).toBe(2);
+    });
+});
+describe("workflow run control", () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const executed = (calls: ReadonlyArray<string>) =>
+        calls.filter((call) => call.startsWith("executeIssue:"));
+    const sessionCut = (signal: AbortSignal | undefined) =>
+        new Promise<never>((_resolve, reject) => {
+            signal?.addEventListener(
+                "abort",
+                () => reject(new RalphieError({ message: "session cut" })),
+                { once: true },
+            );
+        });
+
+    test("pausing before the run starts no issue until resume", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const control = makeRunControl();
+        control.pause();
+        const run = workflow(baseOptions, {
+            ...testRuntime(calls, states, {
+                issueLists: [[firstIssue, secondIssue]],
+            }),
+            runControl: control,
+        });
+        await settle();
+        expect(executed(calls)).toEqual([]);
+        control.resume();
+        await run;
+        expect(executed(calls)).toHaveLength(2);
+    });
+
+    test("stop lets the in-flight issue finish, starts nothing new, keeps the workspace, and records stopped", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const control = makeRunControl();
+        let markStarted!: () => void;
+        const started = new Promise<void>((resolve) => {
+            markStarted = resolve;
+        });
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const summary = await (async () => {
+            const run = workflow(baseOptions, {
+                ...testRuntime(calls, states, {
+                    issueLists: [[firstIssue, secondIssue]],
+                    executeGate: async (context) => {
+                        if (context.issue.number !== 42) return;
+                        markStarted();
+                        await gate;
+                    },
+                }),
+                runControl: control,
+            });
+            await started;
+            control.stop();
+            release();
+            return await run;
+        })();
+        expect(summary.outcomes.map(({ issueNumber }) => issueNumber)).toEqual([
+            42,
+        ]);
+        expect(executed(calls).map((call) => call.split(":")[1])).toEqual([
+            "42",
+        ]);
+        expect(states.some((state) => state.stopRequested === true)).toBe(true);
+        expect(states.at(-1)?.status).toBe(RunStateStatus.Complete);
+        expect(states.at(-1)?.runOutcome).toEqual({ kind: "stopped" });
+        expect(
+            states.at(-1)?.queue.pending.map(({ number }) => number),
+        ).toEqual([43]);
+        // The workspace is removed once, at run start; a stop keeps it.
+        expect(
+            calls.filter(
+                (call) => call === "removeWorkspace:/tmp/ralphie/test-run",
+            ),
+        ).toHaveLength(1);
+    });
+
+    test("a stop on a paused run thaws it and the held issue finishes", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const control = makeRunControl();
+        control.pause();
+        const run = workflow(baseOptions, {
+            ...testRuntime(calls, states, {
+                issueLists: [[firstIssue, secondIssue]],
+            }),
+            runControl: control,
+        });
+        await settle();
+        control.stop();
+        const summary = await run;
+        expect(executed(calls)).toEqual([]);
+        expect(summary.outcomes).toEqual([]);
+        expect(states.at(-1)?.runOutcome).toEqual({ kind: "stopped" });
+    });
+
+    test("end cuts every in-flight issue, which ends interrupted with GitHub untouched", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        const control = makeRunControl();
+        let startedCount = 0;
+        let markBothStarted!: () => void;
+        const bothStarted = new Promise<void>((resolve) => {
+            markBothStarted = resolve;
+        });
+        const run = workflow(
+            { ...baseOptions, concurrency: 2 },
+            {
+                ...testRuntime(calls, states, {
+                    issueLists: [[firstIssue, secondIssue]],
+                    executeGate: async (context) => {
+                        startedCount += 1;
+                        if (startedCount === 2) markBothStarted();
+                        await sessionCut(context.signal);
+                    },
+                }),
+                runControl: control,
+            },
+        );
+        await bothStarted;
+        control.end();
+        let thrown: unknown;
+        try {
+            await run;
+        } catch (error) {
+            thrown = error;
+        }
+        expect(String(thrown)).toContain("Run cancelled");
+        expect(exitCodeForError(thrown, control.signal)).toBe(130);
+        expect(states.at(-1)?.runOutcome).toEqual({ kind: "ended" });
+        expect(
+            states
+                .at(-1)
+                ?.outcomes.map(({ issueNumber, outcome }) => [
+                    issueNumber,
+                    outcome.kind,
+                ]),
+        ).toEqual([
+            [42, IssueExecutionOutcomeKind.Interrupted],
+            [43, IssueExecutionOutcomeKind.Interrupted],
+        ]);
+        expect(calls.filter((call) => call.startsWith("closeIssue:"))).toEqual(
+            [],
+        );
+        expect(
+            calls.filter((call) => call.startsWith("save:hand-off")),
+        ).toEqual([]);
+    });
+
+    test("a normal drain records the drained outcome", async () => {
+        const calls: string[] = [];
+        const states: RunState[] = [];
+        await workflow(baseOptions, testRuntime(calls, states));
+        expect(states.at(-1)?.runOutcome).toEqual({ kind: "drained" });
+        expect(states.at(-1)?.stopRequested).toBeUndefined();
+    });
+
+    test("pauses hold a session before it starts and resume releases it", async () => {
+        const started: string[] = [];
+        const inner = {
+            run: (request: { readonly role: string }) => {
+                started.push(request.role);
+                return Promise.resolve({ ok: true });
+            },
+        } as unknown as HarnessService;
+        const control = makeRunControl();
+        const held = holdSessionsWhilePaused(inner, control);
+        control.pause();
+        const session = held.run({ role: "implementer" } as never);
+        await settle();
+        expect(started).toEqual([]);
+        control.resume();
+        await session;
+        expect(started).toEqual(["implementer"]);
     });
 });

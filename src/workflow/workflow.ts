@@ -33,10 +33,15 @@ import {
 } from "../progress/ports.ts";
 import {
     RUN_STATE_VERSION,
+    type RunOutcome,
     type RunState,
     RunStateStatus,
 } from "../run/state.ts";
 import type { Clock } from "../run/ports.ts";
+import {
+    holdSessionsWhilePaused,
+    makeRunControl,
+} from "../run/app/run-control.ts";
 import {
     RalphieError,
     errorMessage,
@@ -154,6 +159,8 @@ const outcomeMessage = (
             return `Issue #${issueNumber} deferred, left untouched: ${outcome.reason}`;
         case IssueExecutionOutcomeKind.Skipped:
             return `Issue #${issueNumber} skipped: ${outcome.reason}`;
+        case IssueExecutionOutcomeKind.Interrupted:
+            return `Issue #${issueNumber} interrupted: the run ended before it finished.`;
     }
 };
 
@@ -235,6 +242,13 @@ const copyOutcome = (outcome: IssueExecutionOutcome): RunStateOutcome => {
             return {
                 kind: outcome.kind,
                 message: outcome.message,
+            };
+        case IssueExecutionOutcomeKind.Interrupted:
+            return {
+                kind: outcome.kind,
+                ...(outcome.reason === undefined
+                    ? {}
+                    : { reason: outcome.reason }),
             };
     }
     return unreachableOutcome(outcome);
@@ -398,6 +412,8 @@ type PersistWorkflowStateInput = {
     readonly outcomes: ReadonlyArray<WorkflowOutcomeEntry>;
     readonly clock: Clock;
     readonly checkout: WorkflowCheckout;
+    readonly stopRequested: boolean;
+    readonly runOutcome: RunOutcome | undefined;
 };
 
 /**
@@ -447,6 +463,10 @@ const persistWorkflowState = async (
               }
             : {}),
         checkout: input.checkout,
+        ...(input.stopRequested ? { stopRequested: true } : {}),
+        ...(input.runOutcome === undefined
+            ? {}
+            : { runOutcome: input.runOutcome }),
         updatedAt: input.clock.now().toISOString(),
     });
 };
@@ -674,6 +694,12 @@ const restoreInFlightCheckouts = async (
     return failure;
 };
 
+/** The outcome of an issue that End cut; GitHub is left untouched for it. */
+const interruptedOutcome = {
+    kind: IssueExecutionOutcomeKind.Interrupted,
+    reason: "Run ended before the issue finished.",
+} as const;
+
 const cancellationError = async (
     error: unknown,
     config: WorkflowConfiguration,
@@ -754,6 +780,8 @@ type IssueTaskInput = {
     readonly queue: ReturnType<typeof createIssueQueue>;
     readonly acquireSlot: () => Promise<IssueSlotLease>;
     readonly signal: AbortSignal | undefined;
+    /** Admission waits here while the run is paused. */
+    readonly waitWhilePaused: () => Promise<void>;
     readonly processIssue: (issue: GitHubIssue) => Promise<void>;
     /** True once an issue halted the run; no further issue starts. */
     readonly stopRequested: () => boolean;
@@ -792,6 +820,7 @@ const runIssueTasks = async (input: IssueTaskInput): Promise<void> => {
             return true;
         }
         const lease = await input.acquireSlot();
+        await input.waitWhilePaused();
         const next = stopped() ? undefined : input.queue.next();
         if (next === undefined) {
             lease.release();
@@ -810,6 +839,42 @@ const runIssueTasks = async (input: IssueTaskInput): Promise<void> => {
     }
     while (tasks.size > 0) await Promise.all([...tasks]);
     if (fault !== undefined) throw fault.error;
+};
+
+/** The issue that halted a run, and the deferral that did it. */
+type HaltedRun = {
+    readonly issueNumber: number;
+    readonly outcome: Extract<
+        IssueExecutionOutcome,
+        { readonly kind: IssueExecutionOutcomeKind.Deferred }
+    >;
+};
+
+/** A halt, or any failed issue, fails the run after its state is saved. */
+const throwIfRunFailed = (
+    halted: HaltedRun | undefined,
+    summary: WorkflowSummary,
+): void => {
+    if (halted !== undefined) {
+        const HaltError = CONFIGURATION_HALTS.includes(halted.outcome.cause)
+            ? RalphieError
+            : RunHaltedError;
+        throw new HaltError({
+            message: haltMessage(
+                halted.issueNumber,
+                halted.outcome,
+                summary.counts,
+            ),
+        });
+    }
+    if (summary.counts.failed > 0) {
+        throw new RalphieError({
+            message: summaryMessage(
+                "Run drained with issue failures",
+                summary.counts,
+            ),
+        });
+    }
 };
 
 /** Run Ralphie using an explicit dependency object. */
@@ -836,8 +901,17 @@ export const workflow = async (
         issueExecutor: normalIssueExecutor,
         harness,
     } = runtime;
+    const control = runtime.runControl ?? makeRunControl();
+    if (options.signal?.aborted === true) control.end();
+    options.signal?.addEventListener("abort", () => control.end(), {
+        once: true,
+    });
+    const runSignal =
+        options.signal === undefined
+            ? control.signal
+            : AbortSignal.any([options.signal, control.signal]);
     const config = makeWorkflowConfiguration(
-        { ...options, workspace: layout.runWorkspace },
+        { ...options, workspace: layout.runWorkspace, signal: runSignal },
         layout.statePath,
     );
     const {
@@ -856,6 +930,8 @@ export const workflow = async (
 
     const inFlight = new Map<number, InFlightIssue>();
     let persistCancellationState: (() => Promise<void>) | undefined;
+    /** Set once the run has ended; saved with every later state write. */
+    let runOutcome: RunOutcome | undefined;
 
     const run = async (): Promise<WorkflowSummary> => {
         checkCancellation(signal);
@@ -993,6 +1069,8 @@ export const workflow = async (
                             outcomes,
                             clock,
                             checkout,
+                            stopRequested: control.snapshot().stopRequested,
+                            runOutcome,
                         },
                         status,
                     ),
@@ -1043,6 +1121,29 @@ export const workflow = async (
         ): Promise<WorkflowCheckout> => {
             void issueContext;
             return await captureCheckout();
+        };
+
+        /**
+         * End cuts the sessions. A cut surfaces as a thrown error or as a failure
+         * or halt, and those end the issue interrupted. A result that already
+         * settled (completed, awaiting merge, hand-off) is honored, since its
+         * mutations may have started.
+         */
+        const executeOrInterrupt = async (
+            issueContext: WorkflowIssueContext,
+        ): Promise<IssueExecutionOutcome> => {
+            try {
+                const executed = await executeIssue(issueContext);
+                const cut =
+                    executed.kind === IssueExecutionOutcomeKind.Failed ||
+                    executed.kind === IssueExecutionOutcomeKind.Deferred;
+                return signal?.aborted === true && cut
+                    ? interruptedOutcome
+                    : executed;
+            } catch (error) {
+                if (signal?.aborted === true) return interruptedOutcome;
+                throw error;
+            }
         };
 
         const acquireSlot = slotAcquirer(runtime, options, actualRunId, signal);
@@ -1100,7 +1201,7 @@ export const workflow = async (
             runId: actualRunId,
             runLayout: layout,
             agent: {
-                harness,
+                harness: holdSessionsWhilePaused(harness, control),
                 roles,
                 ...(config.sessionLimits === undefined
                     ? {}
@@ -1519,7 +1620,12 @@ export const workflow = async (
                 ),
             );
             const issueContext = await prepareIssue(issue);
-            const executed = await executeIssue(issueContext);
+            const executed = await executeOrInterrupt(issueContext);
+            if (executed.kind === IssueExecutionOutcomeKind.Interrupted) {
+                // Worktree and in-flight entry stay: the state is resumable.
+                recordIssueOutcome(issue.number, executed);
+                return;
+            }
             const outcome = noChangeMergePolicy(executed, options.merge);
             await finalizeIssue(issueContext, outcome);
             await removeFinishedWorktree(issue.number, outcome);
@@ -1527,27 +1633,24 @@ export const workflow = async (
             await reconsiderBlockedIssues();
         };
 
-        let halted:
-            | {
-                  readonly issueNumber: number;
-                  readonly outcome: Extract<
-                      IssueExecutionOutcome,
-                      { readonly kind: IssueExecutionOutcomeKind.Deferred }
-                  >;
-              }
-            | undefined;
+        let halted: HaltedRun | undefined;
 
         await triageBeforeQueue();
         await runIssueTasks({
             queue,
             acquireSlot,
             signal,
+            waitWhilePaused: () => control.waitWhilePaused(),
             processIssue: processQueuedIssue,
-            stopRequested: () => halted !== undefined,
+            stopRequested: () =>
+                halted !== undefined || control.snapshot().stopRequested,
         });
+        // A stop leaves blocked issues pending for a later run instead of skipping them.
+        const stopping = control.snapshot().stopRequested;
 
         if (
             halted === undefined &&
+            !stopping &&
             queue.state() === IssueQueueState.DependencyBlocked
         ) {
             await handleDependencyBlockedQueue({
@@ -1558,29 +1661,13 @@ export const workflow = async (
             });
         }
 
+        runOutcome = stopping ? { kind: "stopped" } : { kind: "drained" };
         await persistState(RunStateStatus.Complete);
         inFlight.clear();
         const summary = summarize(actualRunId, outcomes);
-        if (halted !== undefined) {
-            const HaltError = CONFIGURATION_HALTS.includes(halted.outcome.cause)
-                ? RalphieError
-                : RunHaltedError;
-            throw new HaltError({
-                message: haltMessage(
-                    halted.issueNumber,
-                    halted.outcome,
-                    summary.counts,
-                ),
-            });
-        }
-        if (summary.counts.failed > 0) {
-            throw new RalphieError({
-                message: summaryMessage(
-                    "Run drained with issue failures",
-                    summary.counts,
-                ),
-            });
-        }
+        throwIfRunFailed(halted, summary);
+        // A stopped run keeps its workspace, as an ended one does, for a later resume.
+        if (stopping) return summary;
         const startedMessage = `Removing workspace ${workspace}...`;
         await progress.emit({
             stage: "workspace-cleanup",
@@ -1610,6 +1697,7 @@ export const workflow = async (
         await emitRunSucceeded(progress, config, summary);
         return summary;
     } catch (error) {
+        if (config.signal?.aborted === true) runOutcome = { kind: "ended" };
         const finalError = await cancellationError(error, config, {
             inFlight,
             persistCancellationState,

@@ -239,9 +239,12 @@ stateDiagram-v2
 - A session that reports it cannot read the checkout stops the run the same
   way, with exit code `1` and cause `checkout_unreadable`. Fix the harness's
   read-only access and rerun.
-- Cancellation is checked before long-running boundaries and passed to the running session, which is killed.
-  Ralphie attempts to restore the clean issue checkpoint, saves state with the
-  active issue, skips cleanup, and exits `130`.
+- End (Ctrl-C, SIGTERM, or the run's End control) is checked before
+  long-running boundaries and passed to the running sessions, which are cut.
+  Each in-flight issue ends `interrupted`, keeps its worktree, and nothing on
+  GitHub changes for it. Ralphie restores the clean issue checkpoint, saves
+  state with `runOutcome` `ended`, skips cleanup, and exits `130`. A git or
+  GitHub mutation that had already started finishes first.
 - Successful completion persists `complete`, then removes that run's workspace
   (after protected-path checks). Cleanup is skipped when the run drains with
   issue failures, fails, or is cancelled, so state and diagnostics remain
@@ -259,6 +262,35 @@ because it no longer carries the agent-ready label. Inspect the diagnostics,
 resolve the findings or split the issue yourself, then relabel it
 `ready-for-agent` for a later run. Handed-off issues remain open, so their
 dependents remain blocked.
+
+## Run controls and outcomes
+
+A run has four controls, exposed per run through the run-control port that
+the local server drives. `drain` uses Ctrl-C and SIGTERM as End.
+
+- **Pause** starts no new issue. An in-flight issue holds before its next
+  agent session with its sessions kept, and continues on Resume. Pause is not
+  saved, so a restarted run is not paused.
+- **Resume** clears a pause. It is rejected while stopping.
+- **Stop** (graceful, final) starts nothing new. Progressing issues finish, and
+  then the run ends. A stop on a paused run thaws it, so held issues finish.
+  Pause and Resume are rejected once a stop is accepted. A stop is saved in
+  `state.json` as `stopRequested`. Blocked issues stay pending for a later run,
+  and the workspace is kept.
+- **End** (hard) cuts sessions and polls now. Issues end `interrupted`, the
+  workspace is kept, and GitHub is untouched except for a mutation already in
+  progress.
+
+Each run records how it ended in `state.json` as `runOutcome`:
+
+| `runOutcome` | Meaning | Process exit |
+| --- | --- | --- |
+| `drained` | The queue ran out; the run ran to completion. | `0`, or the failure status |
+| `stopped` | A graceful stop let the in-flight issues finish. | `0` |
+| `ended` | End cut the run; in-flight issues are `interrupted`. | `130` |
+
+Run state version `17` is the first to carry `runOutcome`, `stopRequested`
+and the `interrupted` issue outcome. Version `16` state is not migrated.
 
 ## Hand-off handling
 

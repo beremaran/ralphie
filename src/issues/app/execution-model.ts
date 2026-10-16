@@ -26,6 +26,8 @@ export enum IssueExecutionOutcomeKind {
      */
     Deferred = "deferred",
     Failed = "failed",
+    /** End cut the issue's sessions; its worktree is kept, and GitHub is untouched. */
+    Interrupted = "interrupted",
 }
 
 /** What halted a run; every one is a halting harness failure kind. */
@@ -63,6 +65,10 @@ export type IssueExecutionOutcome =
           readonly completion: "already-resolved";
           readonly resolutionSummary: string;
           readonly evidence: ReadonlyArray<string>;
+      }
+    | {
+          readonly kind: IssueExecutionOutcomeKind.Interrupted;
+          readonly reason?: string;
       }
     | ({
           readonly kind: IssueExecutionOutcomeKind.HandOff;
