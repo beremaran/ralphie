@@ -209,9 +209,8 @@ default; the tables below list the defaults.
 | `branch`, `verify`, `merge`, `concurrency` | repository file only | see below |
 | `approval`, `harnesses`, `roles`, `intake`, `triage`, `labels`, `skills`, `limits`, `history` | either; the repository file overrides `config.yaml` | see below |
 
-New keys may be accepted before Ralphie acts on them; `maxIssuesInFlight`,
-`merge` and `concurrency` are validated and layered today, and a
-later release uses them.
+`maxIssuesInFlight` and `concurrency` are live: each run reads them at every
+scheduling decision, so an edit applies to the next start without a restart.
 
 ### Global settings
 
@@ -219,7 +218,7 @@ later release uses them.
 | --- | --- | --- |
 | `approval` | `safe` | Approval mode of the editing roles (`implementer`, `fixer`): `safe` or `yolo`. Overridable per repository and per harness. See [Approval modes](safety.md#approval-modes). |
 | `workspace` | `~/.ralphie` | Root directory for per-run workspaces (`<workspace>/<run-id>/`), each holding one clone and issue worktrees. Run state and artifacts live in run history instead (see [Operations and recovery](operations-and-recovery.md#state-and-artifacts)). Ralphie deletes each run's subdirectory; use a path dedicated to Ralphie (see [Workspace risk](safety.md#workspace-risk)). `config.yaml` only. |
-| `maxIssuesInFlight` | `4` | Positive integer. Cap on issues in flight across all repositories. `config.yaml` only. |
+| `maxIssuesInFlight` | `4` | Positive integer. Cap on issues in flight across every run in the process, through one slot pool shared by all runs. Read at each scheduling decision; lowering it stops new starts only. `config.yaml` only. See [Queue behavior](workflows.md#queue-behavior). |
 | `history.autoCleanup` | `true` | Whether a repository's oldest finished runs are deleted when a run finishes. Overridable per repository. |
 | `history.keep` | `20` | Positive integer. Finished runs kept per repository; active and interrupted runs are never counted. Read when a run finishes. Overridable per repository. |
 
@@ -352,7 +351,7 @@ that exist only here:
 | `branch` | `main`, otherwise `master` | Base branch that verified work is pushed to directly. |
 | `verify` | `[]` | Deterministic gate commands run in order after changes are staged (after the checkout's pre-commit hook, if any), each under a 30-minute deadline. With no commands and no hook, the gate is skipped and review proceeds on the staged diff alone. |
 | `merge` | `auto` | `auto` or `human`. |
-| `concurrency` | `1` | Positive integer. |
+| `concurrency` | `1` | Positive integer. Issues one run has in flight at once, triage included, capped further by `maxIssuesInFlight`. Read at each scheduling decision. See [Queue behavior](workflows.md#queue-behavior). |
 
 ## Removed flags
 
