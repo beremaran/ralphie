@@ -1,4 +1,8 @@
-import type { GitHubDeliveryPullRequest } from "../github/ports.ts";
+import type {
+    GitHubDeliveryPullRequest,
+    GitHubIssueMutationService,
+} from "../github/ports.ts";
+import { performGitHubIntent } from "../issues/app/github-intent.ts";
 import {
     adoptionVerdict,
     deliveryBranchFor,
@@ -126,6 +130,19 @@ type DeliveryReconciliation =
     | { readonly kind: "none" }
     | { readonly kind: "settled" }
     | { readonly kind: "adopt"; readonly adoption: DeliveryAdoption };
+
+/** A delivery branch that holds commits Ralphie did not write, with no pull request. */
+const unownedBranchOutcome = (branchUrl: string): IssueExecutionOutcome => ({
+    kind: IssueExecutionOutcomeKind.HandOff,
+    reason: HandOffReason.NeedsHumanJudgment,
+    summary:
+        "The delivery branch has commits Ralphie did not write and no pull request.",
+    evidence: [branchUrl],
+    questions: [
+        "Inspect the delivery branch, then open the pull request by hand or remove the branch so Ralphie can retry.",
+    ],
+    route: "hand-off",
+});
 
 const adoptionOf = (
     delivery: DeliveryReconciliation,
@@ -1048,6 +1065,7 @@ export const workflow = async (
         githubIssueRelationships,
         githubIssueMutations: issueMutations,
         githubHandOff: handOffService,
+        issueArtifactStore,
         githubTriage,
         triage: triageService,
         gitRepository: repository,
@@ -1057,6 +1075,28 @@ export const workflow = async (
         harness,
     } = runtime;
     const resume = options.resume;
+    /**
+     * Issue closures under a write-ahead intent. A close whose intent was saved
+     * and whose issue already reads closed is not sent again on resume.
+     */
+    const recordedIssueMutations: GitHubIssueMutationService = {
+        close: async (repository, issueNumber, reason) =>
+            performGitHubIntent({
+                artifacts: await issueArtifactStore.forIssue(issueNumber),
+                intent: { kind: "issue-close", issueNumber, reason },
+                recover: async () => {
+                    const issue = await githubIssues.refresh(
+                        repository,
+                        issueNumber,
+                    );
+                    return issue.state === "closed"
+                        ? { value: issue }
+                        : undefined;
+                },
+                mutate: () =>
+                    issueMutations.close(repository, issueNumber, reason),
+            }),
+    };
     /** Ctrl-C or SIGTERM: the run is interrupted, not ended. */
     let interrupted = false;
     const control = runControlFor(runtime, resume);
@@ -1651,7 +1691,7 @@ export const workflow = async (
                 "issue-closure",
                 `Closing issue #${issueContext.issue.number} as completed...`,
                 () =>
-                    issueMutations.close(
+                    recordedIssueMutations.close(
                         repo,
                         issueContext.issue.number,
                         "completed",
@@ -1714,6 +1754,18 @@ export const workflow = async (
             });
         };
 
+        /** Records the hand-off comment and label move as an intent before sending them. */
+        const recordHandOffIntent = async <T>(
+            issueNumber: number,
+            label: string,
+            mutate: () => Promise<T>,
+        ): Promise<T> =>
+            performGitHubIntent({
+                artifacts: await issueArtifactStore.forIssue(issueNumber),
+                intent: { kind: "hand-off", issueNumber, label },
+                mutate,
+            });
+
         const publishHandOff = async (
             issueNumber: number,
             outcome: HandOffOutcome,
@@ -1731,30 +1783,35 @@ export const workflow = async (
                 "hand-off",
                 `Handing off issue #${issueNumber} to ${target}...`,
                 () =>
-                    handOffService.handOff(repo, issueNumber, {
-                        body: renderHandOffComment({
-                            reason: outcome.reason,
-                            summary: outcome.summary,
-                            evidence:
-                                openPullRequest === undefined
-                                    ? outcome.evidence
-                                    : [
-                                          ...outcome.evidence,
-                                          `Pull request: ${openPullRequest.url}`,
-                                      ],
-                            questions: outcome.questions,
-                            ...(openPullRequest === undefined
-                                ? {
-                                      diagnosticsPath:
-                                          outcome.diagnosticsPath ??
-                                          outcome.artifactPath ??
-                                          statePath,
-                                  }
-                                : {}),
-                        }),
-                        label: handOffLabels[target],
-                        replaceLabels: handOffLabels.replaces,
-                    }),
+                    recordHandOffIntent(
+                        issueNumber,
+                        handOffLabels[target],
+                        () =>
+                            handOffService.handOff(repo, issueNumber, {
+                                body: renderHandOffComment({
+                                    reason: outcome.reason,
+                                    summary: outcome.summary,
+                                    evidence:
+                                        openPullRequest === undefined
+                                            ? outcome.evidence
+                                            : [
+                                                  ...outcome.evidence,
+                                                  `Pull request: ${openPullRequest.url}`,
+                                              ],
+                                    questions: outcome.questions,
+                                    ...(openPullRequest === undefined
+                                        ? {
+                                              diagnosticsPath:
+                                                  outcome.diagnosticsPath ??
+                                                  outcome.artifactPath ??
+                                                  statePath,
+                                          }
+                                        : {}),
+                                }),
+                                label: handOffLabels[target],
+                                replaceLabels: handOffLabels.replaces,
+                            }),
+                    ),
                 (result) =>
                     `Issue #${issueNumber} handed off to ${target} (${result.comment} comment).`,
                 { issue: { number: issueNumber, title: "Hand-off" } },
@@ -1867,7 +1924,7 @@ export const workflow = async (
                 signal,
                 progress,
                 githubIssues,
-                githubIssueMutations: issueMutations,
+                githubIssueMutations: recordedIssueMutations,
                 githubTriage,
                 triage: triageService,
                 acquireSlot,
@@ -1960,7 +2017,8 @@ export const workflow = async (
                 deliveryBranchFor(issue.number),
                 branch,
             );
-            if (previous === undefined) return { kind: "none" };
+            if (previous === undefined)
+                return await reconcileBranchWithoutDraft(issue);
             if (previous.state === "open" && previous.draft) {
                 const decision = await reconcileOpenDraft(
                     issue,
@@ -1972,6 +2030,40 @@ export const workflow = async (
             const issueContext = await prepareIssue(issue);
             const outcome = previousDeliveryOutcome(previous);
             await finalizeIssue(issueContext, outcome);
+            await removeWorktreeIfPresent(issue.number);
+            await reconsiderBlockedIssues();
+            return { kind: "settled" };
+        };
+
+        /**
+         * A delivery branch on origin with no pull request: a crash landed the
+         * push but not the draft. Ralphie-only commits are adopted and the draft
+         * opens again; anything else hands the issue off, linking the branch.
+         */
+        const reconcileBranchWithoutDraft = async (
+            issue: GitHubIssue,
+        ): Promise<DeliveryReconciliation> => {
+            const deliveries = runtime.gitDeliveryBranches;
+            if (deliveries === undefined) return { kind: "none" };
+            const history = await gitQueued(() =>
+                deliveries.inspect(prepared.path, branch, issue.number),
+            );
+            if (history === undefined) return { kind: "none" };
+            if (adoptionVerdict(history.commits).adoptable)
+                return {
+                    kind: "adopt",
+                    adoption: {
+                        head: history.head,
+                        fixedPoint: history.fixedPoint,
+                    },
+                };
+            const issueContext = await prepareIssue(issue);
+            await finalizeIssue(
+                issueContext,
+                unownedBranchOutcome(
+                    `https://github.com/${repo}/tree/${deliveryBranchFor(issue.number)}`,
+                ),
+            );
             await removeWorktreeIfPresent(issue.number);
             await reconsiderBlockedIssues();
             return { kind: "settled" };

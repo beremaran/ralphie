@@ -10,7 +10,7 @@ import {
     nonBlankStringSchema,
 } from "../issues/domain/decisions.ts";
 import { IssueOrder, IssueSort } from "../github/domain.ts";
-export const RUN_STATE_VERSION = 19 as const;
+export const RUN_STATE_VERSION = 20 as const;
 
 /**
  * `active` while the run is live (a crash leaves it so until the next start

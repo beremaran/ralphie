@@ -63,6 +63,9 @@ import {
 } from "./verification.ts";
 import type { ReviewEvidenceFiles } from "./review-evidence.ts";
 import type { DeliveryAdoption } from "./execution-model.ts";
+import { intentRecorderFor, performGitHubIntent } from "./github-intent.ts";
+import { reviewMarker } from "../domain/github-intent.ts";
+import type { GitHubDeliveryLookupService } from "../../github/ports.ts";
 import {
     checkSignal,
     issueProgress,
@@ -121,6 +124,8 @@ export type AutoMergeDependencies = {
 
 export type CandidateReviewDependencies = {
     readonly autoMerge?: AutoMergeDependencies | undefined;
+    /** Reads the delivery branch's pull request, to recover an intent that landed. */
+    readonly deliveryLookup?: GitHubDeliveryLookupService | undefined;
     readonly operations: GitIssueOperationsService;
     readonly remoteSafety: GitRemoteSafetyService;
     readonly recovery: IssueRecoveryService;
@@ -163,7 +168,12 @@ const initialReviewState = (
     fix,
     ...(adoption === undefined
         ? {}
-        : { adopted: true, pullRequest: adoption.pullRequest }),
+        : {
+              adopted: true,
+              ...(adoption.pullRequest === undefined
+                  ? {}
+                  : { pullRequest: adoption.pullRequest }),
+          }),
 });
 
 /** The two-axis review gate over delivery commits. */
@@ -175,6 +185,7 @@ export const makeCandidateReview = ({
     verification,
     reviewEvidence,
     pullRequests,
+    deliveryLookup,
     routeSignal,
     autoMerge,
 }: CandidateReviewDependencies): CandidateReviewService => {
@@ -400,16 +411,46 @@ export const makeCandidateReview = ({
                 IssueArtifactKind.ImplementationSummary,
             );
             checkSignal(context.signal);
-            state.pullRequest = await pullRequests.openDraft({
-                repository: context.repository,
-                branch: context.targetBranch,
-                base: context.baseBranch!,
-                title: original.subject,
-                body: withDisclaimer(
-                    `${summary}\n\nCloses #${context.issue.number}`,
-                ),
-            });
+            state.pullRequest = await openDraft(
+                input,
+                original.subject,
+                summary,
+            );
         }
+    };
+
+    /** Opens the delivery draft under a write-ahead intent; a landed draft is reused. */
+    const openDraft = (
+        input: WorkflowExecutorInput,
+        title: string,
+        summary: string,
+    ): Promise<GitHubPullRequest> => {
+        const { context } = input;
+        const branch = context.targetBranch;
+        const base = context.baseBranch!;
+        return performGitHubIntent({
+            artifacts: input.artifacts,
+            intent: { kind: "pr-open", branch },
+            ...(context.signal === undefined ? {} : { signal: context.signal }),
+            recover: async () => {
+                const found = await deliveryLookup?.lookupByBranch(
+                    context.repository,
+                    branch,
+                    base,
+                );
+                return found?.state === "open" ? { value: found } : undefined;
+            },
+            mutate: () =>
+                pullRequests!.openDraft({
+                    repository: context.repository,
+                    branch,
+                    base,
+                    title,
+                    body: withDisclaimer(
+                        `${summary}\n\nCloses #${context.issue.number}`,
+                    ),
+                }),
+        });
     };
 
     /**
@@ -430,6 +471,50 @@ export const makeCandidateReview = ({
         state.head = checkpoint.sha;
         state.invariant = { branch: checkpoint.branch, head: checkpoint.sha };
         state.candidateSubjects.length = 0;
+    };
+
+    /** Marks the draft ready under an intent; a draft already ready is reused. */
+    const markReady = (
+        input: WorkflowExecutorInput,
+        pullRequest: GitHubPullRequest,
+    ): Promise<void> => {
+        const { context } = input;
+        return performGitHubIntent({
+            artifacts: input.artifacts,
+            intent: { kind: "pr-ready", pullRequest: pullRequest.number },
+            ...(context.signal === undefined ? {} : { signal: context.signal }),
+            recover: async () => {
+                const found = await deliveryLookup?.lookupByBranch(
+                    context.repository,
+                    context.targetBranch,
+                    context.baseBranch!,
+                );
+                return found?.number === pullRequest.number &&
+                    (found.state === "merged" ||
+                        (found.state === "open" && !found.draft))
+                    ? { value: undefined }
+                    : undefined;
+            },
+            mutate: () => pullRequests!.ready(context.repository, pullRequest),
+        });
+    };
+
+    /** A branch pushed without its draft gets one before its review runs. */
+    const openAdoptedDraft = async (
+        input: WorkflowExecutorInput,
+        state: ReviewState,
+        adoption: DeliveryAdoption | undefined,
+    ): Promise<void> => {
+        if (adoption === undefined || state.pullRequest !== undefined) return;
+        const { context, artifacts } = input;
+        const summary = artifacts.has(IssueArtifactKind.ImplementationSummary)
+            ? await artifacts.read(IssueArtifactKind.ImplementationSummary)
+            : `Resumes the delivery of issue #${context.issue.number}: ${context.issue.title}`;
+        state.pullRequest = await openDraft(
+            input,
+            context.issue.title,
+            summary,
+        );
     };
 
     const requestReview = <Output>(
@@ -589,27 +674,49 @@ export const makeCandidateReview = ({
             reviews.spec.output,
         );
         checkSignal(context.signal);
-        await pullRequests!.review({
-            repository: context.repository,
-            pullRequest: state.pullRequest!,
-            commitSha: state.head,
-            body: withDisclaimer(
-                `round ${attempt}: ${decision.verdict === ReviewVerdict.Approved ? "approved" : "changes requested"}\n\n${decision.summary}`,
-            ),
-            comments: decision.findings.flatMap((finding) =>
-                finding.file !== undefined && finding.line !== undefined
-                    ? [
-                          {
-                              path: finding.file,
-                              line: finding.line,
-                              side: finding.side ?? "RIGHT",
-                              body: withDisclaimer(
-                                  `[${finding.severity === "blocking" ? "blocking" : "non-blocking"}] ${finding.description}`,
-                              ),
-                          },
-                      ]
-                    : [],
-            ),
+        const pullRequest = state.pullRequest!;
+        const commitSha = state.head;
+        await performGitHubIntent({
+            artifacts: input.artifacts,
+            intent: {
+                kind: "pr-review",
+                pullRequest: pullRequest.number,
+                commitSha,
+                round: attempt,
+            },
+            ...(context.signal === undefined ? {} : { signal: context.signal }),
+            recover: async () =>
+                (await pullRequests!.reviewPosted({
+                    repository: context.repository,
+                    pullRequest,
+                    commitSha,
+                    round: attempt,
+                }))
+                    ? { value: undefined }
+                    : undefined,
+            mutate: () =>
+                pullRequests!.review({
+                    repository: context.repository,
+                    pullRequest,
+                    commitSha,
+                    body: `${withDisclaimer(
+                        `round ${attempt}: ${decision.verdict === ReviewVerdict.Approved ? "approved" : "changes requested"}\n\n${decision.summary}`,
+                    )}\n\n${reviewMarker({ round: attempt, commitSha })}`,
+                    comments: decision.findings.flatMap((finding) =>
+                        finding.file !== undefined && finding.line !== undefined
+                            ? [
+                                  {
+                                      path: finding.file,
+                                      line: finding.line,
+                                      side: finding.side ?? "RIGHT",
+                                      body: withDisclaimer(
+                                          `[${finding.severity === "blocking" ? "blocking" : "non-blocking"}] ${finding.description}`,
+                                      ),
+                                  },
+                              ]
+                            : [],
+                    ),
+                }),
         });
         const signal = reviews.standards.handOff ?? reviews.spec.handOff;
         if (signal !== undefined)
@@ -845,6 +952,7 @@ export const makeCandidateReview = ({
         ).deliver({
             repository: context.repository,
             pullRequest: state.pullRequest!,
+            record: intentRecorderFor(input.artifacts, context.signal),
             base: context.baseBranch!,
             headSha: state.head,
             message: {
@@ -940,7 +1048,7 @@ export const makeCandidateReview = ({
             state.invariant,
             input.context.signal,
         );
-        await pullRequests!.ready(input.context.repository, state.pullRequest!);
+        await markReady(input, state.pullRequest!);
         if (input.context.merge !== "human")
             return deliverAutomatically(input, state, review);
         return {
@@ -983,6 +1091,7 @@ export const makeCandidateReview = ({
         const { context, artifacts } = input;
         const reviews: ReviewAttempt[] = [];
         const state = initialReviewState(checkpoint, invariant, fix, adoption);
+        await openAdoptedDraft(input, state, adoption);
         const maxRounds = reviewBudget(context);
         for (let attempt = 1; attempt <= maxRounds; attempt += 1) {
             checkSignal(context.signal);

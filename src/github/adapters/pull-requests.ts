@@ -1,4 +1,5 @@
 import { GitHubDeliveryError } from "../ports.ts";
+import { reviewMarker } from "../../issues/domain/github-intent.ts";
 import type {
     GitHubDeliveryLookupService,
     GitHubPullRequestService,
@@ -90,6 +91,23 @@ export const makeGitHubPullRequestService = (
                 body: input.body,
                 comments: [...input.comments],
             });
+        },
+        reviewPosted: async ({ repository, pullRequest, commitSha, round }) => {
+            const params = parameters(repository);
+            const marker = reviewMarker({ round, commitSha });
+            const reviews = await session
+                .client()
+                .paginate(session.client().rest.pulls.listReviews, {
+                    ...params,
+                    pull_number: pullRequest.number,
+                    per_page: 100,
+                });
+            return reviews.some(
+                (review) =>
+                    review.commit_id === commitSha &&
+                    typeof review.body === "string" &&
+                    review.body.includes(marker),
+            );
         },
         ready: async (repository, pullRequest) => {
             await session

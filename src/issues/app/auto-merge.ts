@@ -6,6 +6,7 @@ import type {
 import type { Clock } from "../../run/ports.ts";
 import { throwIfAborted } from "../../shared/error.ts";
 import type { CommitMessageDecision } from "../domain/decisions.ts";
+import type { IntentRecorder } from "./github-intent.ts";
 
 export type AutoMergeInput = {
     readonly repository: string;
@@ -16,6 +17,8 @@ export type AutoMergeInput = {
     readonly signal?: AbortSignal;
     readonly syncBase: () => Promise<"current" | "staged" | "conflicted">;
     readonly publishBaseMerge: () => Promise<string>;
+    /** Wraps each merge request in a write-ahead intent (ADR-0009). */
+    readonly record?: IntentRecorder;
 };
 export type AutoMergeResult =
     | { readonly kind: "merged"; readonly commitSha: string }
@@ -57,19 +60,37 @@ export const makeAutoMergeService = (
         input: AutoMergeInput,
         state: PollState,
     ): Promise<PollResult> => {
-        const result = await github.merge(
-            input.repository,
-            input.pullRequest,
-            state.head,
-            input.message,
+        const record: IntentRecorder =
+            input.record ?? ((_intent, mutate) => mutate());
+        const result = await record(
+            {
+                kind: "pr-merge",
+                pullRequest: input.pullRequest.number,
+                headSha: state.head,
+            },
+            () =>
+                github.merge(
+                    input.repository,
+                    input.pullRequest,
+                    state.head,
+                    input.message,
+                ),
         );
         if (result === "head-moved") return { kind: "external" };
         if (result === "policy-blocked") {
-            await github.enableAutoMerge(
-                input.repository,
-                input.pullRequest,
-                state.head,
-                input.message,
+            await record(
+                {
+                    kind: "pr-auto-merge",
+                    pullRequest: input.pullRequest.number,
+                    headSha: state.head,
+                },
+                () =>
+                    github.enableAutoMerge(
+                        input.repository,
+                        input.pullRequest,
+                        state.head,
+                        input.message,
+                    ),
             );
             return { kind: "awaiting" };
         }

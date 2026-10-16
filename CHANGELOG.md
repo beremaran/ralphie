@@ -18,6 +18,14 @@ All notable changes to Ralphie are documented here. The project follows
 - `GET /api/stream?run=<id>` streams server-level changes and the viewed run's
   records as SSE. The record id is its `events.jsonl` line index, and
   `Last-Event-ID` replays from the log before tailing it.
+- GitHub mutations are write-ahead intents (ADR-0009). The draft, review,
+  ready mark, merge, auto-merge, issue closure and hand-off comment are each
+  recorded in the issue's artifacts before they are sent, and a landed mutation
+  is recognised on resume and not sent again. Run state is version 20, so runs
+  saved by 19 are ended at startup with the usual notice.
+- A delivery branch pushed without its draft is adopted when its commits are
+  Ralphie's, and the draft opens again; any other branch is handed off with the
+  branch linked.
 - Orphaned drafts are adopted (ADR-0009). An open draft on `ralphie/issue-<n>`
   whose delivery branch holds only Ralphie's commits (base merges, or commits
   with a `Ralphie-Run:` trailer) is adopted: its head is the candidate and

@@ -474,6 +474,28 @@ saved session by id. When the harness cannot resume it, the step starts a fresh
 session. Neither path uses an attempt or a review round, which the executor
 spends.
 
+### Write-ahead intents
+
+Every GitHub mutation Ralphie makes is recorded as an intent in the issue's
+artifacts before it is sent, and the intent is cleared once it returns (ADR-0009).
+The intents are: opening the draft (`pr-open`), posting a round's review
+(`pr-review`), marking the draft ready (`pr-ready`), merging (`pr-merge`),
+enabling auto-merge after a policy refusal (`pr-auto-merge`), closing the issue
+(`issue-close`), and posting a hand-off (`hand-off`).
+
+Before an intent is sent, Ralphie asks GitHub whether it already landed:
+
+- `pr-open`: a pull request on the delivery branch is open.
+- `pr-review`: a review carries the round's hidden marker for this head.
+- `pr-ready`: the pull request is ready, or merged.
+- `issue-close`: the issue reads closed.
+
+A landed mutation is not sent again; its result is taken from GitHub. Merge
+requests are reconciled by the merge read that auto delivery makes before it
+acts, and hand-off comments by their marker, so those two repeat as a no-op.
+The check runs whether or not an intent survived, because a round's review can
+reach GitHub from a run whose state was never saved.
+
 ### Orphaned drafts
 
 An open draft pull request on `ralphie/issue-<n>` is adopted when, since the
@@ -484,18 +506,28 @@ existing draft is marked ready on approval. Review fixes are committed on top of
 it, so no published commit is rewritten. Any other commit hands the issue off
 with the draft linked, and nothing is implemented again.
 
+A delivery branch on origin with no draft is a push whose draft never opened.
+It is adopted by the same rule, and Ralphie opens the draft before the review
+runs. A branch with any other commit is handed off with the branch linked.
+
+Adoption also replaces rebuilding a resumed worktree from its saved base: an
+adopted issue's checkout is built at the pushed head, so its candidate commits
+are reused rather than implemented again.
+
 ### Known limits
 
 - The server does not settle or report interrupted runs of a repository that is
   no longer tracked; they stay on disk until the repository is tracked again or
   the history is pruned.
 
-The write-ahead intents of ADR-0009 have not landed. A GitHub mutation
-interrupted mid-way (a hand-off comment, a label change, an issue closure or a
-review) may repeat on resume. Hand-off and
-already-implemented comments post once per marker, and labels are set rather
-than appended, so a review posted before a save is the one that can repeat. A delivery branch pushed without its draft (a crash between the push and
-opening the pull request) is not adopted yet.
+A review round that posted before a crash and whose round restarts on resume
+may be posted again if the rebuilt candidate commit has a different sha, since
+the review's marker names the head. Review rounds before the crash are not
+restored from the artifacts; they are re-reviewed from the checkpoint or adopted
+head.
+
+Candidate pushes are not under an intent. A repeated push of the same commit is
+a no-op on the remote, and a different one is refused as non-fast-forward.
 
 ### Crashes
 
