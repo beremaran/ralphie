@@ -1,6 +1,35 @@
 import { Link } from "@tanstack/react-router";
 import type { TrackedRepository } from "../api/repositories.ts";
 import { repositoryParams } from "../api/repositories.ts";
+import { useRepositoryStatus } from "../live/hooks.ts";
+
+const DOT_CLASS = {
+    running: "bg-green-500",
+    paused: "bg-yellow-500",
+    stopping: "bg-orange-500",
+    interrupted: "bg-destructive",
+} as const;
+
+/** The repository's live run status: a dot named by the run's state and a `stalled` badge. */
+const RunStatus = ({ repository }: { repository: string }) => {
+    const status = useRepositoryStatus(repository);
+    if (status === undefined) return null;
+    return (
+        <span className="flex shrink-0 items-center gap-1.5">
+            {status.stalled && (
+                <span className="rounded bg-destructive px-1 text-xs text-white">
+                    stalled
+                </span>
+            )}
+            <span
+                role="img"
+                aria-label={`Run ${status.dot}`}
+                title={`Run ${status.dot}`}
+                className={`size-2 rounded-full ${DOT_CLASS[status.dot]}`}
+            />
+        </span>
+    );
+};
 
 const RepositoryItem = ({ entry }: { entry: TrackedRepository }) => (
     <li>
@@ -14,6 +43,7 @@ const RepositoryItem = ({ entry }: { entry: TrackedRepository }) => (
             }}
         >
             <span className="truncate">{entry.repository}</span>
+            <RunStatus repository={entry.repository} />
             {entry.diagnostics.length > 0 && (
                 <span
                     role="img"
