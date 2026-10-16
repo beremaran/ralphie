@@ -1,3 +1,4 @@
+import { ReportProblem } from "../reports/reports.tsx";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
@@ -46,6 +47,14 @@ export const LiveRunScreen = ({
     return (
         <RunScreen
             run={run}
+            report={
+                <ReportProblem
+                    runId={open.runId}
+                    {...(selectedIssue === undefined
+                        ? {}
+                        : { issue: selectedIssue })}
+                />
+            }
             live={open}
             {...(limits.data === undefined || !open.live
                 ? {}

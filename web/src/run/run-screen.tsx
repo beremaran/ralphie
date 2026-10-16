@@ -138,6 +138,7 @@ export type RunScreenProps = {
     readonly onSelectIssue?: (issue: number) => void;
     /** The pane beside the issue tree, such as the selected issue's transcript. */
     readonly detail?: ReactNode;
+    readonly report?: ReactNode;
 };
 
 /**
@@ -155,6 +156,7 @@ export const RunScreen = ({
     selectedIssue,
     onSelectIssue,
     detail,
+    report,
 }: RunScreenProps) => (
     <section aria-label="Run" className="flex flex-col gap-4 p-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -179,6 +181,7 @@ export const RunScreen = ({
                 {commandError}
             </p>
         )}
+        {report}
         <RunBannerView run={run} {...(live === undefined ? {} : { live })} />
         <div className="grid gap-6 md:grid-cols-[minmax(16rem,1fr)_2fr]">
             <IssueTree

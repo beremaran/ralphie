@@ -300,3 +300,22 @@ Raw comments are retained; parser diagnostics omit source excerpts. Config
 and backup contents stay outside run history. See
 [Operations and recovery](operations-and-recovery.md#config-documents-and-conflicts)
 for the atomic replacement and rolling backup contract.
+
+## Problem-report sharing and repair authority
+
+Collecting a report preview has no external side effects. Submitting it shares the
+displayed description and diagnostics in Ralphie's public GitHub issue tracker.
+Full prompts/transcripts require separate opt-in before previewing. Redaction is
+best effort; the preview is the operator's opportunity to remove sensitive material
+by changing the scope or excluding transcripts before sharing.
+
+Fix in background also sends the approved bundle and Ralphie source to the chosen
+harness provider. Repair sessions inherit the same GitHub/git authority as other
+sessions; prompts cannot technically prevent them from pushing or mutating GitHub.
+OpenCode's full-permission access is stated before starting. Deterministic delivery
+checks the repair branch and upstream remote, rejects session-created commits,
+ensures verification leaves reviewed source unchanged, and pushes only
+the dedicated repair branch without force. A fork is created when upstream write
+access is absent. The intended result is an upstream PR, never an automatic merge
+or release. A server restart preserves evidence and interrupts the job rather than
+automatically repeating external mutations or model usage.

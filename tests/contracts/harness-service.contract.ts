@@ -123,7 +123,10 @@ export const harnessServiceContract = (fixtures: ServiceFixtures): void => {
             ]);
             await service.run({ ...request, resultSchema });
             const delivered = events();
-            expect(delivered[0]?.event).toEqual({ type: "session_started" });
+            expect(delivered[0]?.event).toEqual({
+                type: "session_started",
+                prompt: request.prompt,
+            });
             expect(delivered.at(-1)?.event).toEqual({
                 type: "session_finished",
             });
