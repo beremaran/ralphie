@@ -61,15 +61,18 @@ export const createLiveClient = (input: {
     readonly queryClient: QueryClient;
     readonly connect?: (url: string) => EventSourceLike;
 }): LiveClient => {
-    const store = createStore<LiveState>(initialState());
+    const store = createStore<LiveState>(() => initialState());
     let stream: LiveStream | undefined;
     let generation = 0;
 
     const onServerChange = (change: ServerChange): void => {
-        store.setState((state) => ({
-            ...state,
-            server: applyServerChange(state.server, change),
-        }));
+        store.setState(
+            (state) => ({
+                ...state,
+                server: applyServerChange(state.server, change),
+            }),
+            true,
+        );
         for (const queryKey of staleKeys(change))
             void input.queryClient.invalidateQueries({ queryKey });
     };
@@ -80,10 +83,10 @@ export const createLiveClient = (input: {
         stream?.close();
         const onRecord = (record: IndexedRecord): void => {
             if (current !== generation) return;
-            store.setState((state) => ({
-                ...state,
-                run: applyRecord(state.run, record),
-            }));
+            store.setState(
+                (state) => ({ ...state, run: applyRecord(state.run, record) }),
+                true,
+            );
         };
         stream = openLiveStream({
             ...(runId === undefined ? {} : { runId }),
@@ -97,11 +100,15 @@ export const createLiveClient = (input: {
 
     const view = (runId: string | undefined): void => {
         if (runId === store.getState().runId) return;
-        store.setState((state) => ({
-            server: state.server,
-            ...(runId === undefined ? {} : { runId }),
-            run: emptyProjection(),
-        }));
+        // Replaces the whole state, so clearing the view drops the run id too.
+        store.setState(
+            (state) => ({
+                server: state.server,
+                ...(runId === undefined ? {} : { runId }),
+                run: emptyProjection(),
+            }),
+            true,
+        );
         connect(runId);
     };
 
@@ -118,6 +125,6 @@ export const createLiveClient = (input: {
 
 /** A client with no connection, for a render without a server (tests, the unauthorized view). */
 export const offlineLiveClient = (): LiveClient => {
-    const store = createStore<LiveState>(initialState());
+    const store = createStore<LiveState>(() => initialState());
     return { store, view: () => {}, close: () => {} };
 };
