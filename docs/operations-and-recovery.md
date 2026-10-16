@@ -431,8 +431,10 @@ ran with. Everything external is re-read live:
 - Each in-flight issue is refreshed. A closed issue, or one that lost a required
   label, leaves the run: its worktree is removed and the draft pull request is
   left alone. A delivery pull request merged or closed since the save takes the
-  same path as an earlier run's pull request. An open draft pull request is this
-  run's own work, so its issue resumes instead.
+  same path as an earlier run's pull request. An open draft pull request is
+  adopted when its delivery branch holds only Ralphie's commits (see
+  [Orphaned drafts](#orphaned-drafts)); its issue then restarts review from the
+  adopted head with fresh budgets, and no session repeats the implementation.
 - Each in-flight issue keeps the issue-scoped settings it started with (ADR-0010).
   The run keeps its intake, hand-off labels and triage from its first start. The
   next issue to start diffs against the last saved start, so the changed-keys
@@ -452,14 +454,24 @@ saved session by id. When the harness cannot resume it, the step starts a fresh
 session. Neither path uses an attempt or a review round, which the executor
 spends.
 
+### Orphaned drafts
+
+An open draft pull request on `ralphie/issue-<n>` is adopted when, since the
+merge base with the base branch, every commit on the delivery branch is a merge
+or carries a `Ralphie-Run:` trailer. The adopted head is the candidate: it is
+verified and reviewed on both axes, its checkout is rebuilt from origin, and the
+existing draft is marked ready on approval. Review fixes are committed on top of
+it, so no published commit is rewritten. Any other commit hands the issue off
+with the draft linked, and nothing is implemented again.
+
 ### Known limits
 
-Until the write-ahead intents of ADR-0009 land, a GitHub mutation interrupted
-mid-way (a hand-off comment, a label change or an issue closure) may repeat on
-resume. A rebuilt worktree starts from the saved base, so a candidate commit
-pushed to the delivery branch but not yet recorded is re-implemented rather than
-reused. A draft pull request left by an interrupted run that no run owns is not
-adopted yet.
+The write-ahead intents of ADR-0009 have not landed. A GitHub mutation
+interrupted mid-way (a hand-off comment, a label change, an issue closure or a
+review) may repeat on resume. Hand-off and
+already-implemented comments post once per marker, and labels are set rather
+than appended, so a review posted before a save is the one that can repeat. A delivery branch pushed without its draft (a crash between the push and
+opening the pull request) is not adopted yet.
 
 ### Crashes
 
