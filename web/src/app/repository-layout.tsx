@@ -1,4 +1,5 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { RepositoryTitle } from "./untrack-repository.tsx";
 
 type Tab = "run" | "history" | "settings";
 
@@ -24,7 +25,7 @@ export const RepositoryLayout = () => {
     return (
         <div className="flex flex-col">
             <header className="border-b px-8 pt-6">
-                <h1 className="text-2xl font-semibold">{`${owner}/${repo}`}</h1>
+                <RepositoryTitle repository={`${owner}/${repo}`} />
                 <nav aria-label="Repository tabs" className="mt-4 flex gap-4">
                     {tabs.map((tab) => (
                         <Link

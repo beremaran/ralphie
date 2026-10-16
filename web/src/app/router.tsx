@@ -10,8 +10,8 @@ import {
 } from "@tanstack/react-router";
 import { repositoriesQuery, repositoryParams } from "../api/repositories.ts";
 import { Shell } from "./shell.tsx";
+import { AddRepositoryPage } from "./add-repository.tsx";
 import {
-    AddRepositoryPage,
     HistoryTab,
     HomePage,
     NotFoundPage,
