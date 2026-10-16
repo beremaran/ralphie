@@ -4,6 +4,7 @@ import {
     createRootRouteWithContext,
     createRoute,
     createRouter,
+    lazyRouteComponent,
     redirect,
     type RouterHistory,
 } from "@tanstack/react-router";
@@ -11,12 +12,10 @@ import { repositoriesQuery, repositoryParams } from "../api/repositories.ts";
 import { Shell } from "./shell.tsx";
 import {
     AddRepositoryPage,
-    GlobalSettingsPage,
     HistoryTab,
     HomePage,
     NotFoundPage,
     PastRunPage,
-    RepositorySettingsTab,
     RunTab,
 } from "./pages.tsx";
 import { RepositoryLayout } from "./repository-layout.tsx";
@@ -92,13 +91,19 @@ const pastRunIssueRoute = createRoute({
 const repositorySettingsRoute = createRoute({
     getParentRoute: () => repositoryLayoutRoute,
     path: "/repos/$owner/$repo/settings",
-    component: RepositorySettingsTab,
+    component: lazyRouteComponent(
+        () => import("../settings/settings-pages.tsx"),
+        "RepositorySettingsRoute",
+    ),
 });
 
 const globalSettingsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/settings",
-    component: GlobalSettingsPage,
+    component: lazyRouteComponent(
+        () => import("../settings/settings-pages.tsx"),
+        "GlobalSettingsRoute",
+    ),
 });
 
 const routeTree = rootRoute.addChildren([

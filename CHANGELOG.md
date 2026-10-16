@@ -5,6 +5,13 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+### Added
+
+- Edit `config.yaml` and each repository file in the web UI's Raw tab: a
+  lazily loaded Monaco YAML editor with schema hints, debounced validation with
+  inline diagnostics, a reviewed diff before saving, conflict reload on a
+  changed file, and a warning when `workspace` changes.
+
 ### Changed
 
 - Serve tracked repositories, read-only queue previews and raw config documents

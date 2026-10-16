@@ -35,17 +35,6 @@ export const PastRunPage = () => (
     <Placeholder>Past runs arrive in a later slice.</Placeholder>
 );
 
-export const RepositorySettingsTab = () => (
-    <Placeholder>Repository settings arrive in a later slice.</Placeholder>
-);
-
-export const GlobalSettingsPage = () => (
-    <section className="p-8">
-        <h1 className="text-2xl font-semibold">Global settings</h1>
-        <Placeholder>Global settings arrive in a later slice.</Placeholder>
-    </section>
-);
-
 export const NotFoundPage = () => (
     <section className="p-8">
         <h1 className="text-2xl font-semibold">Page not found</h1>

@@ -45,11 +45,22 @@ const build = async (): Promise<void> => {
 
 const buildWeb = async (): Promise<void> => {
     const result = await Bun.build({
-        entrypoints: ["./web/index.html"],
+        // Monaco's workers are separate scripts: each is an entry, emitted as <name>.js beside the bundle.
+        entrypoints: [
+            "./web/index.html",
+            "./web/src/settings/editor.worker.ts",
+            "./web/src/settings/yaml.worker.ts",
+        ],
         target: "browser",
         outdir: "./dist/ui",
         splitting: true,
         plugins: [tailwind],
+        // Worker entries keep their source names at the bundle root, where the Monaco workers look for them.
+        naming: {
+            entry: "[name].[ext]",
+            chunk: "chunk-[hash].[ext]",
+            asset: "[name]-[hash].[ext]",
+        },
     });
     if (!result.success)
         throw new AggregateError(result.logs, "UI build failed.");
