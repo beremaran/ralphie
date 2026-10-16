@@ -129,3 +129,26 @@ test("a check that modifies reviewed source prevents publication", async () => {
         await rm(f.root, { recursive: true, force: true });
     }
 });
+test("review evidence includes deletions and untracked additions without trimming patch bytes", async () => {
+    const f = await fixture();
+    try {
+        const work = await f.workspace.prepare(
+            "review-evidence",
+            "main",
+            f.signal,
+        );
+        await rm(join(work.directory, "README.md"));
+        await writeFile(
+            join(work.directory, "new.txt"),
+            "New evidence with trailing space \n",
+        );
+        const patch = await f.workspace.reviewDiff(work.directory, f.signal);
+        expect(patch).toContain("deleted file mode");
+        expect(patch).toContain("-Before\n");
+        expect(patch).toContain("new file mode");
+        expect(patch).toEndWith("+New evidence with trailing space \n");
+        expect(await f.git(["diff", "--name-only"], work.directory)).toBe("");
+    } finally {
+        await rm(f.root, { recursive: true, force: true });
+    }
+});

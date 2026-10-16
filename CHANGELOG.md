@@ -20,6 +20,17 @@ All notable changes to Ralphie are documented here. The project follows
   include prompt evidence when the operator opts into transcripts. Older event
   logs remain readable and may omit that field.
 
+### Fixed
+
+- Background repair reviewers receive the complete staged patch as a readable
+  evidence file, including new and deleted files, so shell-less Claude reviews
+  can compare the change with its base. Evidence is removed after review.
+- Diagnostic limits apply after issue/transcript filtering and cover the full
+  serialized bundle, including large run summaries. Older relevant failures
+  survive unrelated session traffic, and oversized metadata is marked truncated.
+- Existing repair PRs are found using a branch-only GitHub CLI filter and a
+  matching head repository owner instead of an unsupported qualified filter.
+
 ## [1.0.0]
 
 ### Added

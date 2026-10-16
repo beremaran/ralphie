@@ -122,14 +122,22 @@ export const makeProblemReportTracker = (
                     "--repo",
                     UPSTREAM,
                     "--head",
-                    head,
+                    branch,
                     "--state",
                     "all",
                     "--json",
-                    "url",
+                    "url,headRepositoryOwner",
                 ]),
-            ) as { url: string }[];
-            if (existing[0] !== undefined) return existing[0].url;
+            ) as {
+                url: string;
+                headRepositoryOwner: { login: string } | null;
+            }[];
+            const matching = existing.find(
+                (pull) =>
+                    pull.headRepositoryOwner?.login.toLowerCase() ===
+                    owner.toLowerCase(),
+            );
+            if (matching !== undefined) return matching.url;
             return gh(
                 [
                     "pr",

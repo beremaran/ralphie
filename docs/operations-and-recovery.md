@@ -589,7 +589,11 @@ transcripts are excluded unless explicitly selected. New `session_started`
 events include the original submitted prompt; older runs may not contain it. Common credential patterns,
 credential-named fields and home-directory usernames are redacted before saving.
 Redaction is best effort; check the preview before sharing private code or logs.
-Bundles are bounded to recent records and show when truncated. Changing the
+The complete serialized bundle is capped at 40,000 characters. The collector
+filters by issue and transcript preference before selecting the newest matching
+records, so unrelated sessions cannot displace the selected issue's evidence.
+Large summaries use a bounded preview; oversized harness assignments are omitted.
+The bundle shows when any evidence or metadata was truncated. Changing the
 description or transcript preference requires a fresh preview.
 
 Report issue needs authenticated `gh`, but no source checkout or harness. It
@@ -602,8 +606,11 @@ quota; the action explicitly opts into that usage.
 
 A repair creates its issue first, clones Ralphie's current default branch into a
 managed checkout, and creates a fork when the GitHub account lacks upstream push
-access. The harness edits source; separate read-only Standards and Spec sessions
-review it. Deterministic services run `bun install --frozen-lockfile` and `bun run
+access. The harness edits source; deterministic services stage the candidate and write
+its complete binary-capable patch, including new and deleted files, to an excluded
+review evidence file. Separate read-only Standards and Spec sessions read that
+file and the affected source without needing shell access. Evidence is removed
+after review, including when a reviewer rejects the change. Deterministic services run `bun install --frozen-lockfile` and `bun run
 check`, commit and push a dedicated branch without force, and open an upstream PR.
 Repairs never auto-merge or publish a release. Failed repairs preserve their local
 evidence and show the issue link if creation succeeded. Missing credentials or a
