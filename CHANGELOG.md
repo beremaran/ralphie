@@ -5,6 +5,8 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-10-17
+
 ### Added
 
 - Report a problem from a live run or History: preview a redacted diagnostic
