@@ -34,6 +34,7 @@ import type {
 import type { WorkspaceService } from "../workspace/ports.ts";
 import type { IssueExecutorService } from "../issues/app/issue-routing.ts";
 import type { RunControlService } from "../run/ports.ts";
+import type { RunState } from "../run/state.ts";
 
 /**
  * The focused dependency bundle consumed by the issue workflow.
@@ -146,6 +147,12 @@ export type WorkflowOptions = {
      */
     readonly concurrency?: number;
     readonly maxIssuesInFlight?: number;
+    /**
+     * An interrupted run to continue, saved by an earlier start. Its id is the
+     * run's id, and its queue, outcomes, issue settings and in-flight issues
+     * are restored; everything external is re-read.
+     */
+    readonly resume?: RunState;
 };
 
 export type WorkflowSummary = {

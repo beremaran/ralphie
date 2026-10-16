@@ -32,9 +32,11 @@ import {
     type ProgressUpdate,
 } from "../progress/ports.ts";
 import {
+    type InFlightIssueRecord,
     type IssueSettingsRecord,
     RUN_STATE_VERSION,
     type RunOutcome,
+    type RunSettingsRecord,
     type RunState,
     RunStateStatus,
 } from "../run/state.ts";
@@ -56,6 +58,11 @@ import type {
     WorkflowTriageOptions,
 } from "./ports.ts";
 import { runTriagePhase } from "./triage-phase.ts";
+import {
+    makeSessionRegistry,
+    resumingHarness,
+    type SessionRegistry,
+} from "./app/resume.ts";
 import { makeIssueSlotPool } from "./app/issue-slots.ts";
 import { makeStallTracker } from "./app/stall.ts";
 import {
@@ -406,17 +413,55 @@ type WorkflowCheckout = NonNullable<RunState["checkout"]>;
 type WorkflowOutcomeEntry = WorkflowSummary["outcomes"][number];
 
 /** The active stage of one issue that is in flight. */
-type ActiveIssueStage = NonNullable<RunState["activeIssue"]>["stage"];
+type ActiveIssueStage = InFlightIssueRecord["stage"];
+
+/** Stages after the executor has settled the outcome: resumed from the saved outcome. */
+const settledStages: ReadonlySet<ActiveIssueStage> = new Set([
+    "issue-closure",
+    "hand-off",
+]);
+
+/** The run-scoped settings a run saves, so a resume keeps them (ADR-0010). */
+const runSettingsRecordOf = (
+    config: WorkflowConfiguration,
+): RunSettingsRecord => ({
+    issueFilters: {
+        labels: [...config.issueFilters.labels],
+        sort: config.issueFilters.sort,
+        order: config.issueFilters.order,
+    },
+    handOffLabels: {
+        "needs-info": config.handOffLabels["needs-info"],
+        "ready-for-human": config.handOffLabels["ready-for-human"],
+        replaces: [...config.handOffLabels.replaces],
+    },
+    ...(config.triage === undefined
+        ? {}
+        : {
+              triage: {
+                  labels: { ...config.triage.labels },
+                  requireLabels: [...config.triage.requireLabels],
+              },
+          }),
+});
+
+/** Issues a resumed run must not queue again: finished, completed or in flight. */
+const resumeExclusions = (resume: RunState): ReadonlySet<number> =>
+    new Set([
+        ...resume.queue.completedIssueNumbers,
+        ...resume.outcomes.map(({ issueNumber }) => issueNumber),
+        ...(resume.inFlight ?? []).map(({ issueNumber }) => issueNumber),
+    ]);
 
 /**
  * One issue the scheduler holds from the moment it leaves the queue until its
- * outcome is final. `restore` rolls the shared checkout back to where this
- * issue started; it stays set so an interrupted issue can still be restored.
+ * outcome is final. `base` is the issue base its worktree started from; it is
+ * set once the checkout is prepared, and saved so a resume can rebuild it.
  */
 type InFlightIssue = {
     issue: GitHubIssue;
     stage: ActiveIssueStage;
-    restore?: () => Promise<void>;
+    base?: WorkflowCheckout;
 };
 
 /** Runs async operations one at a time, in call order; a failure reaches only its caller. */
@@ -460,12 +505,34 @@ type PersistWorkflowStateInput = {
         readonly issueNumber: number;
         readonly settings: IssueSettings;
     }>;
+    readonly runSettings: RunSettingsRecord;
+    readonly sessions: SessionRegistry;
+    /** The HEAD of an issue's worktree now, or undefined when it has none. */
+    readonly worktreeHead: (issueNumber: number) => Promise<string | undefined>;
+};
+
+/** The save record of one issue in flight, once its base is known. */
+const inFlightRecordOf = async (
+    input: PersistWorkflowStateInput,
+    record: InFlightIssue,
+): Promise<InFlightIssueRecord | undefined> => {
+    if (record.base === undefined) return undefined;
+    const issueNumber = record.issue.number;
+    const worktreeHead = await input.worktreeHead(issueNumber);
+    const sessions = input.sessions.recordedFor(issueNumber);
+    return {
+        issueNumber,
+        stage: record.stage,
+        checkpoint: { branch: record.base.branch, head: record.base.head },
+        ...(worktreeHead === undefined ? {} : { worktreeHead }),
+        ...(sessions.length === 0 ? {} : { sessions }),
+    };
 };
 
 /**
- * Every issue in flight is saved as pending exactly once. The stage is saved
- * only while a single issue is in flight; the stages of several are recovered
- * from their pending entries, which is the contract run state has today.
+ * Every issue in flight is saved as pending exactly once, and its step, base,
+ * worktree head and harness sessions are saved with it. Run state is written
+ * whole, so each write is one atomic replacement.
  */
 const persistWorkflowState = async (
     input: PersistWorkflowStateInput,
@@ -483,7 +550,11 @@ const persistWorkflowState = async (
         active.length > 0
             ? Math.max(0, snapshot.processedCount - active.length)
             : snapshot.processedCount;
-    const [onlyActive] = active;
+    const inFlight: InFlightIssueRecord[] = [];
+    for (const record of active) {
+        const saved = await inFlightRecordOf(input, record);
+        if (saved !== undefined) inFlight.push(saved);
+    }
     await input.stateStore.save(input.statePath, {
         version: RUN_STATE_VERSION,
         status,
@@ -495,6 +566,7 @@ const persistWorkflowState = async (
             issueNumber,
             settings: settingsRecordOf(settings),
         })),
+        runSettings: input.runSettings,
         queue: {
             pending,
             completedIssueNumbers: [...snapshot.completedIssueNumbers],
@@ -504,14 +576,7 @@ const persistWorkflowState = async (
             issueNumber,
             outcome: copyOutcome(outcome),
         })),
-        ...(active.length === 1 && onlyActive !== undefined
-            ? {
-                  activeIssue: {
-                      issueNumber: onlyActive.issue.number,
-                      stage: onlyActive.stage,
-                  },
-              }
-            : {}),
+        ...(inFlight.length === 0 ? {} : { inFlight }),
         checkout: input.checkout,
         ...(input.stopRequested ? { stopRequested: true } : {}),
         ...(input.runOutcome === undefined
@@ -562,12 +627,6 @@ const handleDependencyBlockedQueue = async (
     }
 };
 
-type RepositoryCheckout = {
-    readonly repository: string;
-    readonly repositoryPath: string;
-    readonly branch: string;
-};
-
 type WorkflowConfiguration = {
     readonly repo: string;
     readonly requestedBranch?: string;
@@ -579,11 +638,6 @@ type WorkflowConfiguration = {
     readonly triage?: WorkflowTriageOptions;
     readonly actualRunId: string;
     readonly statePath: string;
-};
-
-type WorkflowLifecycle = {
-    readonly inFlight: ReadonlyMap<number, InFlightIssue>;
-    persistCancellationState?: () => Promise<void>;
 };
 
 const makeWorkflowConfiguration = (
@@ -674,46 +728,59 @@ const emitRunSucceeded = async (
     });
 };
 
-/** Restores every interrupted issue's checkout; returns the first failure. */
-const restoreInFlightCheckouts = async (
-    inFlight: ReadonlyMap<number, InFlightIssue>,
-): Promise<unknown> => {
-    let failure: unknown;
-    for (const { restore } of inFlight.values()) {
-        if (restore === undefined) continue;
-        try {
-            await restore();
-        } catch (error) {
-            failure ??= error;
-        }
-    }
-    return failure;
-};
-
-/** The outcome of an issue that End cut; GitHub is left untouched for it. */
+/** The outcome of an issue that End or an interrupt cut; GitHub is left untouched for it. */
 const interruptedOutcome = {
     kind: IssueExecutionOutcomeKind.Interrupted,
     reason: "Run ended before the issue finished.",
 } as const;
 
-const cancellationError = async (
+/** The state a run that stopped mid-run is saved with; a failure saves nothing new (ADR-0009). */
+const stoppedStatusFor = (ended: boolean): RunStateStatus =>
+    ended ? RunStateStatus.Complete : RunStateStatus.Interrupted;
+
+/**
+ * The error a run ends with after it stops mid-run. An interrupt keeps every
+ * worktree and session for a resume; End and a resume that cannot continue
+ * end the run, and the message says which.
+ */
+const stoppedRunError = (
     error: unknown,
-    config: WorkflowConfiguration,
-    lifecycle: WorkflowLifecycle,
-): Promise<unknown> => {
-    if (!config.signal?.aborted) return error;
-    const restoreError = await restoreInFlightCheckouts(lifecycle.inFlight);
-    if (lifecycle.persistCancellationState !== undefined) {
-        await lifecycle.persistCancellationState();
+    stop: {
+        readonly ended: boolean;
+        readonly interrupted: boolean;
+        readonly reason: string | undefined;
+    },
+    repo: string,
+): unknown => {
+    if (stop.ended) {
+        return new RalphieError({
+            message: `Run ended${stop.reason === undefined ? "" : `: ${stop.reason}`}.`,
+            cause: error,
+        });
     }
-    return new RalphieError({
-        message:
-            restoreError === undefined
-                ? "Run cancelled; active checkout was preserved and resumable state was saved."
-                : "Run cancelled; resumable state was saved but active checkout restoration failed.",
-        cause: restoreError ?? error,
-    });
+    if (stop.interrupted) {
+        return new RalphieError({
+            message: `Run cancelled; its worktrees and sessions are saved. Resume it with: ralphie drain ${repo} --resume`,
+            cause: error,
+        });
+    }
+    return error;
 };
+
+/** Whether the run ended: End, or a resume refused for a reason. An interrupt does not end it. */
+const endedRun = (
+    control: { readonly snapshot: () => { readonly phase: string } },
+    input: {
+        readonly interrupted: boolean;
+        readonly endReason: string | undefined;
+    },
+): boolean =>
+    input.endReason !== undefined ||
+    (!input.interrupted && control.snapshot().phase === "ended");
+
+/** The outcome an ended run records; a refused resume names its reason. */
+const endedOutcomeFor = (reason: string | undefined): RunOutcome =>
+    reason === undefined ? { kind: "ended" } : { kind: "ended", reason };
 
 const emitRunFailed = async (
     progress: ProgressReporterService,
@@ -739,15 +806,6 @@ const stageIssue = (
 ): void => {
     const record = inFlight.get(issueNumber);
     if (record !== undefined) record.stage = stage;
-};
-
-/** Rolls back one in-flight issue's checkout, if it has one. */
-const restoreIssue = async (
-    inFlight: ReadonlyMap<number, InFlightIssue>,
-    issueNumber: number,
-): Promise<void> => {
-    const restore = inFlight.get(issueNumber)?.restore;
-    if (restore !== undefined) await restore();
 };
 
 /**
@@ -883,6 +941,81 @@ const throwIfRunFailed = (summary: WorkflowSummary): void => {
     }
 };
 
+/** The run's controls; a resumed run that had begun stopping keeps stopping. */
+const runControlFor = (
+    runtime: IssueWorkflowRuntime,
+    resume: RunState | undefined,
+) =>
+    runtime.runControl ??
+    makeRunControl(
+        resume?.stopRequested === true
+            ? { phase: "stopping", stopRequested: true }
+            : undefined,
+    );
+
+/** The options a resumed run keeps from its first start: intake, labels and triage (ADR-0010). */
+const resumedOptionsFor = (
+    resume: RunState | undefined,
+): Partial<WorkflowOptions> => {
+    if (resume === undefined) return {};
+    const scoped = resume.runSettings;
+    return {
+        runId: resume.runId,
+        ...(scoped === undefined
+            ? {}
+            : {
+                  issueFilters: scoped.issueFilters,
+                  handOffLabels: scoped.handOffLabels,
+                  triage: scoped.triage as WorkflowTriageOptions | undefined,
+              }),
+    };
+};
+
+/** Every issue start a resumed run saved, in order; the last is what the next start diffs against. */
+const savedSettingsLogFor = (
+    resume: RunState | undefined,
+): Array<{ readonly issueNumber: number; readonly settings: IssueSettings }> =>
+    (resume?.issueSettings ?? []).map(({ issueNumber, settings }) => ({
+        issueNumber,
+        // A saved record holds the same resolved values the run started with.
+        settings: settings as IssueSettings,
+    }));
+
+/**
+ * Seeds the state a resumed run needs before its first save: the in-flight
+ * issues (with their base and stage), their harness sessions and the settings
+ * each one keeps.
+ */
+const seedResumedIssues = (
+    resume: RunState | undefined,
+    seeds: {
+        readonly inFlight: Map<number, InFlightIssue>;
+        readonly sessions: SessionRegistry;
+        readonly cells: Map<number, { current: IssueSettings }>;
+        readonly settingsLog: ReadonlyArray<{
+            readonly issueNumber: number;
+            readonly settings: IssueSettings;
+        }>;
+    },
+): void => {
+    for (const entry of seeds.settingsLog) {
+        seeds.cells.set(entry.issueNumber, { current: entry.settings });
+    }
+    for (const record of resume?.inFlight ?? []) {
+        seeds.sessions.seed(record.issueNumber, record.sessions ?? []);
+        const issue = resume?.queue.pending.find(
+            ({ number }) => number === record.issueNumber,
+        );
+        if (issue !== undefined) {
+            seeds.inFlight.set(record.issueNumber, {
+                issue,
+                stage: record.stage,
+                base: record.checkpoint,
+            });
+        }
+    }
+};
+
 /** Run Ralphie using an explicit dependency object. */
 export const workflow = async (
     options: WorkflowOptions,
@@ -907,17 +1040,27 @@ export const workflow = async (
         issueExecutor: normalIssueExecutor,
         harness,
     } = runtime;
-    const control = runtime.runControl ?? makeRunControl();
-    if (options.signal?.aborted === true) control.end();
-    options.signal?.addEventListener("abort", () => control.end(), {
-        once: true,
-    });
+    const resume = options.resume;
+    /** Ctrl-C or SIGTERM: the run is interrupted, not ended. */
+    let interrupted = false;
+    const control = runControlFor(runtime, resume);
+    const interrupt = (): void => {
+        interrupted = true;
+        control.end();
+    };
+    if (options.signal?.aborted === true) interrupt();
+    options.signal?.addEventListener("abort", interrupt, { once: true });
     const runSignal =
         options.signal === undefined
             ? control.signal
             : AbortSignal.any([options.signal, control.signal]);
     const config = makeWorkflowConfiguration(
-        { ...options, workspace: layout.runWorkspace, signal: runSignal },
+        {
+            ...options,
+            ...resumedOptionsFor(resume),
+            workspace: layout.runWorkspace,
+            signal: runSignal,
+        },
         layout.statePath,
     );
     /** Re-read at each issue start; the options alone when the runtime supplies no reader. */
@@ -931,11 +1074,10 @@ export const workflow = async (
     /** The settings each started issue holds, by issue number; a frozen issue's takes the current values. */
     const cells = new Map<number, { current: IssueSettings }>();
     /** Every issue start in order, saved in run state; the last one is what the next start diffs against. */
-    const settingsLog: Array<{
-        readonly issueNumber: number;
-        readonly settings: IssueSettings;
-    }> = [];
-    let previousStart: (typeof settingsLog)[number] | undefined;
+    const settingsLog = savedSettingsLogFor(resume);
+    /** A resumed run diffs its next start against the last start it saved. */
+    let previousStart: (typeof settingsLog)[number] | undefined =
+        settingsLog.at(-1);
     const stopRequestedOrEnded = (): boolean => {
         const state = control.snapshot();
         return state.stopRequested || state.phase === "ended";
@@ -999,8 +1141,18 @@ export const workflow = async (
               }),
         currentRequest: (request) => refreshFrozenRequest(request),
     });
+    const sessions = makeSessionRegistry();
+    /** Saves the run state when a session's id arrives; set once the state is first written. */
+    let saveSessionIds: () => Promise<void> = () => Promise.resolve();
     const agentHarness = stalls.guard(
-        holdSessionsWhilePaused(harness, control),
+        holdSessionsWhilePaused(
+            resumingHarness({
+                harness,
+                registry: sessions,
+                onRecorded: () => saveSessionIds(),
+            }),
+            control,
+        ),
     );
     const {
         repo,
@@ -1017,22 +1169,32 @@ export const workflow = async (
     await emitRunStarted(progress, config);
 
     const inFlight = new Map<number, InFlightIssue>();
-    let persistCancellationState: (() => Promise<void>) | undefined;
+    // Seeded before the first save, so no in-flight issue drops out of the state.
+    seedResumedIssues(resume, { inFlight, sessions, cells, settingsLog });
+    /** Saves the run's state with the given status; set once the state is first written. */
+    let persistStopped: ((status: RunStateStatus) => Promise<void>) | undefined;
     /** Set once the run has ended; saved with every later state write. */
     let runOutcome: RunOutcome | undefined;
+    /** Why a resume cannot continue, when it ends the run. */
+    let endReason: string | undefined;
+    /** True once the run's own final state is saved; later failures leave it. */
+    let finished = false;
 
     const run = async (): Promise<WorkflowSummary> => {
         checkCancellation(signal);
         let checkout: WorkflowCheckout;
 
         const prepareWorkspaceAndIssues = async () => {
-            await track(
-                progress,
-                "workspace-cleanup",
-                `Removing existing workspace ${workspace}...`,
-                () => workspaceService.remove(workspace),
-                `Existing workspace removed: ${workspace}.`,
-            );
+            // A resumed run keeps its workspace: the clone and worktrees it saved.
+            if (resume === undefined) {
+                await track(
+                    progress,
+                    "workspace-cleanup",
+                    `Removing existing workspace ${workspace}...`,
+                    () => workspaceService.remove(workspace),
+                    `Existing workspace removed: ${workspace}.`,
+                );
+            }
 
             await track(
                 progress,
@@ -1105,8 +1267,38 @@ export const workflow = async (
             };
         };
 
-        const makeQueue = (initialIssues: ReadonlyArray<GitHubIssue>) =>
-            createIssueQueue(toQueuedIssues(initialIssues));
+        /**
+         * The run's queue. A resumed run queues only what it has not finished:
+         * the live intake minus its outcomes, completions and in-flight issues,
+         * which resume separately.
+         */
+        const makeQueue = (initialIssues: ReadonlyArray<GitHubIssue>) => {
+            if (resume === undefined) {
+                return createIssueQueue(toQueuedIssues(initialIssues));
+            }
+            const excluded = resumeExclusions(resume);
+            return createIssueQueue(
+                toQueuedIssues(
+                    initialIssues.filter(({ number }) => !excluded.has(number)),
+                ),
+                {
+                    // In-flight issues were counted when they started; they count again as they resume.
+                    processedCount:
+                        resume.queue.processedCount +
+                        (resume.inFlight?.length ?? 0),
+                    completedIssueNumbers: resume.queue.completedIssueNumbers,
+                },
+            );
+        };
+
+        /** Refuses a resume whose branch changed, ending the run with that reason. */
+        const checkResumedBranch = (branch: string): void => {
+            if (resume === undefined || resume.branch === branch) return;
+            endReason = `the branch changed from ${resume.branch} to ${branch}`;
+            throw new RalphieError({
+                message: `Run ${actualRunId} cannot resume: ${endReason}.`,
+            });
+        };
 
         const prepareRunState = async (input: {
             readonly prepared: Awaited<ReturnType<typeof repository.prepare>>;
@@ -1114,13 +1306,7 @@ export const workflow = async (
             readonly discoveredIssues: ReadonlyArray<GitHubIssue>;
         }) => {
             const { prepared, discoveredIssues } = input;
-            const repositoryCheckouts: ReadonlyArray<RepositoryCheckout> = [
-                {
-                    repository: repo,
-                    repositoryPath: prepared.path,
-                    branch: prepared.branch,
-                },
-            ];
+            checkResumedBranch(prepared.branch);
             const captureCheckout = () =>
                 invariantService.capture(prepared.path, signal);
             checkout = await captureCheckout();
@@ -1131,15 +1317,27 @@ export const workflow = async (
                 message: `Issue queue ready with ${queue.pendingCount()} ${queue.pendingCount() === 1 ? "issue" : "issues"}.`,
                 details: { issues: queueDisplayIssues(queue) },
             });
-            return { repositoryCheckouts, captureCheckout, queue };
+            return { captureCheckout, queue };
         };
 
         const prepareWorkflow = async () => {
             const preparedInput = await prepareWorkspaceAndIssues();
-            const { repositoryCheckouts, captureCheckout, queue } =
+            const { captureCheckout, queue } =
                 await prepareRunState(preparedInput);
             const { prepared, branch } = preparedInput;
-            const outcomes: Array<WorkflowOutcomeEntry> = [];
+            // A resumed run keeps the outcomes it reached; an interrupted issue's
+            // outcome is dropped, since that issue runs again.
+            const resumedInFlight = new Set(
+                (resume?.inFlight ?? []).map(({ issueNumber }) => issueNumber),
+            );
+            const outcomes: Array<WorkflowOutcomeEntry> = (
+                resume?.outcomes ?? []
+            )
+                .filter(({ issueNumber }) => !resumedInFlight.has(issueNumber))
+                .map(({ issueNumber, outcome }) => ({
+                    issueNumber,
+                    outcome: outcome as IssueExecutionOutcome,
+                }));
 
             const persistQueued = serialRunner();
             const persistState = (status: RunStateStatus): Promise<void> =>
@@ -1160,18 +1358,23 @@ export const workflow = async (
                             stopRequested: control.snapshot().stopRequested,
                             runOutcome,
                             issueSettings: settingsLog,
+                            runSettings: runSettingsRecordOf(config),
+                            sessions,
+                            worktreeHead: (issueNumber) =>
+                                repository.worktreeHead(
+                                    layout.issueWorktreePath(issueNumber),
+                                ),
                         },
                         status,
                     ),
                 );
-            persistCancellationState = () =>
-                persistState(RunStateStatus.Active);
+            persistStopped = persistState;
+            saveSessionIds = () => persistState(RunStateStatus.Active);
             await persistState(RunStateStatus.Active);
             const issueExecutor = normalIssueExecutor;
             return {
                 prepared,
                 branch,
-                repositoryCheckouts,
                 captureCheckout,
                 queue,
                 outcomes,
@@ -1184,7 +1387,6 @@ export const workflow = async (
         const {
             prepared,
             branch,
-            repositoryCheckouts,
             captureCheckout,
             queue,
             outcomes,
@@ -1192,18 +1394,15 @@ export const workflow = async (
             issueExecutor,
         } = await prepareWorkflow();
 
-        const restoreIssueCheckout =
-            (issueBaseCheckout: WorkflowCheckout): (() => Promise<void>) =>
-            async () => {
-                await Promise.all(
-                    repositoryCheckouts.map((issueRepository) =>
-                        checkpoints.restore(issueRepository.repositoryPath, {
-                            branch: issueBaseCheckout.branch,
-                            sha: issueBaseCheckout.head,
-                        }),
-                    ),
-                );
-            };
+        /** Rolls an issue's worktree back to the base it started from. */
+        const restoreIssueCheckout = async (issueNumber: number) => {
+            const base = inFlight.get(issueNumber)?.base;
+            if (base === undefined) return;
+            await checkpoints.restore(layout.issueWorktreePath(issueNumber), {
+                branch: base.branch,
+                sha: base.head,
+            });
+        };
 
         const captureHandOffCheckout = async (
             issueContext: WorkflowIssueContext,
@@ -1259,16 +1458,18 @@ export const workflow = async (
             });
         };
 
+        /** Enters an issue in flight; a resumed one keeps the base and stage it saved. */
         const prepareIssue = async (
             issue: GitHubIssue,
+            resumed?: InFlightIssueRecord,
         ): Promise<WorkflowIssueContext> => {
             const current = queue.processedCount();
             const total = queueTotalFor(current);
-            const issueBaseCheckout = { ...checkout };
+            const issueBaseCheckout = resumed?.checkpoint ?? { ...checkout };
             inFlight.set(issue.number, {
                 issue,
-                stage: "issue-execution",
-                restore: restoreIssueCheckout(issueBaseCheckout),
+                stage: resumed?.stage ?? "issue-execution",
+                base: issueBaseCheckout,
             });
             await persistState(RunStateStatus.Active);
             return {
@@ -1541,7 +1742,7 @@ export const workflow = async (
             checkout = await captureCheckout();
             stageIssue(inFlight, issueNumber, "issue-execution");
             await persistState(RunStateStatus.Active);
-            await restoreIssue(inFlight, issueNumber);
+            await restoreIssueCheckout(issueNumber);
             inFlight.delete(issueNumber);
             checkout = await captureCheckout();
             await persistState(RunStateStatus.Active);
@@ -1700,25 +1901,47 @@ export const workflow = async (
                 message: reason,
                 issue: { number: issue.number, title: issue.title },
             });
+            await removeWorktreeIfPresent(issue.number);
             inFlight.delete(issue.number);
             await reconsiderBlockedIssues();
             await persistState(RunStateStatus.Active);
         };
 
+        /** Removes an issue's worktree if one exists, for an issue that leaves the run. */
+        const removeWorktreeIfPresent = async (
+            issueNumber: number,
+        ): Promise<void> => {
+            const path = layout.issueWorktreePath(issueNumber);
+            if ((await repository.worktreeHead(path)) === undefined) return;
+            await gitQueued(() =>
+                repository.removeWorktree(prepared.path, path),
+            );
+        };
+
+        /**
+         * An earlier delivery pull request for the issue settles it without a
+         * new implementation. A resumed issue's own open draft is not earlier:
+         * its step resumes instead.
+         */
         const reconcilePreviousDelivery = async (
             issue: GitHubIssue,
+            ownedByResumedRun: boolean,
         ): Promise<boolean> => {
             const previous = await runtime.githubPullRequests?.lookupByBranch(
                 repo,
                 `ralphie/issue-${issue.number}`,
                 branch,
             );
-            if (previous !== undefined) {
+            const ownedDraft =
+                ownedByResumedRun &&
+                previous !== undefined &&
+                previous.state === "open" &&
+                previous.draft;
+            if (previous !== undefined && !ownedDraft) {
                 const issueContext = await prepareIssue(issue);
-                await finalizeIssue(
-                    issueContext,
-                    previousDeliveryOutcome(previous),
-                );
+                const outcome = previousDeliveryOutcome(previous);
+                await finalizeIssue(issueContext, outcome);
+                await removeWorktreeIfPresent(issue.number);
                 await reconsiderBlockedIssues();
                 return true;
             }
@@ -1751,25 +1974,79 @@ export const workflow = async (
         };
 
         /** One issue from refresh to finalization; holds its slot throughout. */
-        const processQueuedIssue = async (
-            queuedIssue: GitHubIssue,
-            settings: IssueSettings,
+        /**
+         * Brings a resumed issue's worktree back to the head it saved, or rebuilds
+         * it from its base when it is missing or no longer matches. Its step then
+         * restarts from the checkpoint.
+         */
+        const restoreResumedWorktree = async (
+            record: InFlightIssueRecord,
         ): Promise<void> => {
-            inFlight.set(queuedIssue.number, {
-                issue: queuedIssue,
-                stage: "issue-execution",
-            });
-            const issue = await githubIssues.refresh(repo, queuedIssue.number);
-            inFlight.set(issue.number, { issue, stage: "issue-execution" });
-            if (!isQueuedIssueEligible(issue, issueFilters)) {
-                await skipIneligibleIssue(issue);
-                return;
+            const path = layout.issueWorktreePath(record.issueNumber);
+            const head = await repository.worktreeHead(path);
+            if (head !== undefined && head === record.worktreeHead) return;
+            if (head !== undefined) {
+                await repository.removeWorktree(prepared.path, path);
             }
-            if (await reconcilePreviousDelivery(issue)) return;
-            const epoch = completions;
-            const blockedReason = await blockerReason(issue);
-            if (blockedReason !== undefined) {
-                await deferBlockedIssue(issue, blockedReason, epoch);
+            await repository.createWorktree(
+                prepared.path,
+                path,
+                record.checkpoint.head,
+            );
+        };
+
+        /**
+         * The outcome a resumed issue already reached, for a stage whose work the
+         * executor finished: its closure or hand-off is finished from it.
+         */
+        const savedOutcomeFor = (
+            record: InFlightIssueRecord | undefined,
+        ): IssueExecutionOutcome | undefined =>
+            record !== undefined && settledStages.has(record.stage)
+                ? resume?.outcomes.find(
+                      ({ issueNumber }) => issueNumber === record.issueNumber,
+                  )?.outcome
+                : undefined;
+
+        /** Enters an issue in flight and reads it live; a resumed issue keeps its saved entry. */
+        const enterIssue = async (
+            queuedIssue: GitHubIssue,
+            resumed: InFlightIssueRecord | undefined,
+        ): Promise<GitHubIssue> => {
+            if (resumed === undefined) {
+                inFlight.set(queuedIssue.number, {
+                    issue: queuedIssue,
+                    stage: "issue-execution",
+                });
+            }
+            const issue = await githubIssues.refresh(repo, queuedIssue.number);
+            inFlight.set(issue.number, {
+                issue,
+                stage: resumed?.stage ?? "issue-execution",
+                ...(resumed === undefined ? {} : { base: resumed.checkpoint }),
+            });
+            return issue;
+        };
+
+        /** A resumed issue whose outcome is settled reports it; otherwise its step runs. */
+        const executeOrSettle = (
+            issueContext: WorkflowIssueContext,
+            resumed: InFlightIssueRecord | undefined,
+        ): Promise<IssueExecutionOutcome> => {
+            const settled = savedOutcomeFor(resumed);
+            return settled === undefined
+                ? executeOrInterrupt(issueContext)
+                : Promise.resolve(settled);
+        };
+
+        /** A fresh issue gets a new worktree; a resumed one keeps or rebuilds its own. */
+        const readyWorktree = async (
+            issue: GitHubIssue,
+            settings: IssueSettings,
+            resumed: InFlightIssueRecord | undefined,
+        ): Promise<void> => {
+            if (resumed !== undefined) {
+                await gitQueued(() => restoreResumedWorktree(resumed));
                 return;
             }
             await beginIssueSettings(issue, settings);
@@ -1780,8 +2057,35 @@ export const workflow = async (
                     branch,
                 ),
             );
-            const issueContext = await prepareIssue(issue);
-            const executed = await executeOrInterrupt(issueContext);
+        };
+
+        /**
+         * One issue from refresh to finalization; holds its slot throughout. A
+         * resumed issue (`resumed`) re-reads everything live, keeps its saved
+         * settings and worktree, and continues from its saved stage.
+         */
+        const processQueuedIssue = async (
+            queuedIssue: GitHubIssue,
+            settings: IssueSettings,
+            resumed?: InFlightIssueRecord,
+        ): Promise<void> => {
+            const issue = await enterIssue(queuedIssue, resumed);
+            if (!isQueuedIssueEligible(issue, issueFilters)) {
+                await skipIneligibleIssue(issue);
+                return;
+            }
+            if (await reconcilePreviousDelivery(issue, resumed !== undefined)) {
+                return;
+            }
+            const epoch = completions;
+            const blockedReason = await blockerReason(issue);
+            if (blockedReason !== undefined) {
+                await deferBlockedIssue(issue, blockedReason, epoch);
+                return;
+            }
+            await readyWorktree(issue, settings, resumed);
+            const issueContext = await prepareIssue(issue, resumed);
+            const executed = await executeOrSettle(issueContext, resumed);
             if (executed.kind === IssueExecutionOutcomeKind.Interrupted) {
                 // Worktree and in-flight entry stay: the state is resumable.
                 recordIssueOutcome(issue.number, executed);
@@ -1797,6 +2101,50 @@ export const workflow = async (
             await reconsiderBlockedIssues();
         };
 
+        /**
+         * Continues every issue the interrupted run had in flight, before the
+         * queue admits anything new. Each takes a slot and its saved settings.
+         */
+        /** Continues one issue the interrupted run had in flight, holding a slot. */
+        const resumeIssue = async (
+            record: InFlightIssueRecord,
+        ): Promise<void> => {
+            const lease = await acquireSlot();
+            try {
+                const queued = inFlight.get(record.issueNumber)?.issue;
+                if (queued === undefined) {
+                    throw new RalphieError({
+                        message: `Saved run ${actualRunId} has no record of issue #${record.issueNumber}.`,
+                    });
+                }
+                await processQueuedIssue(
+                    queued,
+                    cells.get(record.issueNumber)?.current ??
+                        settingsFromOptions(options),
+                    record,
+                );
+            } finally {
+                lease.release();
+            }
+        };
+
+        /**
+         * Continues every issue the interrupted run had in flight, before the
+         * queue admits anything new. Each takes a slot and its saved settings.
+         */
+        const resumeInFlightIssues = async (): Promise<void> => {
+            if (resume === undefined) return;
+            const results = await Promise.allSettled(
+                (resume.inFlight ?? []).map(resumeIssue),
+            );
+            const failed = results.find(
+                (result): result is PromiseRejectedResult =>
+                    result.status === "rejected",
+            );
+            if (failed !== undefined) throw failed.reason;
+        };
+
+        await resumeInFlightIssues();
         await triageBeforeQueue();
         await runIssueTasks({
             queue,
@@ -1823,6 +2171,7 @@ export const workflow = async (
 
         runOutcome = stopping ? { kind: "stopped" } : { kind: "drained" };
         await persistState(RunStateStatus.Complete);
+        finished = true;
         inFlight.clear();
         const summary = summarize(actualRunId, outcomes);
         throwIfRunFailed(summary);
@@ -1852,16 +2201,39 @@ export const workflow = async (
         return summary;
     };
 
+    /** Saves a stopped run's state. A refused resume, before the first save, ends the one on disk. */
+    const saveStopped = async (status: RunStateStatus): Promise<void> => {
+        if (persistStopped !== undefined) {
+            await persistStopped(status);
+        } else if (resume !== undefined && status === RunStateStatus.Complete) {
+            await stateStore.save(statePath, {
+                ...resume,
+                status,
+                ...(runOutcome === undefined ? {} : { runOutcome }),
+                updatedAt: clock.now().toISOString(),
+            });
+        }
+    };
+
     try {
         const summary = await run();
         await emitRunSucceeded(progress, config, summary);
         return summary;
     } catch (error) {
-        if (config.signal?.aborted === true) runOutcome = { kind: "ended" };
-        const finalError = await cancellationError(error, config, {
-            inFlight,
-            persistCancellationState,
-        });
+        const ended = endedRun(control, { interrupted, endReason });
+        if (ended) runOutcome = endedOutcomeFor(endReason);
+        if (!finished) {
+            // Saving a stopped run is best effort after an ordinary failure, so it
+            // never hides that failure. An interrupt or End must be saved.
+            await saveStopped(stoppedStatusFor(ended)).catch((saveError) => {
+                if (interrupted || ended) throw saveError;
+            });
+        }
+        const finalError = stoppedRunError(
+            error,
+            { ended, interrupted, reason: endReason },
+            config.repo,
+        );
         await emitRunFailed(progress, config, finalError);
         throw finalError;
     }

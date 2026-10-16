@@ -3,6 +3,12 @@ import { type CommandRunnerService } from "../../process/ports.ts";
 import { type GitIssueCheckpointService } from "../ports.ts";
 import { RalphieError } from "../../shared/error.ts";
 
+/** Whether a checkout on `current` may be restored to a checkpoint of `expected`. */
+const issueCheckoutBranches = (current: string, expected: string): boolean =>
+    current === expected ||
+    current === "HEAD" ||
+    /^ralphie\/issue-\d+$/.test(current);
+
 const validGitSha = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 
 export const makeGitIssueCheckpointService = (
@@ -143,7 +149,9 @@ export const makeGitIssueCheckpointService = (
             }
 
             const branch = await currentBranch(repositoryPath);
-            if (branch !== checkpoint.branch) {
+            // An issue worktree is detached until delivery moves it onto its
+            // own `ralphie/issue-<n>` branch; the sha names the base either way.
+            if (!issueCheckoutBranches(branch, checkpoint.branch)) {
                 throw new RalphieError({
                     message: `Refusing to restore ${checkpoint.branch}; checkout is on ${branch}.`,
                 });
