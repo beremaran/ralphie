@@ -13,6 +13,14 @@ All notable changes to Ralphie are documented here. The project follows
   is kept and GitHub is untouched). Ctrl-C and SIGTERM in `drain` are End.
   Each run records its outcome (`drained`, `stopped` or `ended`) in run state.
 
+- Edit `config.yaml` and each repository file in the web UI's Form tab: one
+  group per top-level key, each field showing when it applies, shared
+  `roles.default` and `roles.reviewer` assignments with their inheritors, the
+  `experimental` toggle for unverified harnesses, and the effective concurrency
+  cap. Edits keep comments and share the Raw tab's draft and save pipeline.
+  Validation now reports a role on an unverified harness that is not opted in
+  (`harnesses.<name>.experimental`), matching the startup check.
+
 - Edit `config.yaml` and each repository file in the web UI's Raw tab: a
   lazily loaded Monaco YAML editor with schema hints, debounced validation with
   inline diagnostics, a reviewed diff before saving, conflict reload on a
