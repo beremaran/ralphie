@@ -443,7 +443,11 @@ sends `: ping` every 15 seconds and `retry: 2000`, and it closes after
 `server-stopping`.
 
 Run history pages are read at `GET /api/runs/:id/events?from=<index>&limit=<n>`.
-`next` is the index to request next.
+`next` is the index to request next. In `GET /api/runs?repository=<owner/repo>`,
+each finished run carries a `summary`: its outcome, start time (the first
+record's), end time (the state's last update), delivered, awaiting-merge and
+hand-off counts, and the usage summed over its session `usage` events. The
+outcome and counts are absent when the saved state cannot be read.
 
 ### What resume re-reads and what it trusts
 

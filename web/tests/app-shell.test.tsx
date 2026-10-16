@@ -116,9 +116,8 @@ test("the repository tabs switch pages and the rail marks the open repository", 
             "/repos/acme/one/history",
         ),
     );
-    expect(
-        await view.findByText("History arrives in a later slice."),
-    ).toBeTruthy();
+    // This fake serves no run list, so the History tab reports it.
+    expect(await view.findByText("Could not load run history.")).toBeTruthy();
     expect(
         tabs
             .getByRole("link", { name: "History" })

@@ -20,9 +20,7 @@ export const HomePage = () => (
     </section>
 );
 
-export const HistoryTab = () => (
-    <Placeholder>History arrives in a later slice.</Placeholder>
-);
+export { HistoryTab } from "../history/history-tab.tsx";
 
 /** A finished run, replayed read-only from its recorded events. */
 export const PastRunPage = () => {

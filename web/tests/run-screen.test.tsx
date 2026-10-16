@@ -246,11 +246,13 @@ describe("issue tree", () => {
         expect(ten.textContent).toContain("awaiting merge");
         const eleven = within(ten).getByRole("treeitem", { name: /^#11\b/ });
         expect(eleven.textContent).toContain("blocked");
-        expect(
-            within(eleven).getByRole("button", {
-                name: "also blocked by #12",
-            }),
-        ).toBeTruthy();
+        expect(within(eleven).getByText("also blocked by #12")).toBeTruthy();
+    });
+
+    test("without a selection callback, rows and chips are plain text", async () => {
+        const run = projectRecords(await fixture());
+        const screen = render(<RunScreen run={run} readOnly />);
+        expect(screen.queryAllByRole("button")).toHaveLength(0);
     });
 
     test("a hand-off badge shows the label and reason", async () => {

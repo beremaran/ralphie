@@ -48,24 +48,70 @@ const StateBadge = ({ issue }: { issue: IssueView }) => {
     );
 };
 
+const CHIP_CLASS = "rounded border px-1.5 text-xs text-neutral-600";
+
+/** `also blocked by #m`; with selection wired, it selects and focuses #m. */
 const BlockerChip = ({ issue }: { issue: number }) => {
     const { onSelectIssue, rows } = useTree();
+    const label = `also blocked by #${issue}`;
+    if (onSelectIssue === undefined)
+        return <span className={CHIP_CLASS}>{label}</span>;
     return (
         <button
             type="button"
-            className="rounded border px-1.5 text-xs text-neutral-600 hover:bg-neutral-100"
+            className={`${CHIP_CLASS} hover:bg-neutral-100`}
             onClick={() => {
-                onSelectIssue?.(issue);
+                onSelectIssue(issue);
                 rows.get(issue)?.focus();
             }}
         >
-            {`also blocked by #${issue}`}
+            {label}
+        </button>
+    );
+};
+
+const RowLabel = ({ issue }: { issue: IssueView }) => (
+    <>
+        <span className="truncate">{`#${issue.number} ${issue.title}`}</span>
+        {issue.working && (
+            <span
+                role="img"
+                aria-label="Working"
+                title="Working"
+                className="size-2 shrink-0 animate-pulse rounded-full bg-green-500"
+            />
+        )}
+        <StateBadge issue={issue} />
+    </>
+);
+
+/** The row's `#n`, title, dot and badge; a button only when selection is wired. */
+const RowTarget = ({ issue }: { issue: IssueView }) => {
+    const { onSelectIssue, rows } = useTree();
+    const className = "flex min-w-0 items-center gap-2 text-left";
+    if (onSelectIssue === undefined)
+        return (
+            <span className={className}>
+                <RowLabel issue={issue} />
+            </span>
+        );
+    return (
+        <button
+            type="button"
+            className={className}
+            ref={(element) => {
+                if (element === null) rows.delete(issue.number);
+                else rows.set(issue.number, element);
+            }}
+            onClick={() => onSelectIssue(issue.number)}
+        >
+            <RowLabel issue={issue} />
         </button>
     );
 };
 
 const IssueRow = ({ node }: { node: BlockerNode }) => {
-    const { run, selectedIssue, onSelectIssue, rows } = useTree();
+    const { run, selectedIssue } = useTree();
     const issue = run.issues[node.issue];
     if (issue === undefined) return null;
     const selected = selectedIssue === issue.number;
@@ -79,26 +125,7 @@ const IssueRow = ({ node }: { node: BlockerNode }) => {
             <div
                 className={`flex flex-wrap items-center gap-2 rounded px-2 py-1 ${selected ? "bg-neutral-100" : ""}`}
             >
-                <button
-                    type="button"
-                    className="flex min-w-0 items-center gap-2 text-left"
-                    ref={(element) => {
-                        if (element === null) rows.delete(issue.number);
-                        else rows.set(issue.number, element);
-                    }}
-                    onClick={() => onSelectIssue?.(issue.number)}
-                >
-                    <span className="truncate">{`#${issue.number} ${issue.title}`}</span>
-                    {issue.working && (
-                        <span
-                            role="img"
-                            aria-label="Working"
-                            title="Working"
-                            className="size-2 shrink-0 animate-pulse rounded-full bg-green-500"
-                        />
-                    )}
-                    <StateBadge issue={issue} />
-                </button>
+                <RowTarget issue={issue} />
                 {node.alsoBlockedBy.map((blocker) => (
                     <BlockerChip key={blocker} issue={blocker} />
                 ))}
