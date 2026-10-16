@@ -1,31 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
-import { createMemoryHistory } from "@tanstack/react-router";
-import {
-    cleanup,
-    fireEvent,
-    render,
-    waitFor,
-    within,
-} from "@testing-library/react";
-import { App } from "../src/app/app.tsx";
-import { createAppRouter } from "../src/app/router.tsx";
-import { repositoryList, stubApi } from "./support.ts";
+import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { renderAt, repositoryList, stubApi } from "./support.ts";
 
 // Hooks registered in a shared module bind to whichever file loads it first, so each file cleans up.
 afterEach(cleanup);
-
-const renderAt = (path: string) => {
-    const queryClient = new QueryClient({
-        defaultOptions: { queries: { retry: false } },
-    });
-    const router = createAppRouter({
-        history: createMemoryHistory({ initialEntries: [path] }),
-        queryClient,
-    });
-    const view = render(<App router={router} queryClient={queryClient} />);
-    return { ...view, router };
-};
 
 const errorBody = (status: number, code: string, message: string) =>
     Response.json({ error: { code, message } }, { status });

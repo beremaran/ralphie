@@ -22,6 +22,10 @@ All notable changes to Ralphie are documented here. The project follows
 - `GET /api/stream?run=<id>` streams server-level changes and the viewed run's
   records as SSE. The record id is its `events.jsonl` line index, and
   `Last-Event-ID` replays from the log before tailing it.
+- The record that reports a posted hand-off comment carries the comment's
+  `commentId`, and the browser's Hand-off comment link opens that exact comment
+  (`#issuecomment-<id>`) instead of the issue thread. A run recorded before
+  this links the thread as before.
 - GitHub mutations are write-ahead intents (ADR-0009). The draft, review,
   ready mark, merge, auto-merge, issue closure and hand-off comment are each
   recorded in the issue's artifacts before they are sent, and a landed mutation

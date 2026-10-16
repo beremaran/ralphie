@@ -2,7 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
-    act,
     cleanup,
     fireEvent,
     render,
@@ -12,41 +11,10 @@ import {
 import type { RunView } from "../../src/server/ports.ts";
 import { App } from "../src/app/app.tsx";
 import { createAppRouter } from "../src/app/router.tsx";
-import type { EventSourceLike } from "../src/api/stream.ts";
 import { createLiveClient } from "../src/live/client.ts";
-import { repositoryList, stubApi } from "./support.ts";
+import { FakeSource, repositoryList, stubApi } from "./support.ts";
 
 afterEach(cleanup);
-
-class FakeSource implements EventSourceLike {
-    readyState = 1;
-    readonly listeners = new Map<
-        string,
-        Array<(event: MessageEvent) => void>
-    >();
-
-    constructor(readonly url: string) {}
-
-    addEventListener(type: string, listener: (event: MessageEvent) => void) {
-        this.listeners.set(type, [
-            ...(this.listeners.get(type) ?? []),
-            listener,
-        ]);
-    }
-
-    close() {}
-
-    emit(type: string, data: unknown, lastEventId = "") {
-        const event = {
-            data: JSON.stringify(data),
-            lastEventId,
-        } as MessageEvent;
-        act(() => {
-            for (const listener of this.listeners.get(type) ?? [])
-                listener(event);
-        });
-    }
-}
 
 const runView = (overrides: Partial<RunView> = {}): RunView => ({
     runId: "run-1",

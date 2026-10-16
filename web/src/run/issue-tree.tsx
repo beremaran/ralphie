@@ -1,4 +1,5 @@
 import { createContext, useContext, useRef } from "react";
+import { Badge } from "../components/ui/badge.tsx";
 import type { BlockerNode } from "../projection/blockers.ts";
 import type { IssueView, RunProjection } from "../projection/run.ts";
 import { issueStateLabel } from "../projection/run-status.ts";
@@ -39,34 +40,40 @@ const StateBadge = ({ issue }: { issue: IssueView }) => {
                   .filter((part) => part !== "")
                   .join(" · ");
     return (
-        <span
-            className={`rounded px-1.5 text-xs ${BADGE_CLASS[issue.state] ?? "bg-neutral-100 text-neutral-800"}`}
+        <Badge
+            className={
+                BADGE_CLASS[issue.state] ?? "bg-neutral-100 text-neutral-800"
+            }
             title={handOff?.summary || issue.outcome}
         >
             {text}
-        </span>
+        </Badge>
     );
 };
-
-const CHIP_CLASS = "rounded border px-1.5 text-xs text-neutral-600";
 
 /** `also blocked by #m`; with selection wired, it selects and focuses #m. */
 const BlockerChip = ({ issue }: { issue: number }) => {
     const { onSelectIssue, rows } = useTree();
     const label = `also blocked by #${issue}`;
     if (onSelectIssue === undefined)
-        return <span className={CHIP_CLASS}>{label}</span>;
+        return (
+            <Badge variant="outline" className="text-neutral-600">
+                {label}
+            </Badge>
+        );
     return (
-        <button
-            type="button"
-            className={`${CHIP_CLASS} hover:bg-neutral-100`}
-            onClick={() => {
-                onSelectIssue(issue);
-                rows.get(issue)?.focus();
-            }}
-        >
-            {label}
-        </button>
+        <Badge asChild variant="outline" className="text-neutral-600">
+            <button
+                type="button"
+                className="hover:bg-neutral-100"
+                onClick={() => {
+                    onSelectIssue(issue);
+                    rows.get(issue)?.focus();
+                }}
+            >
+                {label}
+            </button>
+        </Badge>
     );
 };
 

@@ -26,7 +26,7 @@ const fakeClient = (input: {
                 listComments,
                 createComment: async (args: unknown) => {
                     recorded.push({ call: "createComment", args });
-                    return {};
+                    return { data: { id: 99 } };
                 },
                 updateComment: async (args: unknown) => {
                     recorded.push({ call: "updateComment", args });
@@ -64,7 +64,7 @@ describe("GitHub hand-off", () => {
 
         const result = await service.handOff("owner/repo", 42, handOff);
 
-        expect(result).toEqual({ comment: "created" });
+        expect(result).toEqual({ comment: "created", commentId: 99 });
         const created = recorded.find(({ call }) => call === "createComment");
         const body = (created?.args as { body: string }).body;
         expect(
@@ -113,9 +113,29 @@ describe("GitHub hand-off", () => {
 
         const result = await service.handOff("owner/repo", 42, handOff);
 
-        expect(result).toEqual({ comment: "updated" });
+        expect(result).toEqual({ comment: "updated", commentId: 7 });
         expect(recorded.map(({ call }) => call)).not.toContain("createComment");
         expect(recorded.map(({ call }) => call)).toContain("updateComment");
+    });
+
+    test("leaves an unchanged comment alone and still reports its id", async () => {
+        const recorded: Recorded[] = [];
+        const service = makeGitHubHandOffService(
+            fakeClient({
+                recorded,
+                existing: [
+                    {
+                        id: 7,
+                        body: `${handOff.body}\n\n<!-- ralphie:hand-off issue=42 -->`,
+                    },
+                ],
+            }),
+        );
+
+        const result = await service.handOff("owner/repo", 42, handOff);
+
+        expect(result).toEqual({ comment: "unchanged", commentId: 7 });
+        expect(recorded.map(({ call }) => call)).not.toContain("updateComment");
     });
 
     test("fails closed when the marker is ambiguous", async () => {

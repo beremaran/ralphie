@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { RunControlCommand } from "../projection/run-status.ts";
 import type { RunView } from "../../../src/server/ports.ts";
+import { CONTROL_CLASS } from "../components/ui/control.ts";
 import { type RunBanner, runBanner } from "../projection/banner.ts";
 import { blockerTree } from "../projection/blockers.ts";
 import type { RunProjection } from "../projection/run.ts";
@@ -78,7 +79,7 @@ export const RunControls = ({
                 <button
                     key={command}
                     type="button"
-                    className="rounded border px-3 py-1 disabled:opacity-50"
+                    className={CONTROL_CLASS}
                     title={COMMAND_HINT[command]}
                     disabled={!enabled[command] || pendingCommand !== undefined}
                     onClick={() => onCommand?.(command)}
