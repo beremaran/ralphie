@@ -11,6 +11,10 @@ afterEach(() => {
 });
 test("reporting previews first, inherits the run harness, and changing sharing preferences invalidates preview", async () => {
     const calls: { path: string; body: unknown }[] = [];
+    let finishPreview!: () => void;
+    const previewPending = new Promise<void>((resolve) => {
+        finishPreview = resolve;
+    });
     globalThis.fetch = (async (
         input: string | URL | Request,
         init?: RequestInit,
@@ -19,6 +23,7 @@ test("reporting previews first, inherits the run harness, and changing sharing p
             path: String(input),
             body: JSON.parse(String(init?.body)),
         });
+        await previewPending;
         return Response.json({
             report: {
                 id: "report-1",
@@ -52,6 +57,19 @@ test("reporting previews first, inherits the run harness, and changing sharing p
     expect(ui.queryByRole("button", { name: "Fix in background" })).toBeNull();
     expect(calls).toHaveLength(0);
     fireEvent.click(ui.getByRole("button", { name: "Collect and preview" }));
+    await waitFor(() =>
+        expect((ui.getByRole("checkbox") as HTMLInputElement).disabled).toBe(
+            true,
+        ),
+    );
+    expect(
+        (
+            ui.getByLabelText(
+                "What went wrong? (optional)",
+            ) as HTMLTextAreaElement
+        ).disabled,
+    ).toBe(true);
+    finishPreview();
     await waitFor(() =>
         expect(
             ui.getByRole("button", { name: "Fix in background" }),

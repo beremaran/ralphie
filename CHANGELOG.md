@@ -14,6 +14,12 @@ All notable changes to Ralphie are documented here. The project follows
   Reports persist independently of run history; interrupted repair jobs retain
   their evidence and issue links without automatically restarting model usage.
 
+### Changed
+
+- Session-start events include the original submitted prompt, so reports can
+  include prompt evidence when the operator opts into transcripts. Older event
+  logs remain readable and may omit that field.
+
 ## [1.0.0]
 
 ### Added

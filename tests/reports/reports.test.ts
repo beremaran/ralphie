@@ -232,3 +232,55 @@ test("opt-in transcripts redact nested credentials and malformed lines do not lo
     for (const secret of ["sensitive", "private", "hunter2"])
         expect(serialized).not.toContain(secret);
 });
+test("bounded bundles keep the latest failure instead of filling up on early transcript output", () => {
+    const records: unknown[] = Array.from({ length: 12 }, (_, index) => ({
+        type: "session_event",
+        issue: 4,
+        event: { type: "assistant_text", text: `${index}:` + "x".repeat(8000) },
+    }));
+    records.push({
+        stage: "implementation",
+        status: "failed",
+        message: "newest failure",
+        issue: { number: 4 },
+    });
+    const report = collectDiagnostics({
+        version: "1",
+        commit: "sha",
+        repository: "owner/repo",
+        runId: "one",
+        includeTranscripts: true,
+        summary: {},
+        text: records.map((r) => JSON.stringify(r)).join("\n"),
+    });
+    expect(report.truncated).toBe(true);
+    expect(report.events.at(-1)).toMatchObject({
+        status: "failed",
+        message: "newest failure",
+    });
+    expect(JSON.stringify(report.events)).not.toContain('"text":"0:');
+});
+test("submitted prompt evidence is opt-in and redacted like other transcript content", () => {
+    const input = {
+        version: "1",
+        commit: "sha",
+        repository: "owner/repo",
+        runId: "one",
+        summary: {},
+        text: JSON.stringify({
+            type: "session_event",
+            event: {
+                type: "session_started",
+                prompt: "Fix parsing; password=hunter2",
+            },
+        }),
+    };
+    expect(
+        collectDiagnostics({ ...input, includeTranscripts: false }).events,
+    ).toHaveLength(0);
+    const included = JSON.stringify(
+        collectDiagnostics({ ...input, includeTranscripts: true }).events,
+    );
+    expect(included).toContain("Fix parsing");
+    expect(included).not.toContain("hunter2");
+});

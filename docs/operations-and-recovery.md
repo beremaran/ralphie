@@ -585,7 +585,8 @@ review the exact bundle, then choose **Report issue** or **Fix in background**.
 The bundle includes Ralphie's version and build commit, run/issue identity, run
 summary, harness/model assignments and recent progress records. Config documents,
 environment variables and arbitrary progress details are excluded. Prompts and
-transcripts are excluded unless explicitly selected. Common credential patterns,
+transcripts are excluded unless explicitly selected. New `session_started`
+events include the original submitted prompt; older runs may not contain it. Common credential patterns,
 credential-named fields and home-directory usernames are redacted before saving.
 Redaction is best effort; check the preview before sharing private code or logs.
 Bundles are bounded to recent records and show when truncated. Changing the
