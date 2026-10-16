@@ -489,6 +489,7 @@ const makeExecutorHarness = async (options: ExecutorHarnessOptions = {}) => {
 };
 
 type ImplementationHarnessOptions = {
+    readonly autoMerge?: import("../../src/issues/app/candidate-review.ts").AutoMergeDependencies;
     readonly remoteSafetyFailure?: GitRemoteSafetyError;
     readonly scripts?: ReadonlyArray<FakeScript>;
     readonly withRouter?: boolean;
@@ -657,6 +658,7 @@ const makeImplementationHarness = async (
             },
         },
         { prepare: async () => CHECKPOINT.branch },
+        options.autoMerge,
     );
     return {
         executor,
@@ -2539,6 +2541,128 @@ describe("two-axis review gate", () => {
             expect(harness.trace).toContain("ops:push");
         },
     );
+
+    test("auto delivery repairs required checks within the shared review budget and confirms merge", async () => {
+        let merged = false;
+        let checks = 0;
+        const harness = await makeImplementationHarness({
+            scripts: [
+                implement,
+                ...reviewScripts({ structured: approvedReview }),
+                { titlePrefix: "Fix failing checks", result: {} },
+            ],
+            autoMerge: {
+                github: {
+                    read: async () => ({
+                        headSha: "c".repeat(40),
+                        mergedSha: merged ? "squash-commit" : undefined,
+                        contained: merged,
+                    }),
+                    requiredChecks: async () =>
+                        ++checks === 1
+                            ? { state: "failed", failures: ["CI: FAILURE"] }
+                            : { state: "passed", failures: [] },
+                    merge: async () => {
+                        merged = true;
+                        return "merged";
+                    },
+                    enableAutoMerge: async () => false,
+                },
+                baseMerge: { merge: async () => "current" },
+                clock: fixedClock(),
+            },
+        });
+        expect(await run(harness)).toMatchObject({
+            kind: IssueExecutionOutcomeKind.Completed,
+            commitSha: "squash-commit",
+            reviewCount: 2,
+        });
+        expect(
+            harness.commitMessages.map((message) => message.subject),
+        ).toEqual([commitMessage.subject, "Fix failing checks"]);
+        expect(harness.prReviews).toHaveLength(2);
+    });
+
+    test("a base conflict is fixed, verified and reviewed before auto merge", async () => {
+        let syncs = 0;
+        let merged = false;
+        const harness = await makeImplementationHarness({
+            scripts: [
+                implement,
+                ...reviewScripts({ structured: approvedReview }),
+                { titlePrefix: "Resolve base merge conflicts", result: {} },
+            ],
+            autoMerge: {
+                github: {
+                    read: async () => ({
+                        headSha: "c".repeat(40),
+                        mergedSha: merged ? "merge-commit" : undefined,
+                        contained: merged,
+                    }),
+                    requiredChecks: async () => ({
+                        state: "passed",
+                        failures: [],
+                    }),
+                    merge: async () => {
+                        merged = true;
+                        return "merged";
+                    },
+                    enableAutoMerge: async () => false,
+                },
+                baseMerge: {
+                    merge: async () =>
+                        ++syncs === 1 ? "conflicted" : "current",
+                },
+                clock: fixedClock(),
+            },
+        });
+        expect(await run(harness)).toMatchObject({
+            kind: IssueExecutionOutcomeKind.Completed,
+            reviewCount: 2,
+        });
+        expect(harness.commitMessages[1]?.subject).toBe(
+            "Resolve base merge conflicts",
+        );
+        expect(harness.prReviews).toHaveLength(2);
+    });
+
+    test("red required checks cannot exceed the review-round budget", async () => {
+        const harness = await makeImplementationHarness({
+            budgets: { reviewRounds: 1 },
+            scripts: [
+                implement,
+                ...reviewScripts({ structured: approvedReview }),
+            ],
+            autoMerge: {
+                github: {
+                    read: async () => ({
+                        headSha: "c".repeat(40),
+                        mergedSha: undefined,
+                        contained: false,
+                    }),
+                    requiredChecks: async () => ({
+                        state: "failed",
+                        failures: ["CI failed"],
+                    }),
+                    merge: async () => {
+                        throw new Error("must not merge");
+                    },
+                    enableAutoMerge: async () => false,
+                },
+                baseMerge: { merge: async () => "current" },
+                clock: fixedClock(),
+            },
+        });
+        expect(await run(harness)).toMatchObject({
+            kind: IssueExecutionOutcomeKind.HandOff,
+            evidence: [
+                expect.stringContaining(
+                    "https://github.com/owner/repo/pull/123",
+                ),
+            ],
+        });
+        expect(harness.commitMessages).toHaveLength(1);
+    });
 
     test("pushes every verified round as a separate commit before review", async () => {
         const harness = await makeImplementationHarness({

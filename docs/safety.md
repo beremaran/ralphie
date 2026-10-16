@@ -16,6 +16,8 @@ reading map.
 Before each delivery push, Ralphie verifies that the checkout and `origin`
 match the requested GitHub repository, the local delivery branch and HEAD are
 expected, and HEAD is exactly one commit ahead of the previous verified head.
+A base merge may also bring in base ancestors: its first parent must be the
+previous verified head and the previous head must remain an ancestor.
 The remote delivery branch must still match that previous head (or the expected
 new commit); only the first push allows an absent remote branch. An existing
 remote delivery branch is refused during preparation rather than overwritten.
@@ -28,13 +30,22 @@ Candidates and review fixes are committed and pushed individually with
 `Ralphie-Run: <run-id>` trailers. Each push uses explicit non-force mode and is
 confirmed by reading the remote SHA. The configured base branch is never a
 delivery push target. Approval retains all candidate commits and marks the PR
-ready for review; it does not close the issue or release its dependents.
+ready for review. With `merge: human`, it stays awaiting merge. With `auto`,
+Ralphie waits for required checks and merges only after verification. An issue
+closes and releases its dependents only after a fresh PR read reports merged
+and a comparison proves its base contains the merge commit.
 A proven no-change resolution opens no PR: `auto` posts the evidence and
 closes the issue, while `human` hands it off as `already_resolved` for a person
 to close.
 
 GitHub mutations include opening draft PRs, posting one `COMMENT` review per
-round, and marking approved drafts ready. Review verdicts live in the body,
+round, marking approved drafts ready, merging approved PRs, and enabling
+native auto-merge after a policy refusal. Merge requests pin the reviewed head
+SHA, prefer squash, and use a merge commit when squash is disabled. Base
+updates are merged into the delivery branch without rebasing, verified, and
+pushed without force. Required-check fixes and conflict fixes share the
+existing review-round budget. Authentication failures, throttling and outages
+are environmental faults, never policy fallbacks. Review verdicts live in the body,
 not GitHub's approval/request-changes state, because the PR author cannot review
 their own PR that way. Bodies and inline findings use the AI disclaimer; findings
 are tagged blocking or non-blocking, and no PR labels are set.

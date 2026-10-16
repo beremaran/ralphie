@@ -137,6 +137,8 @@ export type GitRemoteSafetyInput = {
     /** When supplied, HEAD must be this commit and exactly one commit ahead. */
     readonly expectedCommitSha?: string;
     readonly allowMissingBranch?: boolean;
+    /** One merge commit may also bring in base branch ancestors. */
+    readonly allowBaseMerge?: boolean;
     readonly pushMode?: GitPushMode;
 };
 
@@ -226,4 +228,14 @@ export type GitDeliveryBranchService = {
         base: string,
         issueNumber: number,
     ) => Promise<string>;
+};
+/** Merge a moved remote base into an owned delivery checkout, leaving it staged. */
+export type GitBaseMergeService = {
+    readonly merge: (input: {
+        readonly repository: string;
+        readonly repositoryPath: string;
+        readonly branch: string;
+        readonly base: string;
+        readonly expectedHead: string;
+    }) => Promise<"current" | "staged" | "conflicted">;
 };

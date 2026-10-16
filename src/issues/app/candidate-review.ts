@@ -1,3 +1,7 @@
+import { makeAutoMergeService } from "./auto-merge.ts";
+import type { Clock } from "../../run/ports.ts";
+import type { GitBaseMergeService } from "../../git/ports.ts";
+import type { GitHubMergeService } from "../../github/ports.ts";
 import type {
     GitHubPullRequest,
     GitHubPullRequestService,
@@ -84,6 +88,8 @@ type VerificationAttempt =
  */
 type ReviewState = {
     head: string;
+    nextSubject?: string;
+    baseMerge?: boolean;
     pullRequest?: GitHubPullRequest;
     invariant: { readonly branch: string; readonly head: string };
     readonly candidateSubjects: string[];
@@ -104,7 +110,14 @@ export type ReviewFixOutcome = {
     readonly unresolvedFindings: ReadonlyArray<string>;
 };
 
+export type AutoMergeDependencies = {
+    readonly github: GitHubMergeService;
+    readonly baseMerge: GitBaseMergeService;
+    readonly clock: Clock;
+};
+
 export type CandidateReviewDependencies = {
+    readonly autoMerge?: AutoMergeDependencies | undefined;
     readonly operations: GitIssueOperationsService;
     readonly remoteSafety: GitRemoteSafetyService;
     readonly recovery: IssueRecoveryService;
@@ -143,6 +156,7 @@ export const makeCandidateReview = ({
     reviewEvidence,
     pullRequests,
     routeSignal,
+    autoMerge,
 }: CandidateReviewDependencies): CandidateReviewService => {
     const verifyStagedChanges = async (
         input: WorkflowExecutorInput,
@@ -276,11 +290,13 @@ export const makeCandidateReview = ({
         state: ReviewState,
         attempt: number,
     ): Promise<CommitMessageDecision> =>
-        state.candidateSubjects.length === 0
-            ? await input.artifacts.read(
-                  IssueArtifactKind.CommitMessageDecision,
-              )
-            : { subject: `Address review round ${attempt - 1}` };
+        state.nextSubject !== undefined
+            ? { subject: state.nextSubject }
+            : state.candidateSubjects.length === 0
+              ? await input.artifacts.read(
+                    IssueArtifactKind.CommitMessageDecision,
+                )
+              : { subject: `Address review round ${attempt - 1}` };
 
     /** Commit and publish the verified staged tree before reviewing it. */
     const commitCandidate = async (
@@ -324,6 +340,7 @@ export const makeCandidateReview = ({
             intendedBaseSha: previousHead,
             expectedCommitSha: candidate.sha,
             allowMissingBranch: attempt === 1,
+            ...(state.baseMerge ? { allowBaseMerge: true } : {}),
             pushMode: "non-force",
         });
         checkSignal(context.signal);
@@ -332,6 +349,8 @@ export const makeCandidateReview = ({
             context.targetBranch,
             candidate.sha,
         );
+        delete state.nextSubject;
+        delete state.baseMerge;
         if (pullRequests === undefined)
             throw new RalphieError({
                 message: "PR delivery requires a pull request service.",
@@ -721,6 +740,143 @@ export const makeCandidateReview = ({
         return "kind" in fixOutcome ? fixOutcome : undefined;
     };
 
+    const repairAutoDelivery = async (
+        input: WorkflowExecutorInput,
+        state: ReviewState,
+        reason: string,
+        subject: string,
+        attempt: number,
+    ): Promise<WorkflowExecutorResult | undefined> => {
+        if (attempt >= reviewBudget(input.context))
+            return {
+                kind: IssueExecutionOutcomeKind.Failed,
+                message: `Auto delivery exhausted the review-round budget: ${reason} Pull request: ${state.pullRequest!.url}`,
+                exhausted: true,
+            };
+        const { context } = input;
+        const prompt = `Fix delivery of issue #${context.issue.number}: ${context.issue.title}\n${context.issue.body}\n${reason}\nInspect the repository and required-check logs. Make edits only; Ralphie commits and pushes.`;
+        await runFix(context.agent, state.fix, {
+            directory: context.repositoryPath,
+            issue: context.issue.number,
+            title: subject,
+            resumePrompt: prompt,
+            freshPrompt: prompt,
+            onFreshSession: reportFreshFixer(input, "review-fix"),
+            repositoryInvariant: state.invariant,
+            verifyRepositoryInvariant: context.repositoryInvariant.verify,
+            progress,
+            progressStage: "review-fix",
+            progressIssue: issueProgress(input).issue,
+            signal: context.signal,
+        });
+        checkSignal(context.signal);
+        await operations.stageAll(context.repositoryPath);
+        if (!(await operations.hasStagedChanges(context.repositoryPath)))
+            return {
+                kind: IssueExecutionOutcomeKind.Failed,
+                message: `${subject} produced no changes.`,
+            };
+        state.nextSubject = subject;
+        state.baseMerge = subject === "Resolve base merge conflicts";
+        return undefined;
+    };
+
+    const deliverAutomatically = async (
+        input: WorkflowExecutorInput,
+        state: ReviewState,
+        review: ReviewAttempt,
+    ): Promise<WorkflowExecutorResult | undefined> => {
+        const { context } = input;
+        if (autoMerge === undefined)
+            return {
+                kind: IssueExecutionOutcomeKind.AwaitingMerge,
+                pullRequestUrl: state.pullRequest!.url,
+                pullRequestNumber: state.pullRequest!.number,
+                commitSha: state.head,
+                reviewCount: review.attempt,
+            };
+        const original = await input.artifacts.read(
+            IssueArtifactKind.CommitMessageDecision,
+        );
+        const result = await makeAutoMergeService(
+            autoMerge.github,
+            autoMerge.clock,
+        ).deliver({
+            repository: context.repository,
+            pullRequest: state.pullRequest!,
+            base: context.baseBranch!,
+            headSha: state.head,
+            message: {
+                ...original,
+                body: [original.body, `Ralphie-Run: ${context.runId}`]
+                    .filter(Boolean)
+                    .join("\n\n"),
+            },
+            ...(context.signal === undefined ? {} : { signal: context.signal }),
+            syncBase: () =>
+                autoMerge.baseMerge.merge({
+                    repository: context.repository,
+                    repositoryPath: context.repositoryPath,
+                    branch: context.targetBranch,
+                    base: context.baseBranch!,
+                    expectedHead: state.head,
+                }),
+            publishBaseMerge: async () => {
+                const verified = await ensureVerificationPassing(input, state);
+                if (!("status" in verified))
+                    throw new RalphieError({
+                        message:
+                            "Base merge failed deterministic verification.",
+                    });
+                state.nextSubject = `Merge ${context.baseBranch} into delivery branch`;
+                state.baseMerge = true;
+                await commitCandidate(
+                    input,
+                    { branch: context.targetBranch, sha: state.head },
+                    state,
+                    review.attempt,
+                );
+                return state.head;
+            },
+        });
+        switch (result.kind) {
+            case "merged":
+                return {
+                    kind: IssueExecutionOutcomeKind.Completed,
+                    completion: "pushed-commit",
+                    commitSha: result.commitSha,
+                    reviewCount: review.attempt,
+                };
+            case "awaiting":
+                return {
+                    kind: IssueExecutionOutcomeKind.AwaitingMerge,
+                    pullRequestUrl: state.pullRequest!.url,
+                    pullRequestNumber: state.pullRequest!.number,
+                    commitSha: state.head,
+                    reviewCount: review.attempt,
+                };
+            case "external":
+                return {
+                    kind: IssueExecutionOutcomeKind.HandOff,
+                    route: "hand-off",
+                    reason: HandOffReason.NeedsHumanJudgment,
+                    summary: "Delivery branch moved outside Ralphie.",
+                    evidence: [state.pullRequest!.url],
+                    questions: [
+                        "Inspect the delivery branch and finish the pull request by hand.",
+                    ],
+                };
+            case "fix":
+                return repairAutoDelivery(
+                    input,
+                    state,
+                    result.reason,
+                    result.subject,
+                    review.attempt,
+                );
+        }
+    };
+
     const handleApprovedReview = async (
         input: WorkflowExecutorInput,
         state: ReviewState,
@@ -744,6 +900,8 @@ export const makeCandidateReview = ({
             input.context.signal,
         );
         await pullRequests!.ready(input.context.repository, state.pullRequest!);
+        if (input.context.merge !== "human")
+            return deliverAutomatically(input, state, review);
         return {
             kind: IssueExecutionOutcomeKind.AwaitingMerge,
             pullRequestUrl: state.pullRequest!.url,
