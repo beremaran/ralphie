@@ -195,3 +195,36 @@ A timed-out command is killed (including its process tree) and reported as
 `CommandTimeoutError` with the deadline and command in the message. These
 deadlines are fail-closed bounds, not retry budgets: they turn an indefinitely
 stuck session into a recoverable, reported failure.
+
+## Local browser server
+
+`ralphie run` binds to loopback by default. Its per-launch random token protects
+all routes, including static assets. The printed launch URL exchanges the token
+for an `HttpOnly; SameSite=Strict; Path=/` session cookie named `ralphie_<port>`
+and redirects to remove the query token. Cookies expire with the browser session
+and become invalid on server restart. An unauthenticated or stale tab receives a
+401 page directing it to the terminal's printed URL. The token is held in memory;
+it is absent from the run-history lock and event logs. `--open` passes the launch
+URL to the system browser opener. Treat terminal output and browser access as
+credentials.
+
+A non-loopback bind exposes the server to other machines and prints a warning.
+Anyone who obtains the launch URL can use every server control. HTTP provides no
+transport encryption, so use trusted networks. The guard protects against hostile
+websites and DNS rebinding, rather than other processes running as the same user:
+Host must be `localhost` or an IP literal at the bound port. A present Origin must
+match `http://<Host>` exactly. Mutations require that Origin and an
+`application/json` content type. `Sec-Fetch-Site`, when present, must be
+`same-origin`, or `none` on top-level GET navigation. No CORS headers are emitted.
+Every route passes through the guard before authentication. Bodies are limited
+to 1 MiB by the HTTP adapter.
+
+The same authenticated boundary covers starting runs, pause, resume, stop, end,
+tracking or untracking repositories, saving configuration and deleting run
+history as these endpoints become available. Untracking preserves run history
+and GitHub state. Static files are confined to the built UI directory, including
+symlink resolution. API responses and the HTML shell use `no-store`; hashed
+assets are immutable. Content Security Policy limits sources to the server,
+allows blob workers for Monaco and inline styles for its layout, and prevents
+framing. Referrers are disabled. The lock records only the server's token-free
+URL and is acquired after binding, then removed on clean shutdown.

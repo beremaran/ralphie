@@ -7,6 +7,9 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Changed
 
+- Add `ralphie run` with a guarded local browser server, per-launch authentication,
+  static UI delivery, `--open`, `--host` and `--port`.
+
 - Each run uses its own `<workspace>/<run-id>/` directory with one clone and
   isolated issue worktrees, removed as issues finish. Cleanup deletes only the
   current run's directory; other runs and run history are preserved.

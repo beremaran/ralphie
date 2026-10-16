@@ -1,3 +1,6 @@
+import { startHttpServer } from "./server/adapters/http.ts";
+import { makeLaunchToken } from "./server/adapters/token.ts";
+import { openBrowser } from "./server/adapters/browser.ts";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -71,6 +74,9 @@ import { RalphieError, errorMessage } from "./shared/error.ts";
 
 const cliOptions = {
     config: { type: "string" },
+    open: { type: "boolean" },
+    port: { type: "string" },
+    host: { type: "string" },
     set: { type: "string", multiple: true },
     output: { type: "string" },
     help: { type: "boolean", short: "h" },
@@ -100,6 +106,12 @@ const REMOVED_FLAG_MESSAGES: Readonly<Record<string, string>> = {
 };
 
 type ParsedCli = {
+    readonly run: boolean;
+    readonly server: {
+        readonly open: boolean;
+        readonly port: number;
+        readonly host: string;
+    };
     readonly init: boolean;
     readonly models: boolean;
     readonly drain: boolean;
@@ -189,7 +201,7 @@ const parseCliOptions = (
     };
 };
 
-const COMMANDS = ["init", "models", "drain"] as const;
+const COMMANDS = ["init", "models", "drain", "run"] as const;
 
 const unknownCommand = (argument: string): RalphieError =>
     new RalphieError({
@@ -206,6 +218,7 @@ const assertCommandShape = (
     if (!COMMANDS.some((name) => name === command)) {
         throw unknownCommand(command);
     }
+    assertServerFlags(command, values);
     const drain = command === "drain";
     if (drain && rest.length === 0) {
         throw new RalphieError({
@@ -225,6 +238,25 @@ const assertCommandShape = (
     }
 };
 
+const assertServerFlags = (
+    command: string,
+    values: Record<string, unknown>,
+): void => {
+    if (command === "run") {
+        if (values.output !== undefined || values.set !== undefined)
+            throw new Error("ralphie run does not accept --output or --set.");
+        return;
+    }
+    if (
+        values.open !== undefined ||
+        values.port !== undefined ||
+        values.host !== undefined
+    )
+        throw new Error(
+            "--open, --port and --host are only available on ralphie run.",
+        );
+};
+
 /** Parse the public `ralphie <command> [options]` command line. */
 export const parseCliArgs = (args: ReadonlyArray<string>): ParsedCli => {
     rejectRemovedFlags(args);
@@ -240,6 +272,17 @@ export const parseCliArgs = (args: ReadonlyArray<string>): ParsedCli => {
     assertCommandShape(command, rest, values);
     const drain = command === "drain";
     return {
+        run: command === "run",
+        server: {
+            open: asBoolean(values, "open"),
+            port: z.coerce
+                .number()
+                .int()
+                .min(0)
+                .max(65535)
+                .parse(asString(values, "port") ?? 7337),
+            host: asNonEmptyString(values, "host") ?? "127.0.0.1",
+        },
         init: command === "init",
         models: command === "models",
         drain,
@@ -250,6 +293,7 @@ export const parseCliArgs = (args: ReadonlyArray<string>): ParsedCli => {
 };
 
 export const HELP_TEXT = `Usage: ralphie drain [owner/]repository [options]
+       ralphie run [--open] [--port <n>] [--host <addr>] [--config <dir>]
        ralphie init [--config <dir>]
        ralphie models [--output json]
 
@@ -267,6 +311,9 @@ supported harness on PATH, without a repository or config. Unavailable harnesses
 reported separately.
 
 Options:
+      --open                   Open the server launch URL in a browser (run only)
+      --port <n>               Server port (default 7337; 0 chooses an available port)
+      --host <addr>            Server bind address (default 127.0.0.1)
       --config <dir>           Directory holding config.yaml and repos/
                                (default $XDG_CONFIG_HOME/ralphie, else ~/.config/ralphie)
       --set <path=value>       Override a repository setting for this run (repeatable); never
@@ -701,6 +748,69 @@ const runDrainCommand = async (
     }
 };
 
+const waitForShutdown = (signal?: AbortSignal): Promise<void> =>
+    new Promise((resolve) => {
+        if (signal?.aborted) {
+            resolve();
+            return;
+        }
+        signal?.addEventListener("abort", () => resolve(), { once: true });
+    });
+
+const runServerCommand = async (
+    parsed: ParsedCli,
+    factories: Required<CommandFactories>,
+    output: CommandOutput,
+    input: RunCommandInput,
+): Promise<void> => {
+    if (input.signal?.aborted) return;
+    const token = makeLaunchToken();
+    if (!isLoopbackHost(parsed.server.host))
+        output.stderr(
+            "WARNING: Ralphie is exposed on a non-loopback address. Anyone with the launch URL can access all server controls. Use a trusted network.\n",
+        );
+    const server = startHttpServer({ ...parsed.server, token });
+    let lock: Awaited<ReturnType<typeof acquireRunLock>> | undefined;
+    try {
+        lock = await acquireRunLock(
+            factories.makeRunLock(
+                runHistoryLockPath(
+                    input.environment ?? process.env,
+                    input.homeDirectory ?? homedir(),
+                ),
+            ),
+            {
+                pid: process.pid,
+                kind: "server",
+                url: server.url,
+                startedAt: systemClock.now().toISOString(),
+            },
+            (notice) => output.stderr(`${notice}\n`),
+        );
+        const launch = `${server.url}?token=${token}`;
+        output.stdout(`${launch}\n`);
+        if (parsed.server.open)
+            await openBrowser(launch, CommandRunnerLive).catch(() =>
+                output.stderr(
+                    "Could not open the browser; use the printed launch URL.\n",
+                ),
+            );
+        await waitForShutdown(input.signal);
+    } finally {
+        try {
+            await server.stop();
+        } finally {
+            await lock?.release();
+        }
+    }
+};
+
+const isLoopbackHost = (host: string): boolean =>
+    host === "localhost" ||
+    host === "::1" ||
+    host === "[::1]" ||
+    /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(host);
+
 export const runCommand = async (
     args: ReadonlyArray<string> = Bun.argv.slice(2),
     input: RunCommandInput = {},
@@ -721,6 +831,10 @@ export const runCommand = async (
     }
 
     const factories = resolveCommandFactories(input.factories);
+    if (parsed.run) {
+        await runServerCommand(parsed, factories, output, input);
+        return;
+    }
     if (parsed.models) {
         await runModelsCommand(
             factories,
