@@ -1812,8 +1812,10 @@ export const workflow = async (
                                 replaceLabels: handOffLabels.replaces,
                             }),
                     ),
-                (result) =>
-                    `Issue #${issueNumber} handed off to ${target} (${result.comment} comment).`,
+                (result) => ({
+                    message: `Issue #${issueNumber} handed off to ${target} (${result.comment} comment).`,
+                    details: { commentId: result.commentId },
+                }),
                 { issue: { number: issueNumber, title: "Hand-off" } },
             );
         };

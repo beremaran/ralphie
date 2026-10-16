@@ -190,6 +190,47 @@ describe("a recorded delivered run", () => {
         });
     });
 
+    test("folds the published comment id from the hand-off publish record", () => {
+        const handOffRecord = {
+            stage: "hand-off",
+            status: "hand-off",
+            message:
+                "Issue #12 handed off to needs-info (missing_information): The request names no endpoint.",
+            issue: { number: 12, title: "Unclear request" },
+            details: {
+                reason: "missing_information",
+                summary: "The request names no endpoint.",
+                evidence: ["The body is one line."],
+                questions: ["Which endpoint should change?"],
+                queuePosition: 1,
+            },
+            runId: "run-1",
+            timestamp: "2026-10-14T09:22:30.000Z",
+        };
+        const publishRecord = (details: Record<string, unknown>) => ({
+            stage: "hand-off",
+            status: "succeeded",
+            message: "Issue #12 handed off to needs-info (created comment).",
+            issue: { number: 12, title: "Hand-off" },
+            details,
+            runId: "run-1",
+            timestamp: "2026-10-14T09:22:32.000Z",
+        });
+        const run = projectRecords(
+            [handOffRecord, publishRecord({ commentId: 7 })].map(
+                (record, index) => ({ index, record }),
+            ),
+        );
+        expect(run.issues[12]!.handOff?.commentId).toBe(7);
+        const withoutId = projectRecords(
+            [handOffRecord, publishRecord({})].map((record, index) => ({
+                index,
+                record,
+            })),
+        );
+        expect(withoutId.issues[12]!.handOff?.commentId).toBeUndefined();
+    });
+
     test("lists the settings keys that differ from run start", async () => {
         const run = projectRecords(await delivered());
         expect(run.issues[10]!.settingsChanged).toEqual([]);

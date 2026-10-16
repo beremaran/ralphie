@@ -298,7 +298,7 @@ const testRuntime = (
         githubIssueRelationships: relationships,
         githubIssueMutations: mutations,
         githubHandOff: options.handOffService ?? {
-            handOff: async () => ({ comment: "created" }),
+            handOff: async () => ({ comment: "created", commentId: 7 }),
         },
         gitRepository: repository,
         gitRepositoryInvariant: invariant,
@@ -657,7 +657,7 @@ describe("workflow", () => {
                 handOffService: {
                     handOff: async () => {
                         handedOff = true;
-                        return { comment: "created" };
+                        return { comment: "created", commentId: 1 };
                     },
                 },
             }),
@@ -837,6 +837,13 @@ describe("workflow", () => {
                 }),
             }),
         );
+        expect(events).toContainEqual(
+            expect.objectContaining({
+                stage: "hand-off",
+                status: "succeeded",
+                details: expect.objectContaining({ commentId: 7 }),
+            }),
+        );
         expect(events.some(({ status }) => status === "hand-off")).toBe(true);
         expect(calls).not.toContain("closeIssue:42");
     });
@@ -976,7 +983,7 @@ describe("workflow", () => {
                 handOffService: {
                     handOff: async (_repo, issueNumber, input) => {
                         handOffs.push({ issueNumber, input });
-                        return { comment: "created" };
+                        return { comment: "created", commentId: 1 };
                     },
                 },
             }),
@@ -1037,7 +1044,7 @@ describe("workflow", () => {
                     handOffService: {
                         handOff: async (_repo, _issueNumber, input) => {
                             handOffs.push(input);
-                            return { comment: "created" };
+                            return { comment: "created", commentId: 1 };
                         },
                     },
                 }),
@@ -2521,7 +2528,7 @@ describe("workflow AFK triage", () => {
                 handOffService: {
                     handOff: async (_repo, _issue, input) => {
                         handOffs.push(input);
-                        return { comment: "created" };
+                        return { comment: "created", commentId: 1 };
                     },
                 },
             }),
@@ -2593,7 +2600,7 @@ describe("workflow AFK triage", () => {
                 handOffService: {
                     handOff: async (_repo, _issue, input) => {
                         handOffs.push(input);
-                        return { comment: "created" };
+                        return { comment: "created", commentId: 1 };
                     },
                 },
             }),
@@ -2733,7 +2740,7 @@ for (const previous of ["merged", "closed", "draft"] as const) {
             handOffService: {
                 handOff: async (_repo, _issue, input) => {
                     handOffs.push(input);
-                    return { comment: "created" };
+                    return { comment: "created", commentId: 1 };
                 },
             },
         });
@@ -2797,7 +2804,7 @@ describe("orphaned draft adoption (ADR-0009)", () => {
             handOffService: {
                 handOff: async (_repo, _issue, input) => {
                     handOffs.push(input);
-                    return { comment: "created" };
+                    return { comment: "created", commentId: 1 };
                 },
             },
         });
@@ -2838,7 +2845,7 @@ describe("orphaned draft adoption (ADR-0009)", () => {
             handOffService: {
                 handOff: async (_repo, _issue, input) => {
                     handOffs.push(input);
-                    return { comment: "created" };
+                    return { comment: "created", commentId: 1 };
                 },
             },
         });
@@ -2873,7 +2880,7 @@ describe("orphaned draft adoption (ADR-0009)", () => {
             handOffService: {
                 handOff: async (_repo, _issue, input) => {
                     handOffs.push(input);
-                    return { comment: "created" };
+                    return { comment: "created", commentId: 1 };
                 },
             },
         });
@@ -2908,7 +2915,7 @@ describe("pushed branch without its draft (ADR-0009)", () => {
             handOffService: {
                 handOff: async (_repo, _issue, input) => {
                     handOffs.push(input);
-                    return { comment: "created" };
+                    return { comment: "created", commentId: 1 };
                 },
             },
         });
@@ -2941,7 +2948,7 @@ describe("pushed branch without its draft (ADR-0009)", () => {
             handOffService: {
                 handOff: async (_repo, _issue, input) => {
                     handOffs.push(input);
-                    return { comment: "created" };
+                    return { comment: "created", commentId: 1 };
                 },
             },
         });
@@ -2990,7 +2997,7 @@ test("human merge policy hands verified no-change resolution to a human with its
             handOffService: {
                 handOff: async (_repo, _issue, input) => {
                     handOffs.push(input);
-                    return { comment: "created" };
+                    return { comment: "created", commentId: 1 };
                 },
             },
         }),
@@ -3019,7 +3026,7 @@ test("a hand-off after opening a pull request links it instead of local patch di
         handOffService: {
             handOff: async (_repo, _issue, input) => {
                 handOffs.push(input);
-                return { comment: "created" };
+                return { comment: "created", commentId: 1 };
             },
         },
     });
@@ -3931,7 +3938,7 @@ describe("workflow interrupted runs (ADR-0009)", () => {
                     handOffService: {
                         handOff: async (_repo, _issue, input) => {
                             handOffs.push(input);
-                            return { comment: "created" };
+                            return { comment: "created", commentId: 1 };
                         },
                     },
                 }),
