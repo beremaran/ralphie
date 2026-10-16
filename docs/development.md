@@ -273,6 +273,12 @@ references when code splitting is enabled. `bun run build` bundles the CLI and
 `Bun.build`, code splitting and `bun-plugin-tailwind`, and rejects HTML whose
 asset references are missing from the output.
 
+The Monaco editor's workers are extra entries: `web/src/settings/editor.worker.ts`
+and `yaml.worker.ts` are emitted as `dist/ui/editor.worker.js` and
+`yaml.worker.js`, which the editor loads by those names. The source audit follows
+lazy `import()` calls and `new URL("./x.js", import.meta.url)` worker references
+to their `.ts` sources.
+
 `bun run dev:web` performs the browser build and watches `web/` for changes,
 serializing rebuilds. It writes static files to `dist/ui`; it starts no HTTP
 server. Use the server's static asset delivery when available to view changes.

@@ -23,6 +23,12 @@ All notable changes to Ralphie are documented here. The project follows
   ends) and End (hard: sessions are cut, issues end `interrupted`, the workspace
   is kept and GitHub is untouched). Ctrl-C and SIGTERM in `drain` are End.
   Each run records its outcome (`drained`, `stopped` or `ended`) in run state.
+
+- Edit `config.yaml` and each repository file in the web UI's Raw tab: a
+  lazily loaded Monaco YAML editor with schema hints, debounced validation with
+  inline diagnostics, a reviewed diff before saving, conflict reload on a
+  changed file, and a warning when `workspace` changes.
+
 - Run several issues at once. Each run starts eligible issues (every native
   blocker closed) in queue order, up to `concurrency` in flight per run,
   triage included, and `maxIssuesInFlight` across every run in the process.

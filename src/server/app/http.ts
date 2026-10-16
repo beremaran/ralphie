@@ -4,7 +4,7 @@ import type { BrowserAssets } from "../ports.ts";
 const securityHeaders = (response: Response): Response => {
     response.headers.set(
         "Content-Security-Policy",
-        "default-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+        "default-src 'self'; worker-src 'self' blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
     );
     response.headers.set("Referrer-Policy", "no-referrer");
     return response;
