@@ -239,9 +239,12 @@ match `http://<Host>` exactly. Mutations require that Origin and an
 Every route passes through the guard before authentication. Bodies are limited
 to 1 MiB by the HTTP adapter.
 
-The same authenticated boundary covers starting runs, pause, resume, stop, end,
-tracking or untracking repositories, saving configuration and deleting run
-history. Untracking preserves run history and GitHub state, but is refused with
+The same authenticated boundary covers every server mutation: starting a run,
+its pause, resume, stop and end controls, deleting finished run history,
+tracking or untracking a repository, and saving a configuration document.
+Every other route — repository and run lists, the queue preview, the resolved
+limits, config reads and validation, run events, and the live stream — only
+reads. Untracking preserves run history and GitHub state, but is refused with
 `409` while the repository has an active or interrupted run.
 
 ### Run controls over the server

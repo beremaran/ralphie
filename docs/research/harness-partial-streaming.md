@@ -1,5 +1,10 @@
 # Harness partial-output streaming in headless mode
 
+> **Historical, pre-1.0 research.** This file records the state of the code when
+> it was written; the terminal UI it mentions is history. Whole blocks remain
+> the persisted shape; see `docs/operations-and-recovery.md` for the built 1.0
+> output contract.
+
 Research date: 2026-10-13. Issue: beremaran/ralphie#792. Scope: which harness CLIs stream token-level or partial-message output in headless mode, what those events look like, and how `SessionEvent` and `tests/contracts/harness-adapter.contract.ts` could carry deltas without changing the persisted record shape. Ralphie code facts are cited as `path:line`. Harness facts are cited to the locally installed binary's `--help`, to docs shipped in the installed package, or to a named URL. No live session was started; no prompt was sent to any model.
 
 ## Short answer

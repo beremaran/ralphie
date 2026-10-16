@@ -15,9 +15,8 @@ bun run check
 ```
 
 `bun run check` runs, in this order: `format:check`, `lint`, `typecheck`, the
-source-reachability audit, `test`, and `build`. CI runs the same steps except
-the source-reachability audit, which only `bun run check` runs, so run it
-locally.
+source-reachability audit, `test`, and `build`. CI runs the same steps plus
+`bun run package:check`, the packed-tarball check.
 
 Useful individual commands:
 
@@ -95,8 +94,9 @@ RALPHIE_ALLOW_LIVE_SMOKE=1 RALPHIE_SMOKE_SCRATCH_REPO=you/ralphie-scratch \
 
 The scratch repository must be named both by flag and by the
 `RALPHIE_SMOKE_SCRATCH_REPO` environment variable, and the project repository
-is refused. Use a throwaway repository: Ralphie commits and pushes to its
-default branch. Outcomes depend on model judgement, so one failed scenario is
+is refused. Use a throwaway repository: Ralphie opens pull requests against its
+default branch and, under the default `merge: auto`, merges them. Outcomes
+depend on model judgement, so one failed scenario is
 a prompt to inspect the run, not necessarily a regression. The script was
 run live on 2026-10-06 against `claude`, `codex` and `pi`. Those runs found and
 fixed real defects (the Codex output schema, a parallel skill-preparation race,
