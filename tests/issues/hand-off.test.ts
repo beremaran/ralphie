@@ -657,7 +657,10 @@ const makeImplementationHarness = async (
                 trace.push("pr:ready");
             },
         },
-        { prepare: async () => CHECKPOINT.branch },
+        {
+            prepare: async () => CHECKPOINT.branch,
+            inspect: async () => undefined,
+        },
         options.autoMerge,
     );
     return {
@@ -2775,6 +2778,56 @@ describe("two-axis review gate", () => {
         ).toHaveLength(2);
     });
 });
+describe("adopted delivery branch (ADR-0009)", () => {
+    const adoption = {
+        pullRequest: {
+            number: 77,
+            url: "https://github.com/owner/repo/pull/77",
+            nodeId: "PR_77",
+        },
+        head: "e".repeat(40),
+        fixedPoint: "f".repeat(40),
+    };
+    const runAdopted = async (
+        harness: Awaited<ReturnType<typeof makeImplementationHarness>>,
+    ) =>
+        await harness.executor.execute({
+            context: { ...harness.context, adoption },
+            artifacts: harness.store,
+        });
+
+    test("reviews the adopted head with fresh budgets and readies the existing draft", async () => {
+        const harness = await makeImplementationHarness({
+            hasStaged: () => false,
+            scripts: reviewScripts({ structured: approvedReview }),
+        });
+
+        const outcome = await runAdopted(harness);
+
+        expect(outcome).toMatchObject({
+            kind: IssueExecutionOutcomeKind.AwaitingMerge,
+            pullRequestNumber: 77,
+            commitSha: adoption.head,
+        });
+        expect(harness.drafts).toHaveLength(0);
+        expect(harness.trace).not.toContain("ops:commit");
+        expect(harness.trace).toContain("pr:ready");
+        expect(harness.rangeDiffs[0]).toEqual({
+            base: adoption.fixedPoint,
+            head: adoption.head,
+        });
+        expect(harness.prReviews[0]).toMatchObject({
+            pullRequest: adoption.pullRequest,
+            commitSha: adoption.head,
+        });
+        expect(
+            harness.creates.some(({ title }) =>
+                title?.startsWith("Implement issue"),
+            ),
+        ).toBe(false);
+    });
+});
+
 describe("fixes resume the implementer session", () => {
     const implement: FakeScript = {
         titlePrefix: "Implement issue #42",

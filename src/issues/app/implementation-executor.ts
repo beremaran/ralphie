@@ -59,6 +59,8 @@ import {
     type RetryReason,
 } from "./implementation-attempt.ts";
 import { makeCandidateReview } from "./candidate-review.ts";
+import type { DeliveryAdoption } from "./execution-model.ts";
+import { deliveryBranchFor } from "../domain/delivery-adoption.ts";
 
 /** The implementation workflow for issues with the implementation route. */
 export type ImplementationExecutorService = {
@@ -132,15 +134,21 @@ export const makeImplementationExecutorService = (
                   message: resolution.summary,
               };
 
-    const prepareAttempt = async (input: WorkflowExecutorInput) => {
+    /** Drops the review and commit-message records of an earlier attempt. */
+    const resetStaleAttempt = async (input: WorkflowExecutorInput) => {
         const { context, artifacts } = input;
-        const checkpoint = await readCheckpoint(preparation, input);
         if (
             artifacts.has(IssueArtifactKind.ReviewAttempts) ||
             artifacts.has(IssueArtifactKind.CommitMessageDecision)
         ) {
             await artifacts.resetImplementationAttempt(context.signal);
         }
+    };
+
+    const prepareAttempt = async (input: WorkflowExecutorInput) => {
+        const { context } = input;
+        const checkpoint = await readCheckpoint(preparation, input);
+        await resetStaleAttempt(input);
         const invariant = {
             branch: checkpoint.branch,
             head: checkpoint.sha,
@@ -420,17 +428,12 @@ export const makeImplementationExecutorService = (
 
     /** Session and git failures become a Failed result; aborts and halting
      * (limit, outage, login, model) failures still throw. */
-    const runAttemptsOrFail = async (
+    const guardAttempts = async (
         input: WorkflowExecutorInput,
-        checkpoint: IssueCheckpoint,
-        invariant: { readonly branch: string; readonly head: string },
+        run: () => Promise<WorkflowExecutorResult>,
     ): Promise<WorkflowExecutorResult> => {
         try {
-            return await runImplementationAttempts(
-                input,
-                checkpoint,
-                invariant,
-            );
+            return await run();
         } catch (error) {
             if (
                 error instanceof ReviewRecoveryError ||
@@ -464,6 +467,59 @@ export const makeImplementationExecutorService = (
         }
     };
 
+    const runAttemptsOrFail = (
+        input: WorkflowExecutorInput,
+        checkpoint: IssueCheckpoint,
+        invariant: { readonly branch: string; readonly head: string },
+    ): Promise<WorkflowExecutorResult> =>
+        guardAttempts(input, () =>
+            runImplementationAttempts(input, checkpoint, invariant),
+        );
+
+    /**
+     * An adopted draft's delivery branch already holds the implementation, so
+     * the review gate runs on its head with fresh budgets and no new branch.
+     */
+    const executeAdopted = async (
+        input: WorkflowExecutorInput,
+        adoption: DeliveryAdoption,
+    ): Promise<WorkflowExecutorResult> => {
+        const { context } = input;
+        const deliveryBranch = deliveryBranchFor(context.issue.number);
+        const adopted: WorkflowExecutorInput = {
+            ...input,
+            context: {
+                ...context,
+                baseBranch: context.targetBranch,
+                targetBranch: deliveryBranch,
+            },
+        };
+        const checkpoint: IssueCheckpoint = {
+            branch: deliveryBranch,
+            sha: adoption.fixedPoint,
+        };
+        const invariant = { branch: deliveryBranch, head: adoption.head };
+        await resetStaleAttempt(adopted);
+        await context.repositoryInvariant.verify(
+            context.repositoryPath,
+            invariant,
+            context.signal,
+        );
+        return await handOffWhenExhausted(
+            adopted,
+            checkpoint,
+            await guardAttempts(adopted, () =>
+                candidateReview.run(
+                    adopted,
+                    checkpoint,
+                    invariant,
+                    newFixSession(context.agent.roles.implementer.harness),
+                    adoption,
+                ),
+            ),
+        );
+    };
+
     const executeImplementation = async (
         input: WorkflowExecutorInput,
     ): Promise<WorkflowExecutorResult> => {
@@ -478,6 +534,8 @@ export const makeImplementationExecutorService = (
             }
             await artifacts.clearUnresolvedResolutionDecision(context.signal);
         }
+        if (context.adoption !== undefined)
+            return await executeAdopted(input, context.adoption);
 
         if (deliveryBranches === undefined)
             throw new RalphieError({

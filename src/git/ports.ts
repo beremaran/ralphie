@@ -1,5 +1,6 @@
 import { RalphieError } from "../shared/error.ts";
 import type { CommitMessageDecision } from "../issues/domain/decisions.ts";
+import type { DeliveryCommit } from "../issues/domain/delivery-adoption.ts";
 
 /** A clean issue checkout captured before agent work begins. */
 export type IssueCheckpoint = {
@@ -227,12 +228,32 @@ export type GitWorkingTreeService = {
         signal?: AbortSignal,
     ) => Promise<string>;
 };
+/** What the remote delivery branch holds, read from origin (ADR-0009). */
+export type GitDeliveryHistory = {
+    /** The delivery branch head on origin. */
+    readonly head: string;
+    /** The merge base of the delivery head and the base branch on origin. */
+    readonly fixedPoint: string;
+    /** Commits from the fixed point to the head, oldest first. */
+    readonly commits: ReadonlyArray<DeliveryCommit>;
+};
+
 export type GitDeliveryBranchService = {
+    /** Create the delivery branch for an issue from `base`, refusing an existing one. */
     readonly prepare: (
         repositoryPath: string,
         base: string,
         issueNumber: number,
     ) => Promise<string>;
+    /**
+     * Read the issue's delivery branch from origin without changing the
+     * checkout. Undefined when origin has no delivery branch for the issue.
+     */
+    readonly inspect: (
+        repositoryPath: string,
+        base: string,
+        issueNumber: number,
+    ) => Promise<GitDeliveryHistory | undefined>;
 };
 /** Merge a moved remote base into an owned delivery checkout, leaving it staged. */
 export type GitBaseMergeService = {
