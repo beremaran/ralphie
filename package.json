@@ -1,6 +1,6 @@
 {
   "name": "@beremaran/ralphie",
-  "version": "0.5.1",
+  "version": "1.0.0",
   "description": "Turn a GitHub issue queue into reviewed commits with coding-agent harnesses.",
   "module": "./dist/ralphie.js",
   "main": "./dist/ralphie.js",
