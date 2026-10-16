@@ -192,3 +192,25 @@ Extensionless browser paths receive the HTML shell; unknown API paths receive a
 JSON error. Token generation and opening the system browser have separate
 adapters. The command binds the listener before acquiring the shared run-history
 lock and publishes only its token-free URL in that lock.
+
+### Runs API and live stream
+
+`server/app/runs.ts` is the server's run manager. It holds the runs this process
+executes, enforces one active or interrupted run per repository, and drives each
+run's controls through the run-control port (`run/ports.ts`). A run starts through
+the same prepare-then-execute path as `drain`: the command checks configuration and
+harnesses, then runs the workflow with the shared runtime, the live issue-settings
+reader and the run's control. Every server run shares the process slot pool.
+
+`server/app/runs-api.ts` routes `/api/runs`, `/api/repositories/:owner/:repo/runs`
+and `/api/stream`. `server/app/stream.ts` builds one client's SSE body, and
+`server/app/sse.ts` holds the pure framing and line-indexed record parsing.
+`server/app/changes.ts` fans server-level changes out to open streams. The
+events adapter (`server/adapters/run-events.ts`) reads `events.jsonl`; the
+command passes it the path, so the server context imports no other context's
+adapter.
+
+Request and response shapes are plain types in `server/ports.ts`, shared by the
+browser. Run history (`run/`) is never written by the server's routes except
+through the run manager, `RunHistory` port.
+

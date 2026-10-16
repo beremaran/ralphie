@@ -16,3 +16,84 @@ export type RunningServer = {
     readonly port: number;
     readonly stop: () => Promise<void>;
 };
+
+/** Where a run is in its controls while it is live in this server. */
+export type RunPhase = "running" | "paused" | "stopping" | "ended";
+
+/**
+ * A run's status as the API reports it. `active` only while the run is live
+ * in this server; a saved run left `active` by a dead process reads as
+ * `interrupted`, and `complete` covers finished and ended runs.
+ */
+export type RunStatus = "active" | "interrupted" | "complete" | "unknown";
+
+/** One run in `/api/runs` responses and run change events. */
+export type RunView = {
+    readonly runId: string;
+    readonly repository: string;
+    readonly status: RunStatus;
+    readonly live: boolean;
+    /** Present only while the run is live. */
+    readonly phase?: RunPhase;
+    readonly stopRequested: boolean;
+    /** Epoch milliseconds of the run's last state update. */
+    readonly updatedAt: number;
+};
+
+/** `/api/runs/:id`: the run plus a summary of its saved state. */
+export type RunDetailView = RunView & {
+    readonly runOutcome?: { readonly kind: string; readonly reason?: string };
+    readonly progress?: {
+        readonly pendingIssues: number;
+        readonly completedIssues: number;
+        readonly inFlight: ReadonlyArray<{
+            readonly issueNumber: number;
+            readonly stage: string;
+        }>;
+        readonly outcomes: ReadonlyArray<{
+            readonly issueNumber: number;
+            readonly kind: string;
+        }>;
+    };
+    /** Why the saved state cannot be read, when it cannot. */
+    readonly unreadable?: string;
+};
+
+/** One page of `/api/runs/:id/events`, indexed by line in `events.jsonl`. */
+export type RunEventsPage = {
+    readonly from: number;
+    /** The index to request next. */
+    readonly next: number;
+    readonly events: ReadonlyArray<{
+        readonly index: number;
+        readonly record: unknown;
+    }>;
+};
+
+/**
+ * A server-level change, carried on `/api/stream` to every client. `run`
+ * covers status and phase; `stall` reports a stall the moment it starts or clears.
+ */
+export type ServerChange =
+    | { readonly type: "run"; readonly run: RunView }
+    | { readonly type: "interrupted"; readonly runs: ReadonlyArray<RunView> }
+    | { readonly type: "repositories" }
+    | {
+          readonly type: "stall";
+          readonly runId: string;
+          readonly repository: string;
+          readonly message: string;
+      }
+    | { readonly type: "server-stopping" };
+
+/** Reads one run's persisted records as `events.jsonl` text, or undefined when there is none. */
+export type RunEventSource = {
+    readonly read: (
+        repository: string,
+        runId: string,
+    ) => Promise<string | undefined>;
+};
+/** Response bodies of the runs API, as plain types shared with the browser. */
+export type RunsListResponse = { readonly runs: ReadonlyArray<RunView> };
+export type RunResponse = { readonly run: RunView };
+export type RunDetailResponse = { readonly run: RunDetailView };

@@ -20,12 +20,31 @@ export const serverError = (
         { status, headers: { "Cache-Control": "no-store" } },
     );
 
+/** API responses are never cached; the live stream's socket is kept open for its lifetime. */
+const apiResponse = async (
+    request: Request,
+    url: URL,
+    input: {
+        readonly api?: (request: Request) => Promise<Response | undefined>;
+        readonly keepStreamOpen?: (request: Request) => void;
+    },
+): Promise<Response> => {
+    if (url.pathname === "/api/stream") input.keepStreamOpen?.(request);
+    const response =
+        (await input.api?.(request)) ??
+        serverError(404, "not_found", "Unknown API endpoint.");
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+};
+
 /** Request-to-response boundary shared by the socket adapter and offline tests. */
 export const makeServerHandler = (input: {
     readonly port: number;
     readonly token: string;
     readonly assets: BrowserAssets;
     readonly api?: (request: Request) => Promise<Response | undefined>;
+    /** Called for each authenticated stream request, so its socket can stay open. */
+    readonly keepStreamOpen?: (request: Request) => void;
 }): ((request: Request) => Promise<Response>) => {
     const route = async (request: Request): Promise<Response> => {
         if (!requestIsAllowed(request, input.port))
@@ -42,13 +61,8 @@ export const makeServerHandler = (input: {
             input.token,
         );
         if (authentication !== undefined) return authentication;
-        if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-            const response =
-                (await input.api?.(request)) ??
-                serverError(404, "not_found", "Unknown API endpoint.");
-            response.headers.set("Cache-Control", "no-store");
-            return response;
-        }
+        if (url.pathname === "/api" || url.pathname.startsWith("/api/"))
+            return apiResponse(request, url, input);
         if (request.method !== "GET")
             return serverError(
                 405,

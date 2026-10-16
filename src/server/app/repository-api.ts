@@ -28,6 +28,8 @@ export type RepositoryApiDependencies = ConfigEditorDependencies & {
     readonly repositories: GitHubRepositoryService;
     readonly issues: GitHubIssuesService;
     readonly relationships: GitHubIssueRelationshipService;
+    /** True while the repository has an active or interrupted run; untracking is refused then. */
+    readonly hasUnfinishedRun?: (repository: string) => Promise<boolean>;
 };
 
 const documentResponse = (text: string, hash: string, extra: unknown = {}) =>
@@ -223,6 +225,12 @@ const untrackRepository = async (
         )
     )
         return serverError(404, "not_found", "Repository is not tracked.");
+    if (await input.hasUnfinishedRun?.(slug))
+        return serverError(
+            409,
+            "run_unfinished",
+            "The repository has an active or interrupted run. End it before untracking.",
+        );
     const entry =
         discovery.tracked.find((entry) => entry.slug === slug) ??
         findTracked(discovery, slug, "repos");
