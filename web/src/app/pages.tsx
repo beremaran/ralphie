@@ -1,6 +1,8 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { useLiveRun, useOpenRun, useRunReplay } from "../live/hooks.ts";
+import { useRunReplay } from "../live/hooks.ts";
 import { RunOverview } from "../run/run-overview.tsx";
+
+export { RunTab } from "../run/run-tab.tsx";
 
 const Placeholder = ({ children }: { children: string }) => (
     <p className="text-muted-foreground">{children}</p>
@@ -17,18 +19,6 @@ export const HomePage = () => (
         </p>
     </section>
 );
-
-/** The repository's live or interrupted run, streamed; the start panel arrives in a later slice. */
-export const RunTab = () => {
-    const { owner = "", repo = "" } = useParams({ strict: false });
-    const open = useOpenRun(`${owner}/${repo}`);
-    const run = useLiveRun(open?.runId);
-    if (open === undefined)
-        return <Placeholder>No run is active for this repository.</Placeholder>;
-    if (run === undefined)
-        return <Placeholder>Connecting to the run...</Placeholder>;
-    return <RunOverview run={run} live={open} />;
-};
 
 export const HistoryTab = () => (
     <Placeholder>History arrives in a later slice.</Placeholder>

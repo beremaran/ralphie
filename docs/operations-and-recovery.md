@@ -15,6 +15,9 @@ its repository file. `DELETE /api/repositories/<owner>/<repo>` untracks that
 file and keeps run history. A case-colliding file can be removed by its exact
 spelling. `GET /api/repositories/<owner>/<repo>/queue` previews intake order
 and native blockers without starting sessions or mutating GitHub.
+`GET /api/repositories/<owner>/<repo>/limits` returns the resolved
+`{concurrency, maxIssuesInFlight}` a run of that repository schedules with now;
+the Run tab shows the smaller as the effective concurrency cap.
 
 `GET /api/config/<file>` returns `{text}` and a quoted SHA-256 `ETag`.
 `<file>` is the logical name `config` or `repos/<owner>/<repo>`, with no file

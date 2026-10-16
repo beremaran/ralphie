@@ -261,6 +261,7 @@ describe("a run in progress", () => {
         expect(run.issues[12]!.state).toBe("stalled");
         expect(runBanner(run)).toEqual({
             kind: "stalled",
+            fault: "transient",
             message:
                 "stall started for #12: transient fault, the session is frozen. Rate limited.",
         });

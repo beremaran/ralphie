@@ -223,6 +223,37 @@ test("queue preview uses intake order and reports open tracking blocker leaves w
         },
     ]);
 });
+test("limits report the repository's resolved concurrency and the global cap without GitHub calls", async () => {
+    const { call } = make(
+        {
+            config: "maxIssuesInFlight: 2\n",
+            "repos/Owner/Repo": "concurrency: 3\n",
+        },
+        {
+            issues: {
+                listOpen: async () => {
+                    throw new Error("limits must not read GitHub");
+                },
+                refresh: async () => {
+                    throw new Error("unused");
+                },
+            },
+        },
+    );
+    const response = await call("repositories/Owner/Repo/limits");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+        concurrency: 3,
+        maxIssuesInFlight: 2,
+    });
+});
+
+test("limits report invalid configuration as 422", async () => {
+    const { call } = make({ "repos/Owner/Repo": "concurrency: zero\n" });
+    const response = await call("repositories/Owner/Repo/limits");
+    expect(response.status).toBe(422);
+});
+
 test("logical repository names can end in validate without being confused with the validation route", async () => {
     const { call } = make({ "repos/Owner/validate": "merge: human\n" });
     const response = await call("config/repos/Owner/validate");
