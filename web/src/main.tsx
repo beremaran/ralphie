@@ -1,10 +1,15 @@
+import { QueryClient } from "@tanstack/react-query";
+import { createBrowserHistory } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
+import { App } from "./app/app.tsx";
+import { createAppRouter } from "./app/router.tsx";
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("Missing application root.");
-createRoot(root).render(
-    <main className="min-h-screen bg-background p-8 text-foreground">
-        <h1 className="text-2xl font-semibold">Ralphie</h1>
-        <p>Your repositories and runs will appear here.</p>
-    </main>,
-);
+
+const queryClient = new QueryClient();
+const router = createAppRouter({
+    history: createBrowserHistory(),
+    queryClient,
+});
+createRoot(root).render(<App router={router} queryClient={queryClient} />);
