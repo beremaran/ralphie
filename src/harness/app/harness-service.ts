@@ -194,6 +194,50 @@ const runOnAdapter = async (
     });
 };
 
+/** Retry only local session exhaustion, never arbitrary provider failures. */
+const recoverable = (failure: HarnessFailure): boolean =>
+    failure.kind === "timeout" ||
+    (["harness", "exit", "model"].includes(failure.kind) &&
+        /context[_ -]?(?:length|window|limit)|context.*(?:exceeded|too (?:large|long))|(?:text request|prompt|input).*(?:too (?:large|long)|exceeds?.*(?:limit|maximum))/i.test(
+            failure.message,
+        ));
+
+/** A fresh conversation keeps checkout progress without replaying a full history. */
+const runWithRecovery = async (
+    adapter: HarnessAdapter,
+    request: AnyRequest,
+    emit: (event: TurnEvent) => void,
+    maxCorrections: number,
+): Promise<HarnessOutcome<unknown>> => {
+    let current = request;
+    for (let recoveries = 0; ; recoveries += 1) {
+        const outcome = await runOnAdapter(
+            adapter,
+            current,
+            emit,
+            maxCorrections,
+        );
+        if (
+            outcome.ok ||
+            !recoverable(outcome.failure) ||
+            recoveries >= 2 ||
+            request.signal?.aborted
+        )
+            return outcome;
+        emit({
+            type: "assistant_text",
+            kind: "text",
+            done: true,
+            text: `Ralphie is recovering from session exhaustion (${recoveries + 1}/2): ${outcome.failure.message}`,
+        });
+        const { resumeSessionID: _resume, ...fresh } = request;
+        current = {
+            ...fresh,
+            prompt: `${request.prompt}\n\nA previous invocation ran out of time or model context. Inspect the current checkout and any existing changes before continuing the original task. Preserve useful work, verify what remains, and do not assume the previous invocation completed. Return the originally requested result.`,
+        };
+    }
+};
+
 /** Run a session between preparing the checkout and releasing it. */
 const runPrepared = async (
     preparation: SessionPreparation | undefined,
@@ -259,7 +303,7 @@ export const makeHarnessService = (deps: Dependencies): HarnessService => {
                       `No harness named "${request.harness}" is available.`,
                   )
                 : await runPrepared(deps.preparation, request, () =>
-                      runOnAdapter(adapter, request, emit, maxCorrections),
+                      runWithRecovery(adapter, request, emit, maxCorrections),
                   );
         const settled: HarnessOutcome<unknown> = outcome.ok
             ? outcome

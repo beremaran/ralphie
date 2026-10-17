@@ -642,3 +642,16 @@ The authenticated local API exposes `GET /api/reports`, `POST /api/reports/previ
 and optional `model` for a fix). Action submissions return 202 and are idempotent
 for an already-submitted report. Only a server-generated, persisted preview can
 be submitted; the action body cannot replace its diagnostics.
+
+### Session exhaustion recovery
+
+When a harness invocation times out or reports that its model context is too
+large, Ralphie starts a fresh conversation with the original task in the same
+checkout. The recovery prompt asks it to inspect and preserve existing work.
+It does not replay the exhausted conversation. This applies to all roles,
+including reviews and hand-off verification, and allows at most two recovery
+invocations per session request. Structured results still have to validate.
+Recovery notices appear in the session transcript. Each invocation retains the
+configured timeout and spend cap; these are not aggregate session limits.
+Cancellation and unrelated provider or configuration failures do not trigger
+this recovery. After recovery is exhausted, normal failure handling applies.
