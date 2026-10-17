@@ -286,6 +286,10 @@ recorded in [ADR-0007](adr/0007-environmental-faults-stall-the-run.md).
   text content only" is a `model` fault too. The error is shown in the stall;
   select a model that supports the needed content and resume. Ralphie does not
   automatically choose a replacement model.
+- Provider `unsupported_request` errors (for example, an endpoint rejecting
+  `prompt_cache_key`) are `model` compatibility faults. They preserve the frozen
+  session and checkout, waiting for a settings change or Resume rather than
+  repeatedly sending an incompatible request or handing the issue off.
 - A `model` fault also clears when the settings change: once the issue's
   settings name another harness, model or effort for that role, the frozen
   step restarts on it without an attempt.
