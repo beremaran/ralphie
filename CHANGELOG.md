@@ -5,11 +5,15 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-10-17
+
 ### Fixed
+
+- Use an unlinked automation email for diagnostic repair commits instead of
+  attributing them to the unrelated GitHub account `Ralphie`.
 
 - Recover timed-out and oversized-context sessions with up to two fresh
   conversations in the existing checkout, including read-only verification roles.
-
 - Preserve issue progress when a provider rejects an unsupported request, such
   as `prompt_cache_key`: stall for a settings change or Resume instead of
   restoring the checkout and handing the issue off.

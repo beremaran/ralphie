@@ -101,7 +101,7 @@ export const makeReportWorkspace = (
             await run(
                 directory,
                 "git",
-                ["config", "user.email", "ralphie@users.noreply.github.com"],
+                ["config", "user.email", "ralphie@ralphie.invalid"],
                 signal,
             );
             return { directory, branch };
