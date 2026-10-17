@@ -106,7 +106,7 @@ test("the rail's run-status dots and stalled badges are live", async () => {
 
 test("the Run tab streams the open run's records into its issue tree", async () => {
     const { view, latest } = renderLive("/repos/acme/one");
-    await view.findByText("No run is active for this repository.");
+    await view.findByText("The queue Ralphie would drain:", { exact: false });
     latest().emit("server", { type: "run", run: runView() });
     expect(latest().url).toBe("/api/stream?run=run-1");
     const lines = await fixtureLines();

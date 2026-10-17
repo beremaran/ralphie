@@ -12,14 +12,16 @@ const blockedBy = (issue: QueuePreviewIssue): string =>
         ? (issue.reason ?? "blocked")
         : `blocked by ${issue.blockers.map(({ number }) => `#${number}`).join(", ")}`;
 
+/** The prototype's queue row: a muted #n column, the title, a muted label. */
 const QueueRow = ({ issue }: { issue: QueuePreviewIssue }) => (
-    <li className="flex items-start gap-3 border-b px-3 py-2 last:border-0">
+    <li className="flex gap-2 text-sm">
+        <span className="w-10 shrink-0 text-muted-foreground">
+            {`#${issue.number}`}
+        </span>
         <a className="min-w-0 flex-1 hover:underline" href={issue.url}>
-            {`#${issue.number} ${issue.title}`}
+            {issue.title}
         </a>
-        <span
-            className={`shrink-0 rounded px-1.5 text-xs ${issue.status === "eligible" ? "bg-emerald-500/15 text-emerald-300" : "bg-muted text-muted-foreground"}`}
-        >
+        <span className="shrink-0 text-xs text-muted-foreground">
             {issue.status === "eligible" ? "eligible" : blockedBy(issue)}
         </span>
     </li>
@@ -42,20 +44,14 @@ const QueuePreview = ({ repository }: { repository: string }) => {
             </p>
         );
     return (
-        <div className="overflow-hidden rounded-md border">
-            <div className="flex justify-between border-b bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-                <span>Queue preview</span>
-                <span>{`${queue.data.length} issues · ${queue.data.filter((issue) => issue.status === "eligible").length} eligible`}</span>
-            </div>
-            <ol
-                aria-label="Queue preview"
-                className="max-h-[55dvh] overflow-y-auto"
-            >
-                {queue.data.map((issue) => (
-                    <QueueRow key={issue.number} issue={issue} />
-                ))}
-            </ol>
-        </div>
+        <ol
+            aria-label="Queue preview"
+            className="max-h-[55dvh] space-y-1 overflow-y-auto"
+        >
+            {queue.data.map((issue) => (
+                <QueueRow key={issue.number} issue={issue} />
+            ))}
+        </ol>
     );
 };
 
@@ -76,27 +72,25 @@ export const StartPanel = ({ repository }: { readonly repository: string }) => {
     return (
         <section
             aria-label="Start a run"
-            className="m-6 flex max-w-3xl flex-col gap-4 rounded-lg border bg-card p-5"
+            className="m-6 flex max-w-xl flex-col gap-3 rounded border p-4"
         >
-            <div>
-                <h2 className="font-semibold">
-                    No run is active for this repository.
-                </h2>
-            </div>
+            <p className="text-sm">
+                No active run for <b>{repository}</b>. The queue Ralphie would
+                drain:
+            </p>
             {start.isError && (
                 <p role="alert" className="text-destructive">
                     {start.error.message}
                 </p>
             )}
             <QueuePreview repository={repository} />
-            <div>
-                <Button
-                    disabled={start.isPending}
-                    onClick={() => start.mutate()}
-                >
-                    {start.isPending ? "Starting…" : "Start"}
-                </Button>
-            </div>
+            <Button
+                className="self-start"
+                disabled={start.isPending}
+                onClick={() => start.mutate()}
+            >
+                {start.isPending ? "Starting…" : "Start"}
+            </Button>
         </section>
     );
 };

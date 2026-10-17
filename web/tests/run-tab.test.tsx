@@ -147,8 +147,8 @@ test("with no active run, the start panel previews the queue and Start starts on
     );
     const rows = queue.getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-        "#8 Ship iteligible",
-        "#7 Then thisblocked by #9",
+        "#8Ship iteligible",
+        "#7Then thisblocked by #9",
     ]);
     expect(panel.queryByRole("checkbox")).toBeNull();
     fireEvent.click(panel.getByRole("button", { name: "Start" }));
