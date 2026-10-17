@@ -192,3 +192,43 @@ test("an unsupported-modality error preserves the session as a visible model fau
     expect(isHaltingFailure(outcome.failure)).toBe(true);
     expect(events).toContainEqual({ type: "error", message });
 });
+
+test("a provider stream cut short is a transient fault that stalls and retries", async () => {
+    const message = "OpenAI Chat stream ended without finish_reason";
+    const { runner } = makeScriptedRunner([
+        {
+            stdout: JSON.stringify({
+                type: "error",
+                sessionID: "ses-stream-cut",
+                error: { type: "provider.error", message },
+            }),
+            exitCode: 1,
+        },
+    ]);
+    const events: SessionEvent[] = [];
+    const service = makeHarnessService({
+        adapters: { opencode: makeOpenCodeAdapter({ runner }) },
+        listener: (event) => events.push(event),
+        ids: { next: () => "session-1" },
+    });
+    const outcome = await service.run({
+        role: "fixer",
+        issue: 1338,
+        harness: "opencode",
+        prompt: "Continue the fix",
+        directory: "/work/repo",
+        access: "yolo",
+        timeoutMs: 1000,
+    });
+    expect(outcome).toEqual({
+        ok: false,
+        failure: {
+            kind: "transient",
+            message,
+            harnessSessionID: "ses-stream-cut",
+        },
+    });
+    if (outcome.ok) throw new Error("Expected a transient fault");
+    expect(isHaltingFailure(outcome.failure)).toBe(true);
+    expect(events).toContainEqual({ type: "error", message });
+});
