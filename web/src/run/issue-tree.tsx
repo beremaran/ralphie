@@ -176,7 +176,9 @@ export const IssueTree = ({
             }}
         >
             {nodes.length === 0 ? (
-                <p className="text-muted-foreground">No issues yet.</p>
+                <p className="text-muted-foreground">
+                    {run.activity ?? "No issues yet."}
+                </p>
             ) : (
                 <ul
                     role="tree"

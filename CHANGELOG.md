@@ -5,6 +5,12 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Show the run's current step, such as "Preparing `owner/repo` on `main`...",
+  in the issue tree pane while the queue is still being read, instead of an
+  empty tree with no feedback.
+
 ## [1.1.3] - 2026-10-17
 
 ### Fixed
