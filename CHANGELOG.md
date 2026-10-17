@@ -3,7 +3,7 @@
 All notable changes to Ralphie are documented here. The project follows
 [Semantic Versioning](https://semver.org/) and the Keep a Changelog structure.
 
-## [Unreleased]
+## [1.1.4] - 2026-10-18
 
 ### Fixed
 
