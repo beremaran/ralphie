@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
+import { makeHarnessService } from "../src/harness/app/harness-service.ts";
+import { makeScriptedAdapter } from "./harness/scripted-adapter.ts";
 import type { Clock } from "../src/run/ports.ts";
 import { makeRunControl } from "../src/run/app/run-control.ts";
 import type { ProgressUpdate } from "../src/progress/ports.ts";
@@ -122,6 +124,71 @@ describe("recoveryDelay", () => {
 });
 
 describe("the stall guard", () => {
+    test("an unsupported endpoint request freezes review and resumes its existing session", async () => {
+        const message =
+            "Upstream request failed: [unsupported_request] The prompt_cache_key request field is not enabled for this endpoint.";
+        const { adapter, requests } = makeScriptedAdapter({
+            nativeSchema: false,
+            turns: [
+                {
+                    outcome: {
+                        ok: false,
+                        failure: {
+                            kind: "harness",
+                            message,
+                            harnessSessionID: "review-1",
+                        },
+                    },
+                },
+                {
+                    outcome: {
+                        ok: true,
+                        text: "approved",
+                        harnessSessionID: "review-1",
+                    },
+                },
+            ],
+        });
+        const service = makeHarnessService({
+            adapters: { scripted: adapter },
+            listener: () => {},
+            ids: { next: () => "s1" },
+        });
+        const control = makeRunControl();
+        const events: ProgressUpdate[] = [];
+        const { clock, sleeps } = recordingClock(noon);
+        const tracker = makeStallTracker({
+            clock,
+            control,
+            progress: makeTestProgressRecorder(events),
+        });
+        let finished = false;
+        const pending = tracker
+            .guard(service)
+            .run({
+                ...request,
+                harness: "scripted",
+                role: "standards-reviewer",
+                access: "read-only",
+            })
+            .then((outcome) => {
+                finished = true;
+                return outcome;
+            });
+        await settleTurns();
+        expect(tracker.isStalled()).toBe(true);
+        expect(finished).toBe(false);
+        expect(sleeps).toEqual([]);
+        expect(events[0]?.details).toMatchObject({ fault: "model" });
+        control.resume();
+        expect((await pending).ok).toBe(true);
+        expect(requests[1]).toMatchObject({
+            resumeSessionID: "review-1",
+            prompt: CONTINUE_PROMPT,
+        });
+        expect(tracker.isStalled()).toBe(false);
+    });
+
     test("passes a failure that is not environmental straight through", async () => {
         const events: ProgressUpdate[] = [];
         const control = makeRunControl();

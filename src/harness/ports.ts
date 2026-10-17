@@ -192,7 +192,7 @@ export type HarnessFailureKind =
     | "aborted"
     /** The harness exited unsuccessfully without reporting a cause. */
     | "exit"
-    /** The model is unknown or unavailable to the user. */
+    /** The model is unknown, unavailable or incompatible with the endpoint request. */
     | "model"
     /** The spend cap was reached. */
     | "budget"
