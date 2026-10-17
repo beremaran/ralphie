@@ -352,3 +352,77 @@ describe("fallback structured results", () => {
         ).toHaveLength(1);
     });
 });
+describe("recoverable session failures", () => {
+    for (const failure of [
+        { kind: "timeout" as const, message: "Command timed out after 900s" },
+        {
+            kind: "harness" as const,
+            message:
+                "Upstream request failed: [unsupported_request] This text request is too large for the model's configured input limit.",
+        },
+    ]) {
+        test(`recovers ${failure.kind} with a fresh context and validates the result`, async () => {
+            const { service, requests } = makeService({
+                nativeSchema: false,
+                turns: [
+                    {
+                        outcome: {
+                            ok: false,
+                            failure: { ...failure, harnessSessionID: "full" },
+                        },
+                    },
+                    reply(
+                        fenced({ status: "done", summary: "Recovered" }),
+                        "fresh",
+                    ),
+                ],
+            });
+            const outcome = await service.run({
+                ...request,
+                role: "hand-off-verifier",
+                access: "read-only",
+                resumeSessionID: "old",
+                resultSchema,
+            });
+            expect(outcome.ok).toBe(true);
+            expect(requests).toHaveLength(2);
+            expect(requests[1]?.resumeSessionID).toBeUndefined();
+            expect(requests[1]?.prompt).toContain(request.prompt);
+            expect(requests[1]?.prompt).toContain(
+                "Inspect the current checkout",
+            );
+            expect(requests[1]?.prompt).toContain("```json");
+        });
+    }
+    test("bounds recovery and respects cancellation", async () => {
+        const failure = { kind: "timeout" as const, message: "timed out" };
+        const { service, requests } = makeService({
+            nativeSchema: true,
+            turns: [{ outcome: { ok: false, failure } }],
+        });
+        expect((await service.run(request)).ok).toBe(false);
+        expect(requests).toHaveLength(3);
+        const controller = new AbortController();
+        controller.abort();
+        await service.run({ ...request, signal: controller.signal });
+        expect(requests).toHaveLength(4);
+    });
+});
+
+test("does not retry unrelated unsupported requests or caller stops", async () => {
+    for (const failure of [
+        {
+            kind: "harness" as const,
+            message: "[unsupported_request] unsupported prompt_cache_key",
+        },
+        { kind: "aborted" as const, message: "aborted" },
+        { kind: "budget" as const, message: "budget exceeded" },
+    ]) {
+        const { service, requests } = makeService({
+            nativeSchema: true,
+            turns: [{ outcome: { ok: false, failure } }],
+        });
+        expect((await service.run(request)).ok).toBe(false);
+        expect(requests).toHaveLength(1);
+    }
+});

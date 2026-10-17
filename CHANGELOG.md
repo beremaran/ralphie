@@ -7,6 +7,9 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Fixed
 
+- Recover timed-out and oversized-context sessions with up to two fresh
+  conversations in the existing checkout, including read-only verification roles.
+
 - Preserve issue progress when a provider rejects an unsupported request, such
   as `prompt_cache_key`: stall for a settings change or Resume instead of
   restoring the checkout and handing the issue off.
