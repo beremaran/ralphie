@@ -5,6 +5,12 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Preserve issue progress when a provider rejects an unsupported request, such
+  as `prompt_cache_key`: stall for a settings change or Resume instead of
+  restoring the checkout and handing the issue off.
+
 ## [1.1.1] - 2026-10-17
 
 ### Fixed
