@@ -81,7 +81,7 @@ test("the rail's run-status dots and stalled badges are live", async () => {
         await view.findByRole("navigation", { name: "Repositories" }),
     );
     const one = await nav.findByRole("link", { name: /acme\/one/ });
-    expect(within(one).queryByRole("img", { name: /^Run/ })).toBeNull();
+    expect(within(one).getByRole("img", { name: "Run idle" })).toBeTruthy();
     sources[0]!.emit("server", { type: "run", run: runView() });
     expect(within(one).getByRole("img", { name: "Run running" })).toBeTruthy();
     sources[0]!.emit("server", {
@@ -100,13 +100,13 @@ test("the rail's run-status dots and stalled badges are live", async () => {
         type: "run",
         run: runView({ status: "complete", live: false, phase: "ended" }),
     });
-    expect(within(one).queryByRole("img", { name: /^Run/ })).toBeNull();
+    expect(within(one).getByRole("img", { name: "Run idle" })).toBeTruthy();
     expect(within(one).queryByText("stalled")).toBeNull();
 });
 
 test("the Run tab streams the open run's records into its issue tree", async () => {
     const { view, latest } = renderLive("/repos/acme/one");
-    await view.findByText("No run is active for this repository.");
+    await view.findByText("The queue Ralphie would drain:", { exact: false });
     latest().emit("server", { type: "run", run: runView() });
     expect(latest().url).toBe("/api/stream?run=run-1");
     const lines = await fixtureLines();
@@ -121,8 +121,12 @@ test("the Run tab streams the open run's records into its issue tree", async () 
         "stall started for #12",
     );
     const tree = within(within(run).getByRole("tree", { name: "Issues" }));
-    expect(tree.getByText(/#10 Add the widget API/)).toBeTruthy();
-    expect(tree.getByText(/#12 Unclear request/)).toBeTruthy();
+    expect(
+        tree.getByRole("treeitem", { name: /#10 Add the widget API/ }),
+    ).toBeTruthy();
+    expect(
+        tree.getByRole("treeitem", { name: /#12 Unclear request/ }),
+    ).toBeTruthy();
     expect(within(run).getByRole("region", { name: /Issue #/ })).toBeTruthy();
 });
 
@@ -141,7 +145,9 @@ test("a past run replays from its paged events", async () => {
             : undefined,
     );
     const run = await view.findByRole("region", { name: "Run" });
-    const blocked = await within(run).findByText(/#11 Document the widget API/);
+    const blocked = await within(run).findByRole("treeitem", {
+        name: /#11 Document the widget API/,
+    });
     expect(blocked.closest("li")?.textContent).toContain("also blocked by #12");
     expect(within(run).queryByRole("status")).toBeNull();
 });

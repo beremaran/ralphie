@@ -4,10 +4,12 @@ import type { RunView } from "../../../src/server/ports.ts";
 import { CONTROL_CLASS } from "../components/ui/control.ts";
 import { type RunBanner, runBanner } from "../projection/banner.ts";
 import { blockerTree } from "../projection/blockers.ts";
+import { classifyRun } from "../projection/phase.ts";
 import type { RunProjection } from "../projection/run.ts";
 import {
     enabledControls,
     issueCounts,
+    runDotClass,
     runStatusLabel,
 } from "../projection/run-status.ts";
 import { IssueTree } from "./issue-tree.tsx";
@@ -104,13 +106,32 @@ export const RunSummary = ({
     const counts = issueCounts(run)
         .map(({ count, label }) => `${count} ${label}`)
         .join(" · ");
+    const classification = classifyRun(live);
+    const stalled = Object.keys(run.stalls).length > 0;
+    const identity = [
+        ...(run.runId === undefined ? [] : [`run ${run.runId}`]),
+        ...(run.startedAt === undefined
+            ? []
+            : [`started ${new Date(run.startedAt).toLocaleString()}`]),
+        ...(run.endedAt === undefined
+            ? []
+            : [`ended ${new Date(run.endedAt).toLocaleString()}`]),
+    ].join(" · ");
     return (
         <div
             role="group"
             aria-label="Run summary"
             className="flex flex-wrap items-baseline gap-x-4 gap-y-1"
         >
-            <span className="font-semibold">{runStatusLabel(run, live)}</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs">
+                <span
+                    className={`size-2 rounded-full ${runDotClass(classification, stalled)} ${classification === "running" && !stalled ? "animate-pulse" : ""}`}
+                />
+                {runStatusLabel(run, live)}
+            </span>
+            {identity !== "" && (
+                <span className="text-muted-foreground">{identity}</span>
+            )}
             {counts !== "" && <span>{counts}</span>}
             {cap !== undefined && (
                 <span

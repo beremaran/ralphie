@@ -7,6 +7,18 @@ All notable changes to Ralphie are documented here. The project follows
 
 ### Fixed
 
+- Align the web UI's repository rail with the information-architecture
+  prototype: the status dot sits before the name on every row (idle zinc when
+  the repository has no run), the stalled note is red text, and `Global
+  settings` carries its gear glyph.
+- Align the issue tree with the prototype: muted `#n` columns, `└` guides
+  between blocker levels, and state badges with the hand-off label and reason.
+- Show the run header's status pill with its dot and the
+  `run <id> · started …` identity line, and the transcript's working line as
+  `<role> is working… (blocks arrive whole)`.
+- Match the start panel to the prototype: its intro sentence ("No active run
+  for `owner/repo`. The queue Ralphie would drain:"), muted queue layout and
+  content-sized Start button.
 - Show the run's current step, such as "Preparing `owner/repo` on `main`...",
   in the issue tree pane while the queue is still being read, instead of an
   empty tree with no feedback.

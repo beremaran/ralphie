@@ -1,5 +1,5 @@
 import type { RunView } from "../../../src/server/ports.ts";
-import { classifyRun } from "./phase.ts";
+import { classifyRun, type RunClassification } from "./phase.ts";
 import type { IssueState, RunProjection } from "./run.ts";
 
 /**
@@ -64,6 +64,26 @@ export const runStatusLabel = (
     }
 };
 
+/**
+ * The status dot's color, from the information-architecture prototype: red
+ * while stalled, zinc for whatever is settled or unknown — gray, never hand-off.
+ */
+const DOT_CLASS: Partial<Record<RunClassification, string>> = {
+    running: "bg-emerald-500",
+    paused: "bg-amber-400",
+    stopping: "bg-sky-400",
+    interrupted: "bg-orange-500",
+};
+
+export const runDotClass = (
+    classification: RunClassification | undefined,
+    stalled = false,
+): string => {
+    if (stalled) return "bg-red-500";
+    if (classification === undefined) return "bg-zinc-700";
+    return DOT_CLASS[classification] ?? "bg-zinc-700";
+};
+
 const STATE_LABELS: ReadonlyArray<readonly [IssueState, string]> = [
     ["queued", "queued"],
     ["blocked", "blocked"],
@@ -81,6 +101,18 @@ const STATE_LABELS: ReadonlyArray<readonly [IssueState, string]> = [
 /** The label a state badge and the header counts use. */
 export const issueStateLabel = (state: IssueState): string =>
     STATE_LABELS.find(([candidate]) => candidate === state)?.[1] ?? state;
+
+/** The state's text color, as the transcript header shows it, from the
+ * prototype's `issueColor` palette. */
+export const STATE_TEXT_CLASS: Partial<Record<IssueState, string>> = {
+    running: "text-emerald-300",
+    stalled: "text-destructive",
+    "hand-off": "text-amber-300",
+    failed: "text-destructive",
+    interrupted: "text-destructive",
+    "awaiting-merge": "text-fuchsia-300",
+    completed: "text-zinc-500 line-through",
+};
 
 export type IssueCount = {
     readonly state: IssueState;

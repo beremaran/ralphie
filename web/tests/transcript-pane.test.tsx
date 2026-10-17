@@ -258,7 +258,9 @@ describe("the issue route", () => {
         const view = render(
             <App router={router} queryClient={queryClient} live={live} />,
         );
-        await view.findByText("No run is active for this repository.");
+        await view.findByText("The queue Ralphie would drain:", {
+            exact: false,
+        });
         const latest = () => sources[sources.length - 1]!;
         latest().emit("server", {
             type: "run",
