@@ -1,5 +1,6 @@
 import { createContext, useContext, useRef } from "react";
 import { Badge } from "../components/ui/badge.tsx";
+import { WorkingDot } from "../components/working-dot.tsx";
 import type { BlockerNode } from "../projection/blockers.ts";
 import type { IssueView, RunProjection } from "../projection/run.ts";
 import { issueStateLabel } from "../projection/run-status.ts";
@@ -77,47 +78,49 @@ const BlockerChip = ({ issue }: { issue: number }) => {
     );
 };
 
-const RowLabel = ({ issue }: { issue: IssueView }) => (
+const RowLabel = ({ issue, depth }: { issue: IssueView; depth: number }) => (
     <>
-        <span className="truncate">{`#${issue.number} ${issue.title}`}</span>
-        {issue.working && (
-            <span
-                role="img"
-                aria-label="Working"
-                title="Working"
-                className="size-2 shrink-0 animate-pulse rounded-full bg-green-500"
-            />
+        {depth > 0 && (
+            <span aria-hidden className="shrink-0 text-muted-foreground">
+                └
+            </span>
         )}
+        <span className="shrink-0 text-muted-foreground">
+            {`#${issue.number}`}
+        </span>
+        <span className="min-w-0 flex-1 truncate">{issue.title}</span>
+        {issue.working && <WorkingDot ping />}
         <StateBadge issue={issue} />
     </>
 );
 
 /** The row's `#n`, title, dot and badge; a button only when selection is wired. */
-const RowTarget = ({ issue }: { issue: IssueView }) => {
+const RowTarget = ({ issue, depth }: { issue: IssueView; depth: number }) => {
     const { onSelectIssue, rows } = useTree();
-    const className = "flex min-w-0 items-center gap-2 text-left";
+    const className = "flex min-w-0 flex-1 items-center gap-2 text-left";
     if (onSelectIssue === undefined)
         return (
             <span className={className}>
-                <RowLabel issue={issue} />
+                <RowLabel issue={issue} depth={depth} />
             </span>
         );
     return (
         <button
             type="button"
             className={className}
+            aria-label={`#${issue.number} ${issue.title}`}
             ref={(element) => {
                 if (element === null) rows.delete(issue.number);
                 else rows.set(issue.number, element);
             }}
             onClick={() => onSelectIssue(issue.number)}
         >
-            <RowLabel issue={issue} />
+            <RowLabel issue={issue} depth={depth} />
         </button>
     );
 };
 
-const IssueRow = ({ node }: { node: BlockerNode }) => {
+const IssueRow = ({ node, depth }: { node: BlockerNode; depth: number }) => {
     const { run, selectedIssue } = useTree();
     const issue = run.issues[node.issue];
     if (issue === undefined) return null;
@@ -132,20 +135,28 @@ const IssueRow = ({ node }: { node: BlockerNode }) => {
             <div
                 className={`flex flex-wrap items-center gap-2 rounded px-2 py-1 ${selected ? "bg-accent" : ""}`}
             >
-                <RowTarget issue={issue} />
+                <RowTarget issue={issue} depth={depth} />
                 {node.alsoBlockedBy.map((blocker) => (
                     <BlockerChip key={blocker} issue={blocker} />
                 ))}
             </div>
-            {node.children.length > 0 && <Branch nodes={node.children} />}
+            {node.children.length > 0 && (
+                <Branch nodes={node.children} depth={depth + 1} />
+            )}
         </li>
     );
 };
 
-const Branch = ({ nodes }: { nodes: ReadonlyArray<BlockerNode> }) => (
+const Branch = ({
+    nodes,
+    depth,
+}: {
+    nodes: ReadonlyArray<BlockerNode>;
+    depth: number;
+}) => (
     <ul role="group" className="flex flex-col gap-1 pl-5">
         {nodes.map((node) => (
-            <IssueRow key={node.issue} node={node} />
+            <IssueRow key={node.issue} node={node} depth={depth} />
         ))}
     </ul>
 );
@@ -186,7 +197,7 @@ export const IssueTree = ({
                     className="flex flex-col gap-1"
                 >
                     {nodes.map((node) => (
-                        <IssueRow key={node.issue} node={node} />
+                        <IssueRow key={node.issue} node={node} depth={0} />
                     ))}
                 </ul>
             )}

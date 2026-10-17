@@ -189,8 +189,9 @@ test("a finished run opens read-only on the Run screen, replayed from its events
     );
     const run = await view.findByRole("region", { name: "Run" });
     expect(
-        within(within(run).getByRole("tree", { name: "Issues" })).getByText(
-            /#7 Seven/,
+        within(within(run).getByRole("tree", { name: "Issues" })).getByRole(
+            "treeitem",
+            { name: /#7 Seven/ },
         ),
     ).toBeTruthy();
     expect(within(run).getByRole("region", { name: "Issue #7" })).toBeTruthy();

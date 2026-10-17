@@ -147,8 +147,8 @@ test("with no active run, the start panel previews the queue and Start starts on
     );
     const rows = queue.getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-        "#8 Ship iteligible",
-        "#7 Then thisblocked by #9",
+        "#8Ship iteligible",
+        "#7Then thisblocked by #9",
     ]);
     expect(panel.queryByRole("checkbox")).toBeNull();
     fireEvent.click(panel.getByRole("button", { name: "Start" }));
@@ -174,7 +174,17 @@ test("with no active run, the start panel previews the queue and Start starts on
 test("a refused start is shown on the panel", async () => {
     const { view } = renderRunTab("/repos/acme/one", (request, url) => {
         if (url.pathname === "/api/repositories/acme/one/queue")
-            return Response.json({ issues: [] });
+            return Response.json({
+                issues: [
+                    {
+                        number: 8,
+                        title: "Ship it",
+                        url: "https://github.com/acme/one/issues/8",
+                        status: "eligible",
+                        blockers: [],
+                    },
+                ],
+            });
         if (url.pathname.endsWith("/runs") && request.method === "POST")
             return Response.json(
                 {
@@ -188,11 +198,30 @@ test("a refused start is shown on the panel", async () => {
         return undefined;
     });
     const start = await view.findByRole("button", { name: "Start" });
-    await view.findByText("No open issue matches the intake filters.");
+    await view.findByRole("list", { name: "Queue preview" });
     fireEvent.click(start);
     expect((await view.findByRole("alert")).textContent).toBe(
         "roles.implementer is invalid.",
     );
+});
+
+test("Start is disabled while the queue is empty", async () => {
+    const { view, sent } = renderRunTab("/repos/acme/one", (_request, url) => {
+        if (url.pathname === "/api/repositories/acme/one/queue")
+            return Response.json({ issues: [] });
+        return undefined;
+    });
+    await view.findByText("No open issue matches the intake filters.");
+    const start = view.getByRole("button", { name: "Start" });
+    expect((start as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(start);
+    expect(
+        sent.filter(
+            (request) =>
+                request.method === "POST" &&
+                request.path === "/api/repositories/acme/one/runs",
+        ),
+    ).toEqual([]);
 });
 
 test("the live run header shows the effective cap and its controls drive the run", async () => {

@@ -51,7 +51,7 @@ test("the rail ends with Add repository under the list and Global settings at th
     const nav = await rail(view);
     const last = await nav.findByRole("link", { name: /acme\/two/ });
     const add = nav.getByRole("link", { name: "+ Add repository" });
-    const global = nav.getByRole("link", { name: "Global settings" });
+    const global = nav.getByRole("link", { name: /Global settings$/ });
     expect(
         last.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

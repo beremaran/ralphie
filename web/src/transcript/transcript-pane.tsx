@@ -33,7 +33,9 @@ import type {
     RunProjection,
     SessionView,
 } from "../projection/run.ts";
+import { issueStateLabel, STATE_TEXT_CLASS } from "../projection/run-status.ts";
 import type { TranscriptBlock } from "../projection/transcript.ts";
+import { WorkingDot } from "../components/working-dot.tsx";
 import {
     defaultSessionId,
     handOffCommentUrl,
@@ -44,12 +46,12 @@ import {
     usageLabel,
 } from "./model.ts";
 
-const WorkingDot = () => (
-    <span
-        role="img"
-        aria-label="Working"
-        className="inline-block size-2 shrink-0 animate-pulse rounded-full bg-green-500"
-    />
+/** The prototype's working notice, shown while the selected session has the issue. */
+const WorkingNotice = ({ role }: { role: string }) => (
+    <div className="flex items-center gap-2 text-emerald-400 text-xs">
+        <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
+        {`${role} is working… (blocks arrive whole)`}
+    </div>
 );
 
 const SessionChip = ({
@@ -174,6 +176,13 @@ const IssueHeader = ({
         <header className="flex flex-col gap-2">
             <h2 className="font-semibold text-lg">{`#${issue.number} ${issue.title}`}</h2>
             <div className="flex flex-wrap items-center gap-3 text-sm">
+                <span
+                    className={
+                        STATE_TEXT_CLASS[issue.state] ?? "text-muted-foreground"
+                    }
+                >
+                    {issueStateLabel(issue.state)}
+                </span>
                 {progress !== undefined && <span>{progress}</span>}
                 {issue.pullRequest !== undefined && (
                     <a
@@ -277,14 +286,21 @@ const Transcript = ({ session }: { session: SessionView | undefined }) => (
                     description="A session's transcript appears here once it starts."
                 />
             ) : session.blocks.length === 0 ? (
-                <ConversationEmptyState
-                    title="Nothing recorded yet"
-                    description="Blocks appear whole as the session finishes them."
-                />
+                session.working ? (
+                    <WorkingNotice role={session.role} />
+                ) : (
+                    <ConversationEmptyState
+                        title="Nothing recorded yet"
+                        description="Blocks appear whole as the session finishes them."
+                    />
+                )
             ) : (
-                session.blocks.map((block) => (
-                    <Block key={block.id} block={block} />
-                ))
+                <>
+                    {session.blocks.map((block) => (
+                        <Block key={block.id} block={block} />
+                    ))}
+                    {session.working && <WorkingNotice role={session.role} />}
+                </>
             )}
         </ConversationContent>
         <ConversationScrollButton aria-label="Scroll to the latest block" />

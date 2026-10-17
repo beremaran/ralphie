@@ -2,61 +2,56 @@ import { Link } from "@tanstack/react-router";
 import type { TrackedRepository } from "../api/repositories.ts";
 import { repositoryParams } from "../api/repositories.ts";
 import { useRepositoryStatus } from "../live/hooks.ts";
+import { runDotClass } from "../projection/run-status.ts";
 
-const DOT_CLASS = {
-    running: "bg-green-500",
-    paused: "bg-yellow-500",
-    stopping: "bg-orange-500",
-    interrupted: "bg-destructive",
-} as const;
-
-/** The repository's live run status: a dot named by the run's state and a `stalled` badge. */
-const RunStatus = ({ repository }: { repository: string }) => {
-    const status = useRepositoryStatus(repository);
-    if (status === undefined) return null;
+/**
+ * The repository's live run status in the rail, from the prototype: a dot for
+ * every row — idle zinc when there is no run, red while stalled — beside the
+ * name; and a `stalled` note at the row's end.
+ */
+const RepositoryItem = ({ entry }: { entry: TrackedRepository }) => {
+    const status = useRepositoryStatus(entry.repository);
     return (
-        <span className="flex shrink-0 items-center gap-1.5">
-            {status.stalled && (
-                <span className="rounded bg-destructive px-1 text-xs text-white">
-                    stalled
-                </span>
-            )}
-            <span
-                role="img"
-                aria-label={`Run ${status.dot}`}
-                title={`Run ${status.dot}`}
-                className={`size-2 rounded-full ${DOT_CLASS[status.dot]}`}
-            />
-        </span>
-    );
-};
-
-const RepositoryItem = ({ entry }: { entry: TrackedRepository }) => (
-    <li>
-        <Link
-            className="flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-accent"
-            to="/repos/$owner/$repo"
-            params={repositoryParams(entry.repository)}
-            activeProps={{
-                "aria-current": "page",
-                className: "bg-accent font-medium",
-            }}
-        >
-            <span className="truncate">{entry.repository}</span>
-            <RunStatus repository={entry.repository} />
-            {entry.diagnostics.length > 0 && (
+        <li>
+            <Link
+                className="flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-accent"
+                to="/repos/$owner/$repo"
+                params={repositoryParams(entry.repository)}
+                activeProps={{
+                    "aria-current": "page",
+                    className: "bg-accent font-medium",
+                }}
+            >
                 <span
                     role="img"
-                    aria-label="Invalid configuration"
-                    title="This repository's configuration file is invalid."
-                    className="text-destructive"
-                >
-                    !
+                    aria-label={
+                        status === undefined ? "Run idle" : `Run ${status.dot}`
+                    }
+                    title={
+                        status === undefined ? "Run idle" : `Run ${status.dot}`
+                    }
+                    className={`size-2 shrink-0 rounded-full ${runDotClass(status?.dot, status?.stalled)} ${status?.dot === "running" ? "animate-pulse" : ""}`}
+                />
+                <span className="min-w-0 flex-1 truncate">
+                    {entry.repository}
                 </span>
-            )}
-        </Link>
-    </li>
-);
+                {status?.stalled === true && (
+                    <span className="text-[10px] text-red-400">stalled</span>
+                )}
+                {entry.diagnostics.length > 0 && (
+                    <span
+                        role="img"
+                        aria-label="Invalid configuration"
+                        title="This repository's configuration file is invalid."
+                        className="text-destructive"
+                    >
+                        !
+                    </span>
+                )}
+            </Link>
+        </li>
+    );
+};
 
 export const RepositoryRail = ({
     repositories,
@@ -94,7 +89,7 @@ export const RepositoryRail = ({
             className="mt-auto rounded border-t px-2 py-2 text-muted-foreground hover:bg-accent"
             to="/settings"
         >
-            Global settings
+            ⚙ Global settings
         </Link>
     </nav>
 );

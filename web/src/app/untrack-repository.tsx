@@ -89,7 +89,7 @@ export const RepositoryTitle = ({
                 {children}
                 <button
                     type="button"
-                    className={`${CONTROL_CLASS} ml-auto`}
+                    className="ml-auto text-muted-foreground text-xs hover:text-destructive"
                     onClick={() => setConfirming(true)}
                 >
                     Untrack
