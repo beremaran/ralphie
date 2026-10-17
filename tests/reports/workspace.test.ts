@@ -81,6 +81,9 @@ test("managed repair creates source automatically and pushes only its isolated b
                 "refs/heads/ralphie/report-report-1:README.md",
             ]),
         ).toBe("Fixed");
+        expect(
+            await f.git(["log", "-1", "--format=%an <%ae>"], work.directory),
+        ).toBe("Ralphie <ralphie@ralphie.invalid>");
         expect(await readFile(join(f.seed, "README.md"), "utf8")).toBe(
             "Before\n",
         );
