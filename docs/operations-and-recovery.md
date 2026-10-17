@@ -282,6 +282,10 @@ recorded in [ADR-0007](adr/0007-environmental-faults-stall-the-run.md).
 - When a fault clears, the frozen session resumes by its harness session id. If
   the harness cannot resume it, the step restarts with a fresh session built
   from the same request and the checkpointed checkout.
+- A model rejecting image, audio or file content with "Message content supports
+  text content only" is a `model` fault too. The error is shown in the stall;
+  select a model that supports the needed content and resume. Ralphie does not
+  automatically choose a replacement model.
 - A `model` fault also clears when the settings change: once the issue's
   settings name another harness, model or effort for that role, the frozen
   step restarts on it without an attempt.

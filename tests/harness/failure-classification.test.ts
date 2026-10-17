@@ -11,6 +11,9 @@ import type {
     HarnessFailureKind,
     SessionRequest,
 } from "../../src/harness/ports.ts";
+import { makeOpenCodeAdapter } from "../../src/harness/adapters/opencode.ts";
+import { makeScriptedRunner } from "./scripted-runner.ts";
+import type { SessionEvent } from "../../src/harness/ports.ts";
 import { makeScriptedAdapter } from "./scripted-adapter.ts";
 
 const classify = (message: string, kind: HarnessFailureKind = "harness") =>
@@ -150,4 +153,41 @@ describe("the harness service classifies adapter failures", () => {
             failure: { kind: "transient" },
         });
     });
+});
+
+test("an unsupported-modality error preserves the session as a visible model fault", async () => {
+    const message =
+        "Upstream request failed: [unsupported_request] Message content supports text content only. Images, audio and files are not enabled.";
+    const { runner } = makeScriptedRunner([
+        {
+            stdout: JSON.stringify({
+                type: "error",
+                sessionID: "ses-image-read",
+                error: { type: "provider.error", message },
+            }),
+            exitCode: 1,
+        },
+    ]);
+    const events: SessionEvent[] = [];
+    const service = makeHarnessService({
+        adapters: { opencode: makeOpenCodeAdapter({ runner }) },
+        listener: (event) => events.push(event),
+        ids: { next: () => "session-1" },
+    });
+    const outcome = await service.run({
+        role: "implementer",
+        issue: 1331,
+        harness: "opencode",
+        prompt: "Finish the implementation",
+        directory: "/work/repo",
+        access: "yolo",
+        timeoutMs: 1000,
+    });
+    expect(outcome).toEqual({
+        ok: false,
+        failure: { kind: "model", message, harnessSessionID: "ses-image-read" },
+    });
+    if (outcome.ok) throw new Error("Expected a model fault");
+    expect(isHaltingFailure(outcome.failure)).toBe(true);
+    expect(events).toContainEqual({ type: "error", message });
 });
