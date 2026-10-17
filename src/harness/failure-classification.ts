@@ -4,8 +4,9 @@ import type { HarnessFailure, HarnessFailureKind } from "./ports.ts";
  * The one place that decides whether a harness failure says something about
  * the issue or about the environment. Limits, overload and network trouble
  * (`transient`) clear by themselves, expired credentials (`auth`) need the
- * operator. Unknown or unavailable models (`model`) and sessions that could
- * not read the checkout (`checkout_unreadable`) need a configuration fix.
+ * operator. Unknown or unavailable models and incompatible endpoint requests
+ * (`model`), and sessions that could not read the checkout
+ * (`checkout_unreadable`), need a configuration fix.
  * None says anything about the issue, so none hands it off.
  */
 
@@ -21,6 +22,7 @@ const AUTH_TEXT: ReadonlyArray<RegExp> = [
 ];
 
 const MODEL_TEXT: ReadonlyArray<RegExp> = [
+    /\bunsupported_request\b/i,
     /\bmodel_not_found\b|\bunknown model\b|\bmodel[^\n]*(?:not found|does not exist|not supported|may not exist)/i,
 ];
 
