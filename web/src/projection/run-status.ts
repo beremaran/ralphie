@@ -1,5 +1,5 @@
 import type { RunView } from "../../../src/server/ports.ts";
-import { classifyRun } from "./phase.ts";
+import { classifyRun, type RunClassification } from "./phase.ts";
 import type { IssueState, RunProjection } from "./run.ts";
 
 /**
@@ -62,6 +62,26 @@ export const runStatusLabel = (
             if (run.status === "failed") return "Failed";
             return "Unfinished";
     }
+};
+
+/**
+ * The status dot's color, from the information-architecture prototype: red
+ * while stalled, zinc for whatever is settled or unknown — gray, never hand-off.
+ */
+const DOT_CLASS: Partial<Record<RunClassification, string>> = {
+    running: "bg-emerald-500",
+    paused: "bg-amber-400",
+    stopping: "bg-sky-400",
+    interrupted: "bg-orange-500",
+};
+
+export const runDotClass = (
+    classification: RunClassification | undefined,
+    stalled = false,
+): string => {
+    if (stalled) return "bg-red-500";
+    if (classification === undefined) return "bg-zinc-700";
+    return DOT_CLASS[classification] ?? "bg-zinc-700";
 };
 
 const STATE_LABELS: ReadonlyArray<readonly [IssueState, string]> = [
