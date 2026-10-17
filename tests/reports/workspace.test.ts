@@ -8,7 +8,7 @@ import { CommandRunnerLive } from "../../src/process/adapters/command-runner.ts"
 import type { CommandRunnerService } from "../../src/process/ports.ts";
 
 const SOURCE = "https://github.com/beremaran/ralphie.git";
-const fixture = async (mutateDuringCheck = false) => {
+const fixture = async (mutateDuringCheck = false, realBun = false) => {
     const root = await mkdtemp(join(tmpdir(), "ralphie-repair-git-"));
     const seed = join(root, "seed");
     const remote = join(root, "remote.git");
@@ -28,7 +28,15 @@ const fixture = async (mutateDuringCheck = false) => {
     const calls: string[][] = [];
     const runner: CommandRunnerService = {
         run: async (command, args, options) => {
-            if (command === "bun") {
+            if (command === process.execPath) {
+                if (realBun && args[0] === "run")
+                    return CommandRunnerLive.run(command, args, {
+                        ...options,
+                        env: {
+                            PATH: `${join(root, "bad-bin")}:${process.env.PATH}`,
+                            ...options?.env,
+                        },
+                    });
                 if (mutateDuringCheck && args[0] === "run")
                     await writeFile(
                         join(options!.cwd!, "README.md"),
@@ -151,6 +159,25 @@ test("review evidence includes deletions and untracked additions without trimmin
         expect(patch).toContain("new file mode");
         expect(patch).toEndWith("+New evidence with trailing space \n");
         expect(await f.git(["diff", "--name-only"], work.directory)).toBe("");
+    } finally {
+        await rm(f.root, { recursive: true, force: true });
+    }
+});
+test("repair verification uses the running Bun even when PATH contains a broken npm shim", async () => {
+    const f = await fixture(false, true);
+    try {
+        await mkdir(join(f.root, "bad-bin"));
+        await writeFile(
+            join(f.root, "bad-bin", "bun"),
+            "#!/bin/sh\necho broken-bun >&2\nexit 1\n",
+            { mode: 0o755 },
+        );
+        const work = await f.workspace.prepare("bun-path", "main", f.signal);
+        await writeFile(
+            join(work.directory, "package.json"),
+            JSON.stringify({ scripts: { check: "bun --version" } }),
+        );
+        await f.workspace.verify(work.directory, f.signal);
     } finally {
         await rm(f.root, { recursive: true, force: true });
     }

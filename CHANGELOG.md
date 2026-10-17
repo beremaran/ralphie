@@ -5,6 +5,13 @@ All notable changes to Ralphie are documented here. The project follows
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-10-17
+
+### Fixed
+
+- Run background repair verification with Ralphie's running Bun executable,
+  preventing broken npm Bun shims on PATH from stopping repairs.
+
 ## [1.1.2] - 2026-10-17
 
 ### Fixed
