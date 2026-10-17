@@ -10,6 +10,9 @@ All notable changes to Ralphie are documented here. The project follows
 - Show the run's current step, such as "Preparing `owner/repo` on `main`...",
   in the issue tree pane while the queue is still being read, instead of an
   empty tree with no feedback.
+- Treat a provider stream that ends before its finish reason, such as
+  "OpenAI Chat stream ended without finish_reason", as a `transient` fault so
+  the step stalls and retries instead of handing the issue off.
 
 ## [1.1.3] - 2026-10-17
 
