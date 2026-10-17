@@ -55,6 +55,7 @@ describe("failure classification", () => {
 
     test.each([
         "Unknown model no-such-model",
+        "Upstream request failed: [unsupported_request] The prompt_cache_key request field is not enabled for this endpoint.",
         "404 model_not_found",
         "There's an issue with the selected model (x). It may not exist.",
         "The 'no-such-model' model is not supported when using Codex with a ChatGPT account.",
