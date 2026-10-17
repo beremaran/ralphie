@@ -107,6 +107,7 @@ export const RunSummary = ({
         .map(({ count, label }) => `${count} ${label}`)
         .join(" · ");
     const classification = classifyRun(live);
+    const stalled = Object.keys(run.stalls).length > 0;
     const identity = [
         ...(run.runId === undefined ? [] : [`run ${run.runId}`]),
         ...(run.startedAt === undefined
@@ -124,7 +125,7 @@ export const RunSummary = ({
         >
             <span className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs">
                 <span
-                    className={`size-2 rounded-full ${runDotClass(classification, Object.keys(run.stalls).length > 0)}`}
+                    className={`size-2 rounded-full ${runDotClass(classification, stalled)} ${classification === "running" && !stalled ? "animate-pulse" : ""}`}
                 />
                 {runStatusLabel(run, live)}
             </span>

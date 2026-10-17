@@ -1,5 +1,10 @@
+import {
+    useMutation,
+    useQuery,
+    useQueryClient,
+    type UseQueryResult,
+} from "@tanstack/react-query";
 import { Button } from "../components/ui/button.tsx";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
     type QueuePreviewIssue,
     queuePreviewQuery,
@@ -27,8 +32,11 @@ const QueueRow = ({ issue }: { issue: QueuePreviewIssue }) => (
     </li>
 );
 
-const QueuePreview = ({ repository }: { repository: string }) => {
-    const queue = useQuery(queuePreviewQuery(repository));
+const QueuePreview = ({
+    queue,
+}: {
+    queue: UseQueryResult<readonly QueuePreviewIssue[]>;
+}) => {
     if (queue.isError)
         return (
             <p role="alert" className="text-destructive">
@@ -57,10 +65,12 @@ const QueuePreview = ({ repository }: { repository: string }) => {
 
 /**
  * The Run tab with no active run: the queue a run would pick up, and Start.
- * The click is the confirmation; runs never start paused.
+ * The click is the confirmation; runs never start paused, and an empty queue
+ * has nothing to confirm.
  */
 export const StartPanel = ({ repository }: { readonly repository: string }) => {
     const queryClient = useQueryClient();
+    const queue = useQuery(queuePreviewQuery(repository));
     const start = useMutation({
         mutationFn: () => startRun(repository),
         onSuccess: async () => {
@@ -69,6 +79,7 @@ export const StartPanel = ({ repository }: { readonly repository: string }) => {
             });
         },
     });
+    const empty = queue.data !== undefined && queue.data.length === 0;
     return (
         <section
             aria-label="Start a run"
@@ -83,10 +94,10 @@ export const StartPanel = ({ repository }: { readonly repository: string }) => {
                     {start.error.message}
                 </p>
             )}
-            <QueuePreview repository={repository} />
+            <QueuePreview queue={queue} />
             <Button
                 className="self-start"
-                disabled={start.isPending}
+                disabled={start.isPending || empty}
                 onClick={() => start.mutate()}
             >
                 {start.isPending ? "Starting…" : "Start"}
