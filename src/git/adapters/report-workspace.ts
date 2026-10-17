@@ -1,6 +1,6 @@
 import type { GitWorkingTreeService } from "../ports.ts";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, delimiter, join } from "node:path";
 import type { CommandRunnerService } from "../../process/ports.ts";
 import type { ReportWorkspace } from "../../reports/ports.ts";
 
@@ -21,6 +21,15 @@ export const makeReportWorkspace = (
         const result = await runner.run(command, args, {
             cwd: directory,
             trimStdout,
+            ...(command === process.execPath
+                ? {
+                      env: {
+                          PATH: [dirname(process.execPath), process.env.PATH]
+                              .filter(Boolean)
+                              .join(delimiter),
+                      },
+                  }
+                : {}),
             ...(signal === undefined ? {} : { signal }),
             timeoutMs: 20 * 60 * 1000,
             processGroup: true,
@@ -110,11 +119,11 @@ export const makeReportWorkspace = (
             const before = await workingTree.fingerprint(directory, signal);
             await run(
                 directory,
-                "bun",
+                process.execPath,
                 ["install", "--frozen-lockfile"],
                 signal,
             );
-            await run(directory, "bun", ["run", "check"], signal);
+            await run(directory, process.execPath, ["run", "check"], signal);
             if ((await workingTree.fingerprint(directory, signal)) !== before)
                 throw new Error(
                     "Verification changed the reviewed source. Repair was not published.",
