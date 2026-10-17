@@ -282,6 +282,9 @@ recorded in [ADR-0007](adr/0007-environmental-faults-stall-the-run.md).
 - When a fault clears, the frozen session resumes by its harness session id. If
   the harness cannot resume it, the step restarts with a fresh session built
   from the same request and the checkpointed checkout.
+- A provider stream that ends before its finish reason, such as
+  "OpenAI Chat stream ended without finish_reason", is a `transient` fault. The
+  step probes and retries instead of handing the issue off.
 - A model rejecting image, audio or file content with "Message content supports
   text content only" is a `model` fault too. The error is shown in the stall;
   select a model that supports the needed content and resume. Ralphie does not
