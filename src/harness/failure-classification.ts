@@ -22,6 +22,7 @@ const AUTH_TEXT: ReadonlyArray<RegExp> = [
 ];
 
 const MODEL_TEXT: ReadonlyArray<RegExp> = [
+    /\bmessage content supports text content only\b/i,
     /\bunsupported_request\b/i,
     /\bmodel_not_found\b|\bunknown model\b|\bmodel[^\n]*(?:not found|does not exist|not supported|may not exist)/i,
 ];
