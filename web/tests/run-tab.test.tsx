@@ -236,6 +236,39 @@ test("the live run header shows the effective cap and its controls drive the run
     expect(within(run).getByRole("status").textContent).toContain("Paused");
 });
 
+test("the issue tree shows the run's current step while the queue is still being read", async () => {
+    const { view, latest } = renderRunTab("/repos/acme/one");
+    await view.findByRole("button", { name: "Start" });
+    latest().emit("server", { type: "run", run: runView() });
+    latest().emit(
+        "record",
+        {
+            stage: "run",
+            status: "info",
+            message: "Ralphie started for acme/one on main.",
+            runId: "run-1",
+            timestamp: "2026-10-14T09:00:00.000Z",
+        },
+        "0",
+    );
+    latest().emit(
+        "record",
+        {
+            stage: "repository-preparation",
+            status: "started",
+            message: "Preparing acme/one on main...",
+            runId: "run-1",
+            timestamp: "2026-10-14T09:00:01.000Z",
+        },
+        "1",
+    );
+    const run = await view.findByRole("region", { name: "Run" });
+    expect(
+        await within(run).findByText("Preparing acme/one on main..."),
+    ).toBeTruthy();
+    expect(within(run).queryByText("No issues yet.")).toBeNull();
+});
+
 test("a refused command is shown in the run header", async () => {
     const { view, latest } = renderRunTab("/repos/acme/one", (request, url) =>
         url.pathname === "/api/runs/run-1/stop" && request.method === "POST"

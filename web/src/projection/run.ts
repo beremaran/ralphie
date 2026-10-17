@@ -125,6 +125,8 @@ export type RunProjection = {
     readonly updatedAt?: string;
     /** The message of the record that ended the run. */
     readonly outcome?: string;
+    /** The latest step the run reported for itself, before any issue is known. */
+    readonly activity?: string;
     readonly roles: Readonly<Record<string, RoleAssignment>>;
     readonly issues: Readonly<Record<number, IssueView>>;
     /** Issue numbers in the order the run first named them. */
@@ -523,6 +525,16 @@ const applyIssueStage = (
     return known;
 };
 
+/** The latest run-level started or info message, kept for the issue tree's empty state. */
+const applyActivity = (
+    run: RunProjection,
+    event: ProgressEvent,
+): RunProjection =>
+    event.issue === undefined &&
+    (event.status === "started" || event.status === "info")
+        ? { ...run, activity: event.message }
+        : run;
+
 const applyProgress = (
     run: RunProjection,
     event: ProgressEvent,
@@ -530,8 +542,9 @@ const applyProgress = (
     const stamped = { ...run, updatedAt: event.timestamp };
     if (event.stage === "run") return applyRunStage(stamped, event);
     if (event.stage === "stall") return applyStall(stamped, event);
-    if (event.stage === "issue-queue") return applyQueue(stamped, event);
-    return applyIssueStage(stamped, event);
+    const withActivity = applyActivity(stamped, event);
+    if (event.stage === "issue-queue") return applyQueue(withActivity, event);
+    return applyIssueStage(withActivity, event);
 };
 
 // --- sessions ---------------------------------------------------------------
