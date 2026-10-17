@@ -102,6 +102,18 @@ const STATE_LABELS: ReadonlyArray<readonly [IssueState, string]> = [
 export const issueStateLabel = (state: IssueState): string =>
     STATE_LABELS.find(([candidate]) => candidate === state)?.[1] ?? state;
 
+/** The state's text color, as the transcript header shows it, from the
+ * prototype's `issueColor` palette. */
+export const STATE_TEXT_CLASS: Partial<Record<IssueState, string>> = {
+    running: "text-emerald-300",
+    stalled: "text-destructive",
+    "hand-off": "text-amber-300",
+    failed: "text-destructive",
+    interrupted: "text-destructive",
+    "awaiting-merge": "text-fuchsia-300",
+    completed: "text-zinc-500 line-through",
+};
+
 export type IssueCount = {
     readonly state: IssueState;
     readonly label: string;

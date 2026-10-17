@@ -33,9 +33,9 @@ import type {
     RunProjection,
     SessionView,
 } from "../projection/run.ts";
-import { issueStateLabel } from "../projection/run-status.ts";
-import { STATE_TEXT_CLASS } from "../run/issue-tree.tsx";
+import { issueStateLabel, STATE_TEXT_CLASS } from "../projection/run-status.ts";
 import type { TranscriptBlock } from "../projection/transcript.ts";
+import { WorkingDot } from "../components/working-dot.tsx";
 import {
     defaultSessionId,
     handOffCommentUrl,
@@ -45,14 +45,6 @@ import {
     settingsRows,
     usageLabel,
 } from "./model.ts";
-
-const WorkingDot = () => (
-    <span
-        role="img"
-        aria-label="Working"
-        className="inline-block size-2 shrink-0 animate-pulse rounded-full bg-emerald-400"
-    />
-);
 
 /** The prototype's working notice, shown while the selected session has the issue. */
 const WorkingNotice = ({ role }: { role: string }) => (

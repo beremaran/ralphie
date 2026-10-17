@@ -9,51 +9,49 @@ import { runDotClass } from "../projection/run-status.ts";
  * every row — idle zinc when there is no run, red while stalled — beside the
  * name; and a `stalled` note at the row's end.
  */
-const RunStatus = ({ repository }: { repository: string }) => {
-    const status = useRepositoryStatus(repository);
+const RepositoryItem = ({ entry }: { entry: TrackedRepository }) => {
+    const status = useRepositoryStatus(entry.repository);
     return (
-        <span
-            role="img"
-            aria-label={status === undefined ? "Run idle" : `Run ${status.dot}`}
-            title={status === undefined ? "Run idle" : `Run ${status.dot}`}
-            className={`size-2 shrink-0 rounded-full ${runDotClass(status?.dot, status?.stalled)} ${status?.dot === "running" ? "animate-pulse" : ""}`}
-        />
-    );
-};
-
-const StalledNote = ({ repository }: { repository: string }) => {
-    const status = useRepositoryStatus(repository);
-    if (status?.stalled !== true) return null;
-    return <span className="text-[10px] text-red-400">stalled</span>;
-};
-
-const RepositoryItem = ({ entry }: { entry: TrackedRepository }) => (
-    <li>
-        <Link
-            className="flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-accent"
-            to="/repos/$owner/$repo"
-            params={repositoryParams(entry.repository)}
-            activeProps={{
-                "aria-current": "page",
-                className: "bg-accent font-medium",
-            }}
-        >
-            <RunStatus repository={entry.repository} />
-            <span className="min-w-0 flex-1 truncate">{entry.repository}</span>
-            <StalledNote repository={entry.repository} />
-            {entry.diagnostics.length > 0 && (
+        <li>
+            <Link
+                className="flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-accent"
+                to="/repos/$owner/$repo"
+                params={repositoryParams(entry.repository)}
+                activeProps={{
+                    "aria-current": "page",
+                    className: "bg-accent font-medium",
+                }}
+            >
                 <span
                     role="img"
-                    aria-label="Invalid configuration"
-                    title="This repository's configuration file is invalid."
-                    className="text-destructive"
-                >
-                    !
+                    aria-label={
+                        status === undefined ? "Run idle" : `Run ${status.dot}`
+                    }
+                    title={
+                        status === undefined ? "Run idle" : `Run ${status.dot}`
+                    }
+                    className={`size-2 shrink-0 rounded-full ${runDotClass(status?.dot, status?.stalled)} ${status?.dot === "running" ? "animate-pulse" : ""}`}
+                />
+                <span className="min-w-0 flex-1 truncate">
+                    {entry.repository}
                 </span>
-            )}
-        </Link>
-    </li>
-);
+                {status?.stalled === true && (
+                    <span className="text-[10px] text-red-400">stalled</span>
+                )}
+                {entry.diagnostics.length > 0 && (
+                    <span
+                        role="img"
+                        aria-label="Invalid configuration"
+                        title="This repository's configuration file is invalid."
+                        className="text-destructive"
+                    >
+                        !
+                    </span>
+                )}
+            </Link>
+        </li>
+    );
+};
 
 export const RepositoryRail = ({
     repositories,

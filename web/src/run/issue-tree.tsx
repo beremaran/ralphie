@@ -1,5 +1,6 @@
 import { createContext, useContext, useRef } from "react";
 import { Badge } from "../components/ui/badge.tsx";
+import { WorkingDot } from "../components/working-dot.tsx";
 import type { BlockerNode } from "../projection/blockers.ts";
 import type { IssueView, RunProjection } from "../projection/run.ts";
 import { issueStateLabel } from "../projection/run-status.ts";
@@ -28,17 +29,6 @@ const BADGE_CLASS: Partial<Record<IssueView["state"], string>> = {
     interrupted: "bg-destructive/15 text-destructive",
     "awaiting-merge": "bg-sky-500/15 text-sky-300",
     completed: "bg-sky-500/15 text-sky-300",
-};
-
-/** The state's text color without the badge, as the transcript header shows it. */
-export const STATE_TEXT_CLASS: Partial<Record<IssueView["state"], string>> = {
-    running: "text-emerald-300",
-    stalled: "text-destructive",
-    "hand-off": "text-amber-300",
-    failed: "text-destructive",
-    interrupted: "text-destructive",
-    "awaiting-merge": "text-sky-300",
-    completed: "text-sky-300",
 };
 
 /** The state, or for a hand-off the triage label and reason it was handed off with. */
@@ -99,14 +89,7 @@ const RowLabel = ({ issue, depth }: { issue: IssueView; depth: number }) => (
             {`#${issue.number}`}
         </span>
         <span className="min-w-0 flex-1 truncate">{issue.title}</span>
-        {issue.working && (
-            <span
-                role="img"
-                aria-label="Working"
-                title="Working"
-                className="size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400"
-            />
-        )}
+        {issue.working && <WorkingDot ping />}
         <StateBadge issue={issue} />
     </>
 );
