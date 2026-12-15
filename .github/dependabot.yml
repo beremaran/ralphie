@@ -1,0 +1,14 @@
+# Dependabot keeps dependencies and action pins current.
+#
+# Caveat: version updates read bun.lock, but GitHub's dependency graph does
+# not, so security alerts only see dependencies declared in package.json.
+version: 2
+updates:
+  - package-ecosystem: "bun"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
