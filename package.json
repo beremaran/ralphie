@@ -58,7 +58,7 @@
     "@biomejs/biome": "^2.5.10",
     "@radix-ui/react-use-controllable-state": "1.2.6",
     "@streamdown/cjk": "1.0.4",
-    "@streamdown/code": "2.0.0",
+    "@streamdown/code": "2.0.1",
     "@streamdown/math": "1.0.3",
     "@streamdown/mermaid": "1.0.3",
     "@tanstack/react-form": "1.33.5",
