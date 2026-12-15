@@ -59,6 +59,19 @@ buried in a landing page.
 | [Architecture](architecture.md) | Map runtime, orchestrator, domain services, the local server and browser app, and source locations. |
 | [Development](development.md) | Explain local development, the browser build, test commands, optional registry checks, the vendored skills sync, and contribution rules. |
 
+## Research notes
+
+Point-in-time design research captured while building the web UI and the
+configuration editor. These notes are historical context, not contracts; the
+pages above own current behaviour.
+
+- [AI web UI frameworks for Ralphie: survey](research/ai-web-ui-frameworks.md)
+- [Harness partial-output streaming in headless mode](research/harness-partial-streaming.md)
+- [Ralphie configuration editor: best practices and design](research/ralphie-config-editor.md)
+- [Ralphie web UI: library fit](research/ralphie-web-ui.md)
+- [Ralphie web UI: app shell and non-AI components](research/ralphie-web-ui-shell.md)
+- [yaml package, parser agreement, Monaco bundling](research/yaml-and-monaco.md)
+
 ## Keeping documentation current
 
 Keep each contract authoritative on one page. Put new settings in

@@ -117,4 +117,4 @@ Recommended packaging:
 - cmdk README: https://github.com/pacocoursey/cmdk
 - Shiki bundles guide: https://shiki.style/guide/bundles
 - Prior research: `docs/research/ai-web-ui-frameworks.md` (local)
-- Local build context: `/Users/beremaran/projects/ralphie/scripts/build.ts`, `/Users/beremaran/projects/ralphie/package.json`
+- Local build context: `scripts/build.ts`, `package.json`

@@ -6,7 +6,7 @@ Method: package versions and publish dates come from the npm registry (`https://
 
 ## Summary
 
-Ralphie does not need a chatbot. Its session events are a monitoring stream: several concurrent sessions, each with streamed assistant text or thinking, paired tool calls and results, errors, and usage. The UI also needs a per-issue sidebar and pause/stop controls. The Ralphie event shape is defined in `/Users/beremaran/projects/ralphie/src/harness/ports.ts`: `session_started`, `session_finished`, `assistant_text` (kind `text` or `thinking`, with a `done` flag that closes the block), `tool_call` and `tool_result` (paired by `callId`), `error`, and `usage`. It has no approval events, and harness-side approvals are not surfaced. The mapping to a web UI is therefore straightforward for transcripts, reasoning, and tool calls, and it requires custom work for multi-session dashboards and approvals.
+Ralphie does not need a chatbot. Its session events are a monitoring stream: several concurrent sessions, each with streamed assistant text or thinking, paired tool calls and results, errors, and usage. The UI also needs a per-issue sidebar and pause/stop controls. The Ralphie event shape is defined in `src/harness/ports.ts`: `session_started`, `session_finished`, `assistant_text` (kind `text` or `thinking`, with a `done` flag that closes the block), `tool_call` and `tool_result` (paired by `callId`), `error`, and `usage`. It has no approval events, and harness-side approvals are not surfaced. The mapping to a web UI is therefore straightforward for transcripts, reasoning, and tool calls, and it requires custom work for multi-session dashboards and approvals.
 
 Two decoupling options are credible and provider-neutral:
 
@@ -186,7 +186,7 @@ Sources: https://ai-sdk.dev/docs/ai-sdk-ui/stream-protocol, https://docs.ag-ui.c
 
 ## Ralphie-specific fit
 
-- **Event mapping.** `assistant_text` with `kind: "thinking"` maps to reasoning parts. `tool_call` and `tool_result` map to tool parts, joined by `callId`. `usage` sums into a data part or AG-UI custom event (the type says consumers sum the events). `error` maps to an error part or `RUN_ERROR`. `session_started` and `session_finished` map to run start and finish. Source: `/Users/beremaran/projects/ralphie/src/harness/ports.ts`.
+- **Event mapping.** `assistant_text` with `kind: "thinking"` maps to reasoning parts. `tool_call` and `tool_result` map to tool parts, joined by `callId`. `usage` sums into a data part or AG-UI custom event (the type says consumers sum the events). `error` maps to an error part or `RUN_ERROR`. `session_started` and `session_finished` map to run start and finish. Source: `src/harness/ports.ts`.
 - **Gaps.** No approval events, no diff event (diffs would come from `tool_result` text or from Git), no artifact event, and no per-session status beyond start and finish. A web UI for Ralphie needs its own model for the issue list, session status, pause and stop, and approvals surfaced by the harness, if any.
 - **Authority boundary.** A web UI should send only control intents (pause, stop) through a deterministic service. It should not give the browser direct git or GitHub authority. This matches `docs/safety.md`.
 

@@ -7,7 +7,7 @@
 
 Research date: 2026-10-13. Builds on `docs/research/ai-web-ui-frameworks.md` (the general survey; not repeated here). Companion file `docs/research/ralphie-web-ui-shell.md` covers the non-AI shell (routing, tables, state, build). Where this file and that one differ on build tooling, see section 5.4.
 
-Repo-relative paths below are relative to `/Users/beremaran/projects/ralphie`. Versions and dates come from the npm registry (`https://registry.npmjs.org/<pkg>`) and GitHub API as read on 2026-10-13. Claims marked **verified** were checked by running code in a scratch directory (outside the repo, since deleted); claims marked **doc** come from a primary doc page; claims marked **source** come from reading published package files or upstream source.
+Repo-relative paths below are relative to the repository root. Versions and dates come from the npm registry (`https://registry.npmjs.org/<pkg>`) and GitHub API as read on 2026-10-13. Claims marked **verified** were checked by running code in a scratch directory (outside the repo, since deleted); claims marked **doc** come from a primary doc page; claims marked **source** come from reading published package files or upstream source.
 
 ## 1. Summary and recommendation
 
