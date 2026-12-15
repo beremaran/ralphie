@@ -505,6 +505,17 @@ export const makeImplementationExecutorService = (
         };
         const invariant = { branch: deliveryBranch, head: adoption.head };
         await resetStaleAttempt(adopted);
+        if (deliveryBranches === undefined)
+            throw new RalphieError({
+                message: "PR delivery requires a delivery branch service.",
+            });
+        // The issue worktree is detached at the adopted head; the invariant,
+        // the review sessions and the base merge expect it on the branch.
+        await deliveryBranches.attach(
+            context.repositoryPath,
+            deliveryBranch,
+            adoption.head,
+        );
         await context.repositoryInvariant.verify(
             context.repositoryPath,
             invariant,

@@ -1,6 +1,6 @@
 import { GitRemoteSafetyError } from "../../src/git/ports.ts";
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,6 +27,11 @@ import {
     type GitRepositoryInvariant,
     type GitRepositoryInvariantService,
 } from "../../src/git/ports.ts";
+import { type GitDeliveryBranchService } from "../../src/git/ports.ts";
+import { makeGitRepositoryInvariantService } from "../../src/git/adapters/repository-invariant.ts";
+import { makeGitDeliveryBranchService } from "../../src/git/adapters/delivery-branch.ts";
+import { makeGitRepositoryService } from "../../src/git/adapters/repository.ts";
+import { CommandRunnerLive } from "../../src/process/adapters/command-runner.ts";
 import { requestStructuredOutput } from "../../src/agent/structured-output.ts";
 import { type HandOffRequest } from "../../src/agent/task-session.ts";
 import {
@@ -515,6 +520,12 @@ type ImplementationHarnessOptions = {
     readonly reviewPosted?: boolean;
     /** Whether the Nth (1-based) `hasStagedChanges` call sees staged changes. */
     readonly hasStaged?: (call: number) => boolean;
+    /** The checkout the executor context points at, for real-git services. */
+    readonly repositoryPath?: string;
+    /** Overrides the fake invariant, e.g. with the real Git-backed service. */
+    readonly invariant?: GitRepositoryInvariantService;
+    /** Overrides the fake delivery-branch service, e.g. with the real one. */
+    readonly deliveryBranches?: GitDeliveryBranchService;
 };
 
 const makeImplementationHarness = async (
@@ -542,9 +553,12 @@ const makeImplementationHarness = async (
     const context = {
         ...makeContext({
             agent: client,
-            invariant: makeInvariant(verifyCalls),
+            invariant: options.invariant ?? makeInvariant(verifyCalls),
         }),
         ...options.budgets,
+        ...(options.repositoryPath === undefined
+            ? {}
+            : { repositoryPath: options.repositoryPath }),
     };
     const trace: string[] = [];
     const commitMessages: Array<{ subject: string; body?: string }> = [];
@@ -668,8 +682,11 @@ const makeImplementationHarness = async (
             },
             reviewPosted: async () => options.reviewPosted ?? false,
         },
-        {
+        options.deliveryBranches ?? {
             prepare: async () => CHECKPOINT.branch,
+            attach: async () => {
+                trace.push("delivery:attach");
+            },
             inspect: async () => undefined,
         },
         options.autoMerge,
@@ -2808,6 +2825,72 @@ describe("adopted delivery branch (ADR-0009)", () => {
             artifacts: harness.store,
         });
 
+    /**
+     * A real origin whose `ralphie/issue-42` holds the adopted commits, and the
+     * issue's worktree detached at the adopted head — exactly what
+     * `readyWorktree` leaves behind before an adopted issue executes.
+     */
+    const makeAdoptedWorktree = async () => {
+        const root = mkdtempSync(join(tmpdir(), "ralphie-adopted-"));
+        const git = async (path: string, ...args: string[]) => {
+            const result = await CommandRunnerLive.run("git", [
+                "-C",
+                path,
+                ...args,
+            ]);
+            if (result.exitCode !== 0) throw new Error(result.stderr);
+            return result.stdout.trim();
+        };
+        const origin = join(root, "origin.git");
+        const seed = join(root, "seed");
+        const clone = join(root, "clone");
+        const worktreePath = join(root, "worktree");
+        await CommandRunnerLive.run("git", ["init", "-q", "--bare", origin]);
+        await CommandRunnerLive.run("git", ["init", "-q", "-b", "main", seed]);
+        for (const repo of [seed]) {
+            await git(repo, "config", "user.email", "t@test.local");
+            await git(repo, "config", "user.name", "T");
+            await git(repo, "config", "commit.gpgsign", "false");
+        }
+        writeFileSync(join(seed, "base.txt"), "base\n");
+        await git(seed, "add", "base.txt");
+        await git(seed, "commit", "-q", "-m", "base commit");
+        const fixedPoint = await git(seed, "rev-parse", "HEAD");
+        await git(seed, "remote", "add", "origin", origin);
+        await git(seed, "push", "-q", "origin", "main");
+        await git(seed, "checkout", "-q", "-b", "ralphie/issue-42");
+        writeFileSync(join(seed, "adopted.txt"), "adopted\n");
+        await git(seed, "add", "adopted.txt");
+        await git(
+            seed,
+            "commit",
+            "-q",
+            "-m",
+            "Implement the issue\n\nRalphie-Run: earlier-run",
+        );
+        const head = await git(seed, "rev-parse", "HEAD");
+        await git(seed, "push", "-q", "origin", "ralphie/issue-42");
+        await CommandRunnerLive.run("git", ["clone", "-q", origin, clone]);
+        await makeGitRepositoryService(CommandRunnerLive).createWorktree(
+            clone,
+            worktreePath,
+            head,
+        );
+        return {
+            worktreePath,
+            adoption: {
+                pullRequest: {
+                    number: 77,
+                    url: "https://github.com/owner/repo/pull/77",
+                    nodeId: "PR_77",
+                },
+                head,
+                fixedPoint,
+            },
+            cleanup: async () => rmSync(root, { recursive: true, force: true }),
+        };
+    };
+
     test("reviews the adopted head with fresh budgets and readies the existing draft", async () => {
         const harness = await makeImplementationHarness({
             hasStaged: () => false,
@@ -2837,6 +2920,33 @@ describe("adopted delivery branch (ADR-0009)", () => {
                 title?.startsWith("Implement issue"),
             ),
         ).toBe(false);
+    });
+
+    test("an adopted worktree passes the repository invariant for its delivery branch", async () => {
+        const fixture = await makeAdoptedWorktree();
+        try {
+            const harness = await makeImplementationHarness({
+                hasStaged: () => false,
+                scripts: reviewScripts({ structured: approvedReview }),
+                repositoryPath: fixture.worktreePath,
+                invariant: makeGitRepositoryInvariantService(CommandRunnerLive),
+                deliveryBranches:
+                    makeGitDeliveryBranchService(CommandRunnerLive),
+            });
+
+            const outcome = await harness.executor.execute({
+                context: { ...harness.context, adoption: fixture.adoption },
+                artifacts: harness.store,
+            });
+
+            expect(outcome).toMatchObject({
+                kind: IssueExecutionOutcomeKind.AwaitingMerge,
+                pullRequestNumber: 77,
+                commitSha: fixture.adoption.head,
+            });
+        } finally {
+            await fixture.cleanup();
+        }
     });
 });
 
