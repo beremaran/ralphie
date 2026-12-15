@@ -62,6 +62,13 @@ export const makeGitDeliveryBranchService = (
             ]);
             return branch;
         },
+        attach: async (repositoryPath, branch, head) => {
+            await gitIn(
+                repositoryPath,
+                ["checkout", "-B", branch, head],
+                "Failed to attach the adopted delivery branch.",
+            );
+        },
         inspect: async (repositoryPath, base, issueNumber) => {
             const branch = deliveryBranchFor(issueNumber);
             const remote = await gitIn(

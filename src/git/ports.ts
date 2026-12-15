@@ -246,6 +246,16 @@ export type GitDeliveryBranchService = {
         issueNumber: number,
     ) => Promise<string>;
     /**
+     * Attach an adopted checkout to its delivery branch, creating the local
+     * branch at the adopted head. Issue worktrees are created detached, so
+     * this is what puts an adopted issue back on `ralphie/issue-<n>`.
+     */
+    readonly attach: (
+        repositoryPath: string,
+        branch: string,
+        head: string,
+    ) => Promise<void>;
+    /**
      * Read the issue's delivery branch from origin without changing the
      * checkout. Undefined when origin has no delivery branch for the issue.
      */

@@ -2813,6 +2813,7 @@ describe("orphaned draft adoption (ADR-0009)", () => {
             githubPullRequests: { lookupByBranch: async () => draft },
             gitDeliveryBranches: {
                 prepare: async () => "unused",
+                attach: async () => {},
                 inspect: async () =>
                     delivery([
                         ralphieRun("1".repeat(40)),
@@ -2854,6 +2855,7 @@ describe("orphaned draft adoption (ADR-0009)", () => {
             githubPullRequests: { lookupByBranch: async () => draft },
             gitDeliveryBranches: {
                 prepare: async () => "unused",
+                attach: async () => {},
                 inspect: async () =>
                     delivery([
                         ralphieRun("1".repeat(40)),
@@ -2889,6 +2891,7 @@ describe("orphaned draft adoption (ADR-0009)", () => {
             githubPullRequests: { lookupByBranch: async () => draft },
             gitDeliveryBranches: {
                 prepare: async () => "unused",
+                attach: async () => {},
                 inspect: async () => undefined,
             },
         });
@@ -2924,6 +2927,7 @@ describe("pushed branch without its draft (ADR-0009)", () => {
             githubPullRequests: { lookupByBranch: async () => undefined },
             gitDeliveryBranches: {
                 prepare: async () => "unused",
+                attach: async () => {},
                 inspect: async () => ({
                     head: "e".repeat(40),
                     fixedPoint: "f".repeat(40),
@@ -2957,6 +2961,7 @@ describe("pushed branch without its draft (ADR-0009)", () => {
             githubPullRequests: { lookupByBranch: async () => undefined },
             gitDeliveryBranches: {
                 prepare: async () => "unused",
+                attach: async () => {},
                 inspect: async () => ({
                     head: "e".repeat(40),
                     fixedPoint: "f".repeat(40),
@@ -3954,6 +3959,7 @@ describe("workflow interrupted runs (ADR-0009)", () => {
                 },
                 gitDeliveryBranches: {
                     prepare: async () => "unused",
+                    attach: async () => {},
                     inspect: async () => ({
                         head: "e".repeat(40),
                         fixedPoint: "f".repeat(40),

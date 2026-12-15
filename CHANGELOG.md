@@ -3,6 +3,15 @@
 All notable changes to Ralphie are documented here. The project follows
 [Semantic Versioning](https://semver.org/) and the Keep a Changelog structure.
 
+## [Unreleased]
+
+### Fixed
+
+- Attach an adopted delivery branch's checkout to `ralphie/issue-<n>` before
+  verifying the repository invariant, so adopting an orphaned draft no longer
+  fails instantly with "Repository branch changed from ralphie/issue-<n> to
+  HEAD." on the detached issue worktree.
+
 ## [1.1.4] - 2026-10-18
 
 ### Fixed
