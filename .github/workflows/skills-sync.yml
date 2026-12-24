@@ -67,7 +67,7 @@ jobs:
 
       - name: Open or update the sync pull request
         if: steps.sync.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@v8
         with:
           branch: skills-sync
           delete-branch: true
